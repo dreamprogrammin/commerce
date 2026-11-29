@@ -1,6 +1,6 @@
 import type { DeliveryReceipt, SupplierOrder } from '../../utils/supplierOrders'
 import { describe, expect, it } from 'vitest'
-import { dayMarks, dayReceipts, daySuppliers, parseDay } from '../../utils/receivingDay'
+import { dayMarks, dayReceipts, daySuppliers, parseDay, receivingDayOf } from '../../utils/receivingDay'
 
 /**
  * «Приёмка товаров» — поставщики дня (28.11.2026).
@@ -70,6 +70,25 @@ describe('daySuppliers', () => {
     expect(daySuppliers(orders, '2026-11-30', TODAY, nameOf).map(s => s.supplierId)).toEqual(['s3'])
     // Прошедший день: опоздавших там уже нет — они сегодня
     expect(daySuppliers(orders, '2026-11-26', TODAY, nameOf)).toEqual([])
+  })
+
+  it('заказ без даты — только в сегодняшнем дне и только по просьбе', () => {
+    const orders = [
+      order({ id: 'today', supplierId: 's1' }),
+      order({ id: 'nodate', supplierId: 's3', expectedAt: null }),
+      order({ id: 'nodate2', supplierId: 's1', number: 9, expectedAt: null }),
+    ]
+    const list = daySuppliers(orders, TODAY, TODAY, nameOf, { undated: true })
+    expect(list.map(s => [s.supplierId, s.orders.map(o => o.id), s.late])).toEqual([['s3', ['nodate'], false], ['s1', ['nodate2', 'today'], false]])
+    // Другой день заказы без даты не берёт, даже по просьбе
+    expect(daySuppliers(orders, '2026-11-30', TODAY, nameOf, { undated: true })).toEqual([])
+    expect(dayMarks(orders, TODAY, nameOf).get(TODAY)).toEqual({ count: 1, labels: ['Игрушки Алматы'], late: false })
+  })
+
+  it('день заказа для «Приёмки товаров»: без даты и опоздавший — сегодня', () => {
+    expect(receivingDayOf(order({ expectedAt: null }), TODAY)).toBe(TODAY)
+    expect(receivingDayOf(order({ expectedAt: '2026-11-25' }), TODAY)).toBe(TODAY)
+    expect(receivingDayOf(order({ expectedAt: '2026-12-01' }), TODAY)).toBe('2026-12-01')
   })
 
   it('перенесённая поставка помечена', () => {

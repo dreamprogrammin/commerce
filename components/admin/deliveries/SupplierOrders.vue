@@ -23,6 +23,7 @@ import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { adminFetch } from '@/utils/adminFetch'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
+import { receivingDayOf } from '@/utils/receivingDay'
 import { plural, pluralPositions, whatsappUrl } from '@/utils/restockOrder'
 import {
   addDays,
@@ -505,11 +506,11 @@ async function downloadSheet(order: SupplierOrder) {
                   <PackageCheck class="mr-1.5 h-4 w-4" />
                   Принять
                 </Button>
-                <!-- С телефоном у коробок: камера считает, что пришло на самом деле (27.11.2026) -->
+                <!-- С телефоном у коробок: день «Приёмки товаров» выгружает поставщика на телефон (28.11.2026) -->
                 <Button variant="outline" size="sm" as-child>
-                  <NuxtLink :to="`/admin/deliveries/receive/${order.id}`" data-testid="order-receive-scan">
+                  <NuxtLink :to="`/admin/receiving/${receivingDayOf(order, today)}`" data-testid="order-receive-scan">
                     <ScanBarcode class="mr-1.5 h-4 w-4" />
-                    Принять по факту
+                    Приёмка с телефона
                   </NuxtLink>
                 </Button>
                 <Button v-if="data.ready" variant="outline" size="sm" :disabled="busy !== null" data-testid="order-expected" @click="openExpected(order)">

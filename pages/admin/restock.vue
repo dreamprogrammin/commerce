@@ -34,8 +34,9 @@ import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { useAdminRestockStore } from '@/stores/adminStore/adminRestockStore'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
+import { receivingDayOf } from '@/utils/receivingDay'
 import { draftRows, needsRestock, orderText, orderTotals, plural, pluralPositions, whatsappUrl } from '@/utils/restockOrder'
-import { deliveryDay, isOpenOrder, ORDER_STATUS_LABEL, orderMoney, orderSheetLines, orderSummary, salePriceOf, savedOrderMoney, supplierOrderText } from '@/utils/supplierOrders'
+import { almatyDay, deliveryDay, isOpenOrder, ORDER_STATUS_LABEL, orderMoney, orderSheetLines, orderSummary, salePriceOf, savedOrderMoney, supplierOrderText } from '@/utils/supplierOrders'
 
 definePageMeta({ layout: 'admin' })
 
@@ -684,9 +685,9 @@ async function assignSupplier(productId: string, supplierId: string) {
                     Принять
                   </Button>
                   <Button variant="outline" size="sm" as-child>
-                    <NuxtLink :to="`/admin/deliveries/receive/${order.id}`" data-testid="order-receive-scan">
+                    <NuxtLink :to="`/admin/receiving/${receivingDayOf(order, almatyDay(new Date()))}`" data-testid="order-receive-scan">
                       <ScanBarcode class="w-4 h-4 mr-1.5" />
-                      Принять по факту
+                      Приёмка с телефона
                     </NuxtLink>
                   </Button>
                   <Button variant="ghost" size="sm" data-testid="order-saved-copy" @click="copySavedOrder(order)">
