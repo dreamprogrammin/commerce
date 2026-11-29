@@ -230,20 +230,11 @@ export async function loadDeliveries(db: SupabaseClient, now = new Date()): Prom
 }
 
 /**
- * Заказ для экрана приёмки по факту (27.11.2026, utils/receiveScan.ts): тот
- * же разбор, что у «Поставок», плюс штрихкоды и артикулы товаров заказа и
- * штрихкоды всех прочих товаров — чтобы чужую коробку экран узнал сразу.
- * Принимать можно только отправленный поставщику и не закрытый заказ — это
- * проверяет и сама приёмка (admin_receive_supplier_order); здесь закрытый
- * отдаётся, чтобы экран сказал «уже принят», а не «не найден».
+ * Документ для экрана счёта на телефоне — строки, фото, остаток, штрихкоды и
+ * артикулы. С 28.11.2026 документ — задание «Приёмки товаров»: заказы
+ * поставщика одним списком (utils/receivingTasks.ts → mergeTaskOrders).
  */
-export async function loadReceiveOrder(db: SupabaseClient, orderId: string): Promise<ReceiveOrderData> {
-  const data = await loadDeliveries(db)
-  if (!data.ordersReady)
-    throw createError({ statusCode: 409, message: 'Заказов поставщикам ещё нет в базе: нужна миграция 20261031160000' })
-  const order = data.orders.find(o => o.id === orderId)
-  if (!order)
-    throw createError({ statusCode: 404, message: 'Заказ не найден — возможно, он давно закрыт' })
+export async function receiveDocument(db: SupabaseClient, data: DeliveriesData, order: SupplierOrder): Promise<ReceiveOrderData> {
   const ids = [...new Set(order.lines.map(l => l.productId).filter((id): id is string => Boolean(id)))]
   const [own, others] = await Promise.all([
     ids.length

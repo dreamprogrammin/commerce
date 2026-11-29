@@ -7,7 +7,9 @@
  * на этот день».
  *
  * День поставки — как в календаре «Поставок» (`calendarDay`): опоздавшая и
- * ещё не перенесённая ночью поставка — уже сегодня.
+ * ещё не перенесённая ночью поставка — уже сегодня. Заказ без даты поставки
+ * в календаре не стоит, но сегодняшний день его показывает (`undated`): с
+ * 28.11.2026 считать коробки телефоном можно только по заданию дня.
  */
 import type { DeliveryReceipt, SupplierOrder } from './supplierOrders'
 import { almatyDay, calendarDay, isOpenOrder, orderSummary, remaining } from './supplierOrders'
@@ -35,10 +37,19 @@ export interface DaySupplier {
   late: boolean
 }
 
-export function daySuppliers(orders: SupplierOrder[], day: string, today: string, nameOf: (id: string) => string): DaySupplier[] {
+export function daySuppliers(
+  orders: SupplierOrder[],
+  day: string,
+  today: string,
+  nameOf: (id: string) => string,
+  options: { undated?: boolean } = {},
+): DaySupplier[] {
   const by = new Map<string, DaySupplier>()
   for (const order of orders) {
-    if (!isOpenOrder(order) || calendarDay(order, today) !== day)
+    if (!isOpenOrder(order))
+      continue
+    const own = calendarDay(order, today)
+    if (own !== day && !(options.undated && !own && day === today))
       continue
     let entry = by.get(order.supplierId)
     if (!entry) {
@@ -57,7 +68,12 @@ export function daySuppliers(orders: SupplierOrder[], day: string, today: string
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'))
 }
 
-/** Сколько поставщиков ждём по дням — метки календаря */
+/** День «Приёмки товаров», где стоит заказ: без даты — сегодня */
+export function receivingDayOf(order: Pick<SupplierOrder, 'status' | 'expectedAt'>, today: string): string {
+  return calendarDay(order, today) ?? today
+}
+
+/** Сколько поставщиков ждём по дням — метки календаря; заказы без даты в метки не идут */
 export function dayMarks(orders: SupplierOrder[], today: string, nameOf: (id: string) => string): Map<string, { count: number, labels: string[], late?: boolean }> {
   const days = new Set(orders.map(o => isOpenOrder(o) ? calendarDay(o, today) : null).filter((d): d is string => Boolean(d)))
   const marks = new Map<string, { count: number, labels: string[], late?: boolean }>()

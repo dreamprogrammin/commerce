@@ -1,6 +1,7 @@
 /*
  * «Приёмка товаров» (28.11.2026) — только на ЛОКАЛЬНОЙ базе с миграциями
- * поставок 20261126140000 и 20261127120000.
+ * поставок 20261126140000 и 20261127120000; задания на телефон — с
+ * 20261128120000, без неё проверяется, что страница о ней говорит.
  *
  * Владелец: «я захожу в раздел „Приёмка товаров“, далее выбираю дату по
  * календарю — на сегодня календарь ставит по умолчанию сегодня, или можно
@@ -19,7 +20,23 @@
  *     прошедший день без опоздавших; соседние дни стрелками, «Календарь»,
  *     «Сегодня»; несуществующая дата — «Такой даты нет»; «назад» в шапке —
  *     на календарь;
- *  4) 390 и 1366 — без горизонтальной прокрутки; без ошибок консоли.
+ *  4) заказ без даты поставки — в сегодняшнем дне с пометкой, в кнопке
+ *     «Сегодня» — «без даты N», в календаре не считается;
+ *  5) без миграции 20261128120000: «Выгрузка на телефон заработает после
+ *     миграции», меню и галочек нет, маршруты — 409;
+ *  6) с ней — владелец: «выбираю поставщика — можно его выделить или
+ *     поставить галочку, и сверху будут меню „выгрузить на телефон“ … второй
+ *     пункт — „загрузить из телефона“ … и далее мы сверяем со списком»:
+ *     галочка и нажатие на название, «Выбрать всех»; «Загрузить» без задания
+ *     — «не выгружали»; «Выгрузить на телефон» — задание на поставщика с его
+ *     заказами дня, пометка «на телефоне», «Считать», список «На телефоне» на
+ *     главной; посчитанного заново не выгрузить; «Загрузить с телефона» —
+ *     сверка: ждали, телефон, сходится или недостача, «закрыть заказы»;
+ *     телефон прислал новый счёт, пока сверяли, — «Принять» не принимает
+ *     старый, сверка обновляется; поправленное число принимается, штуки
+ *     раскладываются по заказам, остаток растёт, задание закрыто; «Отозвать»;
+ *     по заказам приняли, пока считали, — «сверка устарела», не принимает;
+ *  7) 390 и 1366 — без горизонтальной прокрутки; без ошибок консоли.
  *
  * Данные заводит сам — три поставщика, товары, заказы через API, как в
  * работе, — и в конце всё удаляет.
@@ -29,6 +46,7 @@
  * Стенд: сборка на локальной базе. SHOTS=<папка> — скриншоты.
  */
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import { chromium } from 'playwright'
 
@@ -84,7 +102,22 @@ async function api(path, token, body) {
   return { status: res.status, json }
 }
 
+async function rest(path) {
+  const res = await fetch(`${SUPA}/rest/v1/${path}`, { headers: serviceHeaders })
+  return res.json()
+}
+
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+async function until(fn, ms = 15000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    const value = await fn().catch(() => false)
+    if (value)
+      return value
+    await sleep(200)
+  }
+  return false
+}
 const flat = t => (t ?? '').replace(/\s+/g, ' ').trim()
 
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Almaty' }).format(new Date())
@@ -93,9 +126,8 @@ function addDays(day, n) {
   d.setUTCDate(d.getUTCDate() + n)
   return d.toISOString().slice(0, 10)
 }
-const dm = day => `${day.slice(8, 10)}.${day.slice(5, 7)}`
 const tomorrow = addDays(today, 1)
-const word = (n, one, few, many) => {
+function word(n, one, few, many) {
   const m10 = n % 10
   const m100 = n % 100
   return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many
@@ -104,7 +136,7 @@ const word = (n, one, few, many) => {
 // --- Данные ---
 const stamp = Date.now()
 const tail = String(stamp).slice(-9)
-const SUP = { a: `Приёмка А ${tail}`, b: `Приёмка Б ${tail}`, c: `Приёмка В ${tail}` }
+const SUP = { a: `Приёмка А ${tail}`, b: `Приёмка Б ${tail}`, c: `Приёмка В ${tail}`, d: `Приёмка Г ${tail}` }
 const emails = { admin: `receiving-admin-${stamp}@example.test` }
 const users = []
 let d = null
@@ -122,6 +154,7 @@ BEGIN;
 INSERT INTO public.suppliers (name) VALUES ('${SUP.a}') RETURNING id AS sa \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.b}') RETURNING id AS sb \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.c}') RETURNING id AS sc \\gset
+INSERT INTO public.suppliers (name) VALUES ('${SUP.d}') RETURNING id AS sd \\gset
 INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
 VALUES ('Кукла приёмки ${tail}', 'probe-receiving-1-${tail}', 3000, 'PRCG-1-${tail}', 2, true, :'sa', 1500) RETURNING id AS a1 \\gset
 INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
@@ -130,8 +163,10 @@ INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, 
 VALUES ('Пазл приёмки ${tail}', 'probe-receiving-3-${tail}', 2000, 'PRCG-3-${tail}', 1, true, :'sb', 900) RETURNING id AS b1 \\gset
 INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
 VALUES ('Машинка приёмки ${tail}', 'probe-receiving-4-${tail}', 5000, 'PRCG-4-${tail}', 0, true, :'sc', 2500) RETURNING id AS c1 \\gset
+INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
+VALUES ('Юла приёмки ${tail}', 'probe-receiving-5-${tail}', 800, 'PRCG-5-${tail}', 1, true, :'sd', 300) RETURNING id AS d1 \\gset
 COMMIT;
-SELECT json_build_object('sa', :'sa', 'sb', :'sb', 'sc', :'sc', 'a1', :'a1', 'a2', :'a2', 'b1', :'b1', 'c1', :'c1');
+SELECT json_build_object('sa', :'sa', 'sb', :'sb', 'sc', :'sc', 'sd', :'sd', 'a1', :'a1', 'a2', :'a2', 'b1', :'b1', 'c1', :'c1', 'd1', :'d1');
 `, { admin: adminId })
   return JSON.parse(out.split('\n').pop())
 }
@@ -141,10 +176,11 @@ function cleanup() {
     return
   psql(`
 BEGIN;
-DELETE FROM public.stock_receipts WHERE order_id IN (SELECT id FROM public.supplier_orders WHERE supplier_id IN (:'sa', :'sb', :'sc'));
-DELETE FROM public.supplier_orders WHERE supplier_id IN (:'sa', :'sb', :'sc');
-DELETE FROM public.products WHERE id IN (:'a1', :'a2', :'b1', :'c1');
-DELETE FROM public.suppliers WHERE id IN (:'sa', :'sb', :'sc');
+DELETE FROM public.stock_receipts WHERE order_id IN (SELECT id FROM public.supplier_orders WHERE supplier_id IN (:'sa', :'sb', :'sc', :'sd'));
+DELETE FROM public.supplier_orders WHERE supplier_id IN (:'sa', :'sb', :'sc', :'sd');
+DELETE FROM public.products WHERE id IN (:'a1', :'a2', :'b1', :'c1', :'d1');
+-- Задания на телефон (receiving_tasks) уходят вместе с поставщиками: ON DELETE CASCADE
+DELETE FROM public.suppliers WHERE id IN (:'sa', :'sb', :'sc', :'sd');
 COMMIT;
 `, d)
 }
@@ -153,6 +189,8 @@ const browser = await chromium.launch()
 const pages = []
 const errors = []
 const failed = []
+// «Принять» по устаревшему счёту отвечает 409 нарочно — так страница узнаёт, что счёт сменился; ждём его только у этих заданий
+const expected409 = new Set()
 try {
   const adminId = await createUser(emails.admin)
   users.push(adminId)
@@ -178,6 +216,8 @@ try {
   const a2 = await placeOrder([[d.a2, 2]], today)
   const b1 = await placeOrder([[d.b1, 4]], today)
   const c1 = await placeOrder([[d.c1, 6]], tomorrow)
+  // У Г дата поставки не назначена — её покажет сегодняшний день
+  const d1 = await placeOrder([[d.d1, 2]], null)
   // Б опаздывает: ждали позавчера, ночью ещё не перенесли
   psql(`UPDATE public.supplier_orders SET expected_at = :'day' WHERE id = :'id';`, { day: addDays(today, -2), id: b1.id })
   // По первому заказу А часть уже пришла
@@ -194,6 +234,17 @@ try {
   const suppliersOn = day => new Set(open.filter(o => dayOf(o) === day).map(o => o.supplierId)).size
   const nToday = suppliersOn(today)
   const nTomorrow = suppliersOn(tomorrow)
+  const datedToday = new Set(open.filter(o => dayOf(o) === today).map(o => o.supplierId))
+  const nUndated = new Set(open.filter(o => !o.expectedAt && !datedToday.has(o.supplierId)).map(o => o.supplierId)).size
+  const todayText = [
+    nToday ? `ждём ${nToday} ${word(nToday, 'поставщика', 'поставщиков', 'поставщиков')}` : '',
+    nUndated ? `без даты ${nUndated}` : '',
+  ].filter(Boolean).join(', ') || 'поставок не ждём'
+  // Задания на телефон — только с миграцией 20261128120000
+  const tasksTable = psql(`SELECT to_regclass('public.receiving_tasks') IS NOT NULL;`) === 't'
+  const receiving = await api('/api/admin/receiving', token)
+  check(receiving.status === 200 && receiving.json.tasksReady === tasksTable && Array.isArray(receiving.json.tasks), `данные приёмки: задания ${receiving.json?.tasksReady ? 'есть' : 'ещё не включены'}, таблица ${tasksTable ? 'есть' : 'нет'}`)
+  console.log(tasksTable ? '   (миграция 20261128120000 применена — проверяем задания)' : '   (миграции 20261128120000 нет — проверяем, что страница о ней говорит)')
 
   async function newPage(viewport, path) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
@@ -207,12 +258,16 @@ try {
       // Известное, не отсюда: предзагрузка данных ссылок шапки на пустой локальной
       // базе (404), серверная корзина вошедшего без корзины (406), фото — бакеты пустые (400)
       if (r.status() >= 400 && !/\/_payload\.json/.test(r.url()) && !(r.status() === 406 && r.url().includes('/rest/v1/server_carts'))
-        && !(r.status() === 400 && r.url().startsWith(`${SUPA}/storage/v1/object/public/`))) {
+        && !(r.status() === 400 && r.url().startsWith(`${SUPA}/storage/v1/object/public/`))
+        && !(r.status() === 409 && [...expected409].some(id => r.url().endsWith(`/api/admin/receiving/tasks/${id}/receive`)))) {
         failed.push(`${r.status()} ${r.url().replace(BASE, '')}`)
       }
     })
     await page.goto(`${BASE}/about`, { waitUntil: 'load', timeout: 120000 })
     await page.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__, null, { timeout: 30000 })
+    // После входа магазин грузит профиль (SIGNED_IN). Уйти раньше — запрос оборвётся, и в консоли
+    // останется «Profile loading error: Failed to fetch» (как в check-admin-purchasing; 29.11.2026 так покраснел прогон)
+    const profileDone = page.waitForEvent('requestfinished', { predicate: r => r.url().includes('/rest/v1/profiles'), timeout: 15000 }).catch(() => null)
     const loginError = await page.evaluate(async ({ email, password }) => {
       const nuxt = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$nuxt
       const { error } = await nuxt.$supabase.client.auth.signInWithPassword({ email, password })
@@ -220,6 +275,7 @@ try {
     }, { email: emails.admin, password: PASSWORD })
     if (loginError)
       throw new Error(`вход: ${loginError}`)
+    await profileDone
     if (path)
       await page.goto(`${BASE}${path}`, { waitUntil: 'load', timeout: 120000 })
     return page
@@ -242,7 +298,7 @@ try {
   check(await todayCell.getAttribute('aria-pressed') === 'true', 'сегодня выбрано')
   check(Number(await todayCell.getAttribute('data-count')) === nToday && nToday >= 2, `у сегодня — ${await todayCell.getAttribute('data-count')} поставщиков, по данным ${nToday}`)
   const openToday = flat(await desk.locator('[data-testid=receiving-open-today]').innerText())
-  check(openToday.startsWith('Сегодня, ') && openToday.endsWith(`— ждём ${nToday} ${word(nToday, 'поставщика', 'поставщиков', 'поставщиков')}`), `кнопка: «${openToday}»`)
+  check(openToday.startsWith('Сегодня, ') && openToday.endsWith(`— ${todayText}`) && nUndated >= 1, `кнопка: «${openToday}»`)
   check(await noHScroll(desk), '1366 — без горизонтальной прокрутки')
   if (SHOTS)
     await desk.screenshot({ path: `${SHOTS}/receiving-calendar-1366.png`, fullPage: true })
@@ -271,6 +327,8 @@ try {
   await dayLoaded(desk, today)
   check(flat(await desk.locator('[data-testid=receiving-day-title]').innerText()).startsWith('Сегодня, '), `заголовок: «${flat(await desk.locator('[data-testid=receiving-day-title]').innerText())}»`)
   check(await card(desk, d.sa).count() === 1 && await card(desk, d.sb).count() === 1 && await card(desk, d.sc).count() === 0, 'сегодня — А и Б, без В')
+  check(await card(desk, d.sd).count() === 1 && flat(await card(desk, d.sd).locator('[data-testid=receiving-supplier-order]').innerText()) === `№${num(d1.id)} · 1 позиция, 2 шт. · без даты поставки`, `Г без даты — сегодня с пометкой: «${flat(await card(desk, d.sd).locator('[data-testid=receiving-supplier-order]').innerText().catch(() => ''))}»`)
+  check(await card(desk, d.sa).locator('[data-testid=receiving-supplier-undated]').count() === 0, 'у А пометки «без даты» нет')
   const aOrders = await card(desk, d.sa).locator('[data-testid=receiving-supplier-order]').allInnerTexts()
   check(aOrders.length === 2 && flat(aOrders[0]).startsWith(`№${Math.min(num(a1.id), num(a2.id))} `) && flat(aOrders[1]).startsWith(`№${Math.max(num(a1.id), num(a2.id))} `), `у А два заказа по номерам: ${aOrders.map(flat).join(' | ')}`)
   check(flat(await card(desk, d.sa).locator('[data-testid=receiving-supplier-waiting]').innerText()) === 'часть уже принята — ждём ещё 8 шт.', 'А: часть принята — ждём ещё 8 шт. (10 − 2)')
@@ -309,6 +367,189 @@ try {
   await desk.locator('[data-testid=receiving-day-invalid]').waitFor({ timeout: 30000 })
   check(flat(await desk.locator('[data-testid=receiving-day-invalid]').innerText()).startsWith('Такой даты нет.'), '30 февраля — «Такой даты нет»')
 
+  // Тост — по заголовку с начала и с учётом регистра: hasText строкой ищет подстроку без учёта
+  // регистра, и «На телефоне: Б» находился в описании старого тоста «…ещё считают на телефоне: Б»
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const toast = (page, text) => page.locator('[data-sonner-toast]').filter({ has: page.locator('[data-title]', { hasText: new RegExp(`^${esc(text)}`) }) })
+  // Галочка — поставить, если её нет; нажатие на стоящую её снимает
+  async function pick(page, supplierId) {
+    if (await card(page, supplierId).getAttribute('data-selected') !== 'true')
+      await card(page, supplierId).locator('[data-testid=receiving-supplier-check]').click()
+  }
+  const selectedCount = page => page.locator('[data-testid=receiving-supplier][data-selected=true]').count()
+  const chosenText = async page => flat(await page.locator('[data-testid=receiving-chosen]').innerText())
+  const checkOf = (page, taskId) => page.locator(`[data-testid=receiving-check][data-task="${taskId}"]`)
+  const linesOf = el => el.locator('[data-testid=receiving-check-line]').evaluateAll(els => els.map(e => `${e.dataset.state}:${e.querySelector('[data-testid=receiving-check-qty]').value}`).join(','))
+  const taskRow = async id => (await rest(`receiving_tasks?select=id,supplier_id,order_ids,status,day,revision,counts,base,accepted&id=eq.${id}`))[0]
+  const stockOf = async id => (await rest(`products?select=stock_quantity&id=eq.${id}`))[0].stock_quantity
+  async function refresh(page) {
+    await page.getByRole('button', { name: 'Обновить' }).click()
+    await sleep(300)
+    await page.locator('[data-testid=receiving-day-page] [data-testid=receiving-day-suppliers]').waitFor({ timeout: 30000 })
+    await until(async () => !(await page.getByRole('button', { name: 'Обновить' }).isDisabled()), 15000)
+  }
+
+  await desk.goto(`${BASE}/admin/receiving/${today}`, { waitUntil: 'load' })
+  await dayLoaded(desk, today)
+  if (!tasksTable) {
+    console.log('\n== без миграции 20261128120000')
+    check(await desk.locator('[data-testid=receiving-no-tasks]').isVisible() && /после миграции базы 20261128120000/.test(flat(await desk.locator('[data-testid=receiving-no-tasks]').innerText())), 'день: «Выгрузка на телефон заработает после миграции»')
+    check(await desk.locator('[data-testid=receiving-toolbar]').count() === 0 && await desk.locator('[data-testid=receiving-supplier-check]').count() === 0 && await card(desk, d.sa).count() === 1, 'меню и галочек нет, поставщики видны')
+    const sendNo = await api('/api/admin/receiving/send', token, { orderIds: [a1.id], day: today })
+    const docNo = await api(`/api/admin/receiving/tasks/${randomUUID()}`, token)
+    const upNo = await api(`/api/admin/receiving/tasks/${randomUUID()}/upload`, token, { counts: { [d.a1]: 1 }, base: 0 })
+    check(sendNo.status === 409 && docNo.status === 409 && upNo.status === 409 && /после миграции базы 20261128120000/.test(sendNo.json?.message), `маршруты заданий — 409 «${sendNo.json?.message}»`)
+  }
+  else {
+    console.log('\n== галочки и меню')
+    const sendBtn = desk.locator('[data-testid=receiving-send]')
+    const loadBtn = desk.locator('[data-testid=receiving-load]')
+    check(await desk.locator('[data-testid=receiving-toolbar]').isVisible() && await desk.locator('[data-testid=receiving-no-tasks]').count() === 0, 'меню над списком поставщиков')
+    check(await sendBtn.isDisabled() && await loadBtn.isDisabled() && await chosenText(desk) === 'Выбрать всех', 'никто не выбран — «Выгрузить» и «Загрузить» неактивны')
+    await pick(desk, d.sa)
+    check(await card(desk, d.sa).getAttribute('data-selected') === 'true' && await chosenText(desk) === 'Выбрано: 1' && !(await sendBtn.isDisabled()), 'галочка у А — «Выбрано: 1», кнопки активны')
+    await card(desk, d.sb).locator('[data-testid=receiving-supplier-name]').click()
+    check(await card(desk, d.sb).getAttribute('data-selected') === 'true' && await chosenText(desk) === 'Выбрано: 2', 'нажатие на название Б — тоже галочка')
+    const total = await desk.locator('[data-testid=receiving-supplier]').count()
+    await desk.locator('[data-testid=receiving-select-all]').click()
+    check(await chosenText(desk) === `Выбрано: ${total}`, `«Выбрать всех» — все ${total}`)
+    await desk.locator('[data-testid=receiving-select-all]').click()
+    check(await chosenText(desk) === 'Выбрать всех' && await desk.locator('[data-testid=receiving-supplier][data-selected=true]').count() === 0, 'ещё раз — никого')
+
+    console.log('\n== «Загрузить с телефона» — пока нечего')
+    await pick(desk, d.sa)
+    await loadBtn.click()
+    await toast(desk, 'С телефона загружать нечего').waitFor({ timeout: 15000 })
+    check(flat(await toast(desk, 'С телефона загружать нечего').innerText()).includes(`не выгружали на телефон: ${SUP.a}`), `тост: «${flat(await toast(desk, 'С телефона загружать нечего').innerText())}»`)
+    check(await desk.locator('[data-testid=receiving-check]').count() === 0, 'сверки нет')
+
+    console.log('\n== «Выгрузить на телефон» — А и Б')
+    await pick(desk, d.sb)
+    await sendBtn.click()
+    await toast(desk, `На телефоне: ${SUP.a}, ${SUP.b}`).waitFor({ timeout: 15000 })
+    const sent = await rest(`receiving_tasks?select=id,supplier_id,order_ids,status,day&supplier_id=in.(${d.sa},${d.sb})`)
+    const taskA = sent.find(t => t.supplier_id === d.sa)
+    const taskB = sent.find(t => t.supplier_id === d.sb)
+    check(sent.length === 2 && taskA?.status === 'sent' && taskB?.status === 'sent' && taskA.day === today, `по заданию на поставщика: ${sent.map(t => t.status).join(', ')}`)
+    check([...taskA.order_ids].sort().join() === [a1.id, a2.id].sort().join() && taskB.order_ids.join() === b1.id, 'в задании А — оба его заказа дня, у Б — опоздавший')
+    await until(async () => await card(desk, d.sa).getAttribute('data-task-status') === 'sent', 15000)
+    check(flat(await card(desk, d.sa).locator('[data-testid=receiving-supplier-phone]').innerText()) === 'на телефоне' && await card(desk, d.sb).getAttribute('data-task-status') === 'sent', 'у А и Б — «на телефоне»')
+    const lineA = flat(await card(desk, d.sa).locator('[data-testid=receiving-supplier-task]').innerText())
+    const [n1, n2] = [num(a1.id), num(a2.id)].sort((x, y) => x - y)
+    check(lineA.startsWith('Выгружено на телефон в ') && lineA.includes(`№${n1}, №${n2}`), `строка задания: «${lineA}»`)
+    check(await card(desk, d.sa).locator('[data-testid=receiving-supplier-count]').getAttribute('href') === `/admin/receiving/count/${taskA.id}`, '«Считать» — на счёт задания')
+    check(await desk.locator('[data-testid=receiving-supplier][data-selected=true]').count() === 0, 'после выгрузки галочки сняты')
+    if (SHOTS)
+      await desk.screenshot({ path: `${SHOTS}/receiving-sent-1366.png`, fullPage: true })
+
+    console.log('\n== «На телефоне» на главной приёмки')
+    const list = await newPage({ width: 390, height: 844 }, '/admin/receiving')
+    await list.locator('[data-testid=receiving-phone]').waitFor({ timeout: 30000 })
+    const rowA = list.locator(`[data-testid=receiving-phone-task][data-task="${taskA.id}"]`)
+    check(await rowA.count() === 1 && flat(await rowA.innerText()).startsWith(`${SUP.a} №${n1}, №${n2} · считаем`), `строка А: «${flat(await rowA.innerText().catch(() => ''))}»`)
+    check(await rowA.locator('[data-testid=receiving-phone-count]').getAttribute('href') === `/admin/receiving/count/${taskA.id}` && await list.locator(`[data-testid=receiving-phone-task][data-task="${taskB.id}"]`).count() === 1, '«Считать» у А, Б тоже в списке')
+    check(await noHScroll(list), '«На телефоне» на 390 — без горизонтальной прокрутки')
+    if (SHOTS)
+      await list.screenshot({ path: `${SHOTS}/receiving-phone-list-390.png`, fullPage: true })
+
+    console.log('\n== телефон прислал счёт А')
+    // Телефон — запросом, как его страница «Отправить на ноутбук»: кукла 3 из 3, мяч 4 из 5
+    const up1 = await api(`/api/admin/receiving/tasks/${taskA.id}/upload`, token, { counts: { [d.a1]: 3, [d.a2]: 4 }, base: 2 })
+    check(up1.status === 200 && up1.json.revision === 1 && up1.json.units === 7, `счёт А: ${up1.status} ${up1.json?.units} шт., счёт №${up1.json?.revision}`)
+    await refresh(desk)
+    await until(async () => await card(desk, d.sa).getAttribute('data-task-status') === 'uploaded', 15000)
+    check(flat(await card(desk, d.sa).locator('[data-testid=receiving-supplier-phone]').innerText()) === 'посчитано на телефоне', 'у А — «посчитано на телефоне»')
+    check(flat(await card(desk, d.sa).locator('[data-testid=receiving-supplier-task]').innerText()).includes('— отметьте и «Загрузить с телефона»'), 'подсказка: отметьте и «Загрузить с телефона»')
+    await until(async () => flat(await list.locator(`[data-testid=receiving-phone-task][data-task="${taskA.id}"]`).innerText()).includes('посчитано'), 1000)
+    // Посчитанное заново не выгрузить — счёт бы пропал
+    await pick(desk, d.sa)
+    await sendBtn.click()
+    await toast(desk, 'Счёт с телефона ждёт сверки').waitFor({ timeout: 15000 })
+    check((await taskRow(taskA.id)).status === 'uploaded', 'посчитанного А заново не выгрузить — задание не тронуто')
+
+    console.log('\n== «Загрузить с телефона» — сверка')
+    await pick(desk, d.sb)
+    await loadBtn.click()
+    await toast(desk, `Загружено с телефона: ${SUP.a}`).waitFor({ timeout: 15000 })
+    check(flat(await toast(desk, `Загружено с телефона: ${SUP.a}`).innerText()).includes(`ещё считают на телефоне: ${SUP.b}`), 'Б ещё считают — сказано')
+    check(await selectedCount(desk) === 0, 'после «Загрузить с телефона» галочки сняты')
+    const chk = checkOf(desk, taskA.id)
+    await chk.waitFor({ timeout: 10000 })
+    check(await desk.locator('[data-testid=receiving-check]').count() === 1, 'сверка — только у А')
+    // Кукла: ждали 3 (5 − 2 принятых), телефон 3; мяч: ждали 5 (3 + 2 по двум заказам), телефон 4
+    check(await linesOf(chk) === 'ok:3,short:4', `строки: ${await linesOf(chk)}`)
+    const lineTexts = await chk.locator('[data-testid=receiving-check-line]').allInnerTexts()
+    check(flat(lineTexts[0]).includes('ждали 3 · телефон 3') && flat(lineTexts[1]).includes('ждали 5 · телефон 4') && flat(lineTexts[1]).includes('не хватает 1'), `ждали и телефон: ${lineTexts.map(flat).join(' | ')}`)
+    check(flat(await chk.locator('[data-testid=receiving-check-summary]').innerText()) === 'Сходится 1 из 2 строк · не хватает в 1.', `итог: «${flat(await chk.locator('[data-testid=receiving-check-summary]').innerText())}»`)
+    check(await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 7 шт.', 'недостача — «закрыть заказы»; «Принять 7 шт.»')
+    if (SHOTS)
+      await desk.screenshot({ path: `${SHOTS}/receiving-check-1366.png`, fullPage: true })
+
+    console.log('\n== пока сверяли, телефон прислал новый счёт')
+    const up2 = await api(`/api/admin/receiving/tasks/${taskA.id}/upload`, token, { counts: { [d.a1]: 3, [d.a2]: 5 }, base: 2 })
+    check(up2.status === 200 && up2.json.revision === 2, `второй счёт: №${up2.json?.revision}`)
+    const stockBefore = [await stockOf(d.a1), await stockOf(d.a2)]
+    expected409.add(taskA.id)
+    await chk.locator('[data-testid=receiving-check-accept]').click()
+    await chk.locator('[data-testid=receiving-check-notice]').waitFor({ timeout: 15000 })
+    check(flat(await chk.locator('[data-testid=receiving-check-notice]').innerText()).startsWith('Телефон прислал новый счёт'), `плашка: «${flat(await chk.locator('[data-testid=receiving-check-notice]').innerText())}»`)
+    check(JSON.stringify([await stockOf(d.a1), await stockOf(d.a2)]) === JSON.stringify(stockBefore) && (await taskRow(taskA.id)).status === 'uploaded', 'старый счёт не принят — остатки прежние')
+    check(await until(async () => await linesOf(chk) === 'ok:3,ok:5', 5000) && await chk.locator('[data-testid=receiving-check-close]').count() === 0 && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 8 шт.', `сверка — по новому счёту: ${await linesOf(chk)}`)
+
+    console.log('\n== поправили число — «Принять»')
+    const qtyA1 = chk.locator(`[data-testid=receiving-check-line][data-product="${d.a1}"] [data-testid=receiving-check-qty]`)
+    await qtyA1.fill('2')
+    await qtyA1.press('Tab')
+    check(await linesOf(chk) === 'short:2,ok:5' && await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 7 шт.', `кукла 2 — недостача: ${await linesOf(chk)}`)
+    await chk.locator('[data-testid=receiving-check-accept]').click()
+    const okToast = toast(desk, `Принято 7 шт. — ${SUP.a}`)
+    await okToast.waitFor({ timeout: 20000 })
+    check(flat(await okToast.innerText()).includes(`Закрыт №${num(a2.id)}`) && flat(await okToast.innerText()).includes(`№${num(a1.id)} — ждём остальное`), `тост: «${flat(await okToast.innerText())}»`)
+    check(await stockOf(d.a1) === stockBefore[0] + 2 && await stockOf(d.a2) === stockBefore[1] + 5, `остатки: кукла ${stockBefore[0]}→${await stockOf(d.a1)}, мяч ${stockBefore[1]}→${await stockOf(d.a2)}`)
+    const doneA = await taskRow(taskA.id)
+    check(doneA.status === 'done' && doneA.accepted.length === 2, `задание А — ${doneA.status}`)
+    const ordersA = await rest(`supplier_orders?select=id,status,supplier_order_items(product_id,quantity,received_quantity)&id=in.(${a1.id},${a2.id})`)
+    const oA1 = ordersA.find(o => o.id === a1.id)
+    const oA2 = ordersA.find(o => o.id === a2.id)
+    const got1 = Object.fromEntries(oA1.supplier_order_items.map(i => [i.product_id, i.received_quantity]))
+    // Мяч 5: старый заказ — до заказанного (3), остальное — новому (2)
+    check(oA1.status === 'in_transit' && got1[d.a1] === 4 && got1[d.a2] === 3 && oA2.status === 'received' && oA2.supplier_order_items[0].received_quantity === 2, `по заказам: №${num(a1.id)} ${oA1.status} (кукла ${got1[d.a1]}, мяч ${got1[d.a2]}), №${num(a2.id)} ${oA2.status}`)
+    await until(async () => await card(desk, d.sa).getAttribute('data-task-status') === '', 15000)
+    check(await checkOf(desk, taskA.id).count() === 0 && await card(desk, d.sa).locator('[data-testid=receiving-supplier-order]').count() === 1, 'сверка ушла; у А остался открытый заказ')
+    check(flat(await desk.locator(`[data-testid=receiving-received][data-supplier="${d.sa}"]`).innerText()).includes(`№${n1}, №${n2}`), 'А — в «Принято в этот день» с обоими заказами')
+
+    console.log('\n== «Отозвать» задание Б')
+    await pick(desk, d.sb)
+    await card(desk, d.sb).locator('[data-testid=receiving-cancel]').click()
+    check(flat(await card(desk, d.sb).locator('[data-testid=receiving-supplier-task]').innerText()).includes('Отозвать с телефона?'), 'спрашивает «Отозвать с телефона?»')
+    await card(desk, d.sb).locator('[data-testid=receiving-cancel-yes]').click()
+    await toast(desk, `Задание отозвано: ${SUP.b}`).waitFor({ timeout: 15000 })
+    check((await taskRow(taskB.id)).status === 'cancelled' && await until(async () => await card(desk, d.sb).getAttribute('data-task-status') === '', 10000), 'Б отозван — пометки нет')
+    check(await card(desk, d.sb).getAttribute('data-selected') === 'false', 'после «Отозвать» галочка у Б снята')
+
+    console.log('\n== пока считали, по заказу приняли — сверка устарела')
+    await pick(desk, d.sb)
+    await sendBtn.click()
+    await toast(desk, `На телефоне: ${SUP.b}`).waitFor({ timeout: 15000 })
+    const [taskB2] = await rest(`receiving_tasks?select=id&supplier_id=eq.${d.sb}&status=eq.sent`)
+    const upB = await api(`/api/admin/receiving/tasks/${taskB2.id}/upload`, token, { counts: { [d.b1]: 4 }, base: 0 })
+    check(upB.status === 200, `счёт Б: ${upB.status}`)
+    const meanwhile = await api(`/api/admin/restock/orders/${b1.id}/receive`, token, { items: [{ productId: d.b1, quantity: 1 }], close: false })
+    check(meanwhile.status === 200, 'тем временем окном «Принять» приняли 1 пазл')
+    const stockB = await stockOf(d.b1)
+    await pick(desk, d.sb)
+    await loadBtn.click()
+    const chkB = checkOf(desk, taskB2.id)
+    await chkB.waitFor({ timeout: 15000 })
+    expected409.add(taskB2.id)
+    await chkB.locator('[data-testid=receiving-check-accept]').click()
+    await chkB.locator('[data-testid=receiving-check-notice]').waitFor({ timeout: 15000 })
+    check(/сверка устарела/.test(flat(await chkB.locator('[data-testid=receiving-check-notice]').innerText())) && await stockOf(d.b1) === stockB && (await taskRow(taskB2.id)).status === 'uploaded', `не принято, плашка: «${flat(await chkB.locator('[data-testid=receiving-check-notice]').innerText())}»`)
+    await card(desk, d.sb).locator('[data-testid=receiving-cancel]').click()
+    await card(desk, d.sb).locator('[data-testid=receiving-cancel-yes]').click()
+    check(await until(async () => (await taskRow(taskB2.id)).status === 'cancelled', 10000) && await until(async () => await chkB.count() === 0, 10000), 'устаревшее задание отозвано, сверка убрана')
+  }
+
   console.log('\n== телефон, 390')
   const phone = await newPage({ width: 390, height: 844 }, '/admin/receiving')
   await phone.locator('[data-testid=delivery-calendar]').waitFor({ timeout: 30000 })
@@ -323,6 +564,31 @@ try {
   check(await noHScroll(phone), 'день на 390 — без горизонтальной прокрутки')
   if (SHOTS)
     await phone.screenshot({ path: `${SHOTS}/receiving-day-390.png`, fullPage: true })
+  if (tasksTable) {
+    console.log('\n== 390: Г без даты — на телефон, счёт, сверка, «Принять»')
+    await pick(phone, d.sd)
+    await phone.locator('[data-testid=receiving-send]').click()
+    await toast(phone, `На телефоне: ${SUP.d}`).waitFor({ timeout: 15000 })
+    const [taskD] = await rest(`receiving_tasks?select=id,order_ids&supplier_id=eq.${d.sd}&status=eq.sent`)
+    check(taskD?.order_ids.join() === d1.id, 'заказ без даты — в задании Г')
+    const upD = await api(`/api/admin/receiving/tasks/${taskD.id}/upload`, token, { counts: { [d.d1]: 2 }, base: 0 })
+    check(upD.status === 200, `счёт Г: ${upD.status}`)
+    await pick(phone, d.sd)
+    await phone.locator('[data-testid=receiving-load]').click()
+    const chkD = checkOf(phone, taskD.id)
+    await chkD.waitFor({ timeout: 15000 })
+    await sleep(500)
+    check(await linesOf(chkD) === 'ok:2' && await noHScroll(phone), `сверка на 390 — сходится, без горизонтальной прокрутки: ${await linesOf(chkD)}`)
+    const toolbarBox = await phone.locator('[data-testid=receiving-toolbar]').boundingBox()
+    check(toolbarBox && toolbarBox.width <= 390 - 32 + 1, `меню на 390 помещается: ${toolbarBox?.width} px`)
+    if (SHOTS)
+      await phone.screenshot({ path: `${SHOTS}/receiving-check-390.png`, fullPage: true })
+    const stockD = await stockOf(d.d1)
+    await chkD.locator('[data-testid=receiving-check-accept]').click()
+    await toast(phone, `Принято 2 шт. — ${SUP.d}`).waitFor({ timeout: 20000 })
+    const [oD] = await rest(`supplier_orders?select=status&id=eq.${d1.id}`)
+    check(await stockOf(d.d1) === stockD + 2 && oD.status === 'received', `Г: юла ${stockD}→${await stockOf(d.d1)}, заказ ${oD.status}`)
+  }
 
   check(errors.length === 0, `без ошибок консоли${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
   check(failed.length === 0, `без неудачных запросов${failed.length ? `: ${failed.slice(0, 5).join(' | ')}` : ''}`)

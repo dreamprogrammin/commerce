@@ -611,7 +611,8 @@ export default defineNuxtConfig({
           'Referrer-Policy': 'strict-origin-when-cross-origin',
           /*
            * Камера — только самому сайту (27.11.2026): ею сканируют штрихкоды
-           * на «Приёмке по факту» в админке (/admin/deliveries/receive/…).
+           * на экране счёта приёмки в админке (/admin/receiving/count/…; до
+           * 28.11.2026 — /admin/deliveries/receive/…).
            * Разрешена на всех страницах, а не правилом для /admin/**: сайт
            * ставится на телефон приложением со start_url «/», в админку оттуда
            * переходят без перезагрузки, и политику даёт заголовок первой

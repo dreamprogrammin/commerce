@@ -2544,6 +2544,68 @@ export interface Database {
           },
         ]
       }
+      receiving_tasks: {
+        Row: {
+          base: number | null
+          closed_at: string | null
+          closed_by: string | null
+          counts: Json | null
+          accepted: Json | null
+          day: string
+          id: string
+          order_ids: string[]
+          revision: number
+          sent_at: string
+          sent_by: string | null
+          status: string
+          supplier_id: string
+          uploaded_at: string | null
+          uploaded_by: string | null
+        }
+        Insert: {
+          base?: number | null
+          closed_at?: string | null
+          closed_by?: string | null
+          counts?: Json | null
+          accepted?: Json | null
+          day: string
+          id?: string
+          order_ids: string[]
+          revision?: number
+          sent_at?: string
+          sent_by?: string | null
+          status?: string
+          supplier_id: string
+          uploaded_at?: string | null
+          uploaded_by?: string | null
+        }
+        Update: {
+          base?: number | null
+          closed_at?: string | null
+          closed_by?: string | null
+          counts?: Json | null
+          accepted?: Json | null
+          day?: string
+          id?: string
+          order_ids?: string[]
+          revision?: number
+          sent_at?: string
+          sent_by?: string | null
+          status?: string
+          supplier_id?: string
+          uploaded_at?: string | null
+          uploaded_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'receiving_tasks_supplier_id_fkey'
+            columns: ['supplier_id']
+            isOneToOne: false
+            referencedRelation: 'suppliers'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       reminder_logs: {
         Row: {
           cart_snapshot: Json | null
@@ -3450,6 +3512,33 @@ export interface Database {
       }
     }
     Functions: {
+      admin_cancel_receiving_task: {
+        Args: { p_admin_id: string, p_task_id: string }
+        Returns: Json
+      }
+      admin_receive_receiving_task: {
+        Args: {
+          p_admin_id: string
+          p_close?: boolean
+          p_items: Json
+          p_revision: number
+          p_task_id: string
+        }
+        Returns: Json
+      }
+      admin_send_receiving_tasks: {
+        Args: { p_admin_id: string, p_day: string, p_order_ids: string[] }
+        Returns: Json
+      }
+      admin_upload_receiving_count: {
+        Args: {
+          p_admin_id: string
+          p_base: number
+          p_counts: Json
+          p_task_id: string
+        }
+        Returns: Json
+      }
       ai_usage_add: {
         Args: { p_input: number, p_model: string, p_output: number, p_posts: number }
         Returns: undefined
