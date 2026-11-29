@@ -131,6 +131,23 @@ async function until(fn, ms = 15000) {
     await sleep(300)
   }
 }
+/**
+ * Ячейка дня в календаре (`DeliveryCalendar`). Календарь показывает один месяц, и дня соседнего в сетке
+ * может не быть: в последние дни месяца срок «сегодня + 3» уже в следующем, окно даты открывается на нём,
+ * и ни вчера, ни сегодня там нет (29.11.2026 так покраснел прогон). Тогда листаем к месяцу дня, если стрелка
+ * открыта. Дня нет и после — возвращается пустой локатор: так бывает с «вчера», когда сегодня понедельник
+ * и первое число, а в прошлый месяц окно не пускает.
+ */
+async function calendarDay(scope, day) {
+  const cell = scope.locator(`[data-testid=calendar-day][data-day="${day}"]`)
+  if (await cell.count() === 0) {
+    const month = await scope.locator('[data-testid=delivery-calendar]').getAttribute('data-month')
+    const arrow = scope.locator(`[data-testid=calendar-${day.slice(0, 7) < month ? 'prev' : 'next'}]`)
+    if (await arrow.isEnabled())
+      await arrow.click()
+  }
+  return cell
+}
 
 const flat = t => (t ?? '').replace(/\s+/g, ' ').trim()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Almaty' }).format(new Date())
@@ -454,8 +471,11 @@ try {
 
   await waitCard.locator('[data-testid=order-expected]').click()
   await dateDialog.waitFor()
-  check(await dateDialog.locator(`[data-testid=calendar-day][data-day="${addDays(today, -1)}"]`).isDisabled() && await dateDialog.locator(`[data-testid=calendar-day][data-day="${addDays(today, 3)}"]`).getAttribute('aria-pressed') === 'true', 'календарь в окне: выбран день поставки, вчера — закрыт')
-  await dateDialog.locator(`[data-testid=calendar-day][data-day="${today}"]`).click()
+  // Сначала выбранный день: окно открыто на его месяце, дальше оно может перелистнуться ко вчера
+  const pickedDay = await dateDialog.locator(`[data-testid=calendar-day][data-day="${addDays(today, 3)}"]`).getAttribute('aria-pressed') === 'true'
+  const yesterday = await calendarDay(dateDialog, addDays(today, -1))
+  check(pickedDay && (await yesterday.count() === 0 || await yesterday.isDisabled()), 'календарь в окне: выбран день поставки, вчера — закрыт')
+  await (await calendarDay(dateDialog, today)).click()
   check(await dateDialog.locator('[data-testid=date-input]').inputValue() === today && flat(await dateDialog.locator('[data-testid=date-hint]').innerText()) === 'сегодня', 'день выбран кликом по календарю — «сегодня»')
   await dateDialog.locator('[data-testid=date-submit]').click()
   await until(async () => await expected.getAttribute('data-kind') === 'today')
@@ -483,9 +503,9 @@ try {
   check(await todayCell.getAttribute('data-count') === '1' && flat(await todayCell.innerText()).includes('1'), 'в календаре на сегодня — 1 поставка')
   check(flat(await page.locator('[data-testid=deliveries-summary]').innerText()).includes('Переносились: 1'), 'сверху — «Переносились: 1»')
   // Клик по другому дню — его список; обратно — заказ дня
-  await page.locator(`[data-testid=deliveries-calendar-card] [data-testid=calendar-day][data-day="${addDays(today, 1)}"]`).click()
+  await (await calendarDay(page.locator('[data-testid=deliveries-calendar-card]'), addDays(today, 1))).click()
   check(await page.locator('[data-testid=calendar-day-list]').getAttribute('data-day') === addDays(today, 1) && await page.locator('[data-testid=calendar-day-order]').count() === 0, 'клик по завтра — поставок на этот день не ждём')
-  await todayCell.click()
+  await (await calendarDay(page.locator('[data-testid=deliveries-calendar-card]'), today)).click()
   const dayOrder = page.locator('[data-testid=calendar-day-order]')
   check(await dayOrder.count() === 1 && flat(await dayOrder.innerText()).includes(`${SUPPLIER} · №${o1.number}`) && flat(await dayOrder.innerText()).includes('перенесена 2 раза'), `список дня: «${flat(await dayOrder.innerText().catch(() => ''))}»`)
   if (SHOTS)
@@ -501,7 +521,7 @@ try {
   // Ручная дата — новый план: счёт переносов с нуля
   await waitCard.locator('[data-testid=order-expected]').click()
   await dateDialog.waitFor()
-  await dateDialog.locator(`[data-testid=calendar-day][data-day="${addDays(today, 1)}"]`).click()
+  await (await calendarDay(dateDialog, addDays(today, 1))).click()
   await dateDialog.locator('[data-testid=date-submit]').click()
   await until(async () => (await dbOrders())[0].expected_at === addDays(today, 1))
   ;[o1] = await dbOrders()
