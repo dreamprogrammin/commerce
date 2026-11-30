@@ -90,6 +90,25 @@ export async function loadTaskDocument(db: SupabaseClient, taskId: string): Prom
   return { ...doc, task, numbers: orders.map(o => o.number).sort((a, b) => a - b) }
 }
 
+/**
+ * Тело «счёт телефона»: `{ counts, base }` — товар → штук (0–9999) и сколько
+ * по заказам задания было принято, когда начинали счёт. Общее для страницы
+ * счёта в браузере и мини-приложения Telegram.
+ */
+export function parseCountBody(body: { counts?: unknown, base?: unknown } | null | undefined): { counts: Record<string, number>, base: number } {
+  const counts = body?.counts
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts) || Object.keys(counts).length > 300)
+    throw createError({ statusCode: 400, message: 'Не передан счёт' })
+  for (const [productId, n] of Object.entries(counts)) {
+    if (!isUuid(productId) || !Number.isInteger(n) || (n as number) < 0 || (n as number) > 9999)
+      throw createError({ statusCode: 400, message: 'Посчитать можно от 0 до 9999 штук' })
+  }
+  const base = body?.base
+  if (!Number.isInteger(base) || (base as number) < 0)
+    throw createError({ statusCode: 400, message: 'Не передано, с чего начинали счёт' })
+  return { counts: counts as Record<string, number>, base: base as number }
+}
+
 export function taskIdParam(id: string | undefined): string {
   if (!isUuid(id))
     throw createError({ statusCode: 400, message: 'Неверный id задания' })

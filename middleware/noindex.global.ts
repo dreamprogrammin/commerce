@@ -16,6 +16,7 @@ export default defineNuxtRouteMiddleware((to) => {
     '/checkout',
     '/order',
     '/notifications',
+    '/tg',
   ]
 
   // Проверяем wildcard паттерны

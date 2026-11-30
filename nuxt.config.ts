@@ -66,6 +66,8 @@ const ROBOTS_PRIVATE_PATHS = [
   '/search',
   '/notifications',
   '/auth',
+  // Мини-приложение бота для приёмки (29.11.2026): открывается только из Telegram
+  '/tg',
   '/api/**',
   // ЗДЕСЬ НЕ ДОЛЖНО БЫТЬ правила из слэша, двух звёздочек и
   // слэша. Оно тут стояло и убрано 20 августа 2026 — ниже почему,
@@ -442,6 +444,7 @@ export default defineNuxtConfig({
       '/checkout',
       '/search',
       '/notifications',
+      '/tg/**',
       /*
        * '/brands' ОТСЮДА УБРАН — намеренно, не забыт.
        *
@@ -622,7 +625,8 @@ export default defineNuxtConfig({
           'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
           'Content-Security-Policy-Report-Only': [
             `default-src 'self'`,
-            `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com`,
+            // telegram.org — скрипт мини-приложения бота на /tg/** (приёмка, 29.11.2026)
+            `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://telegram.org`,
             `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
             `font-src 'self' https://fonts.gstatic.com`,
             `img-src 'self' data: blob: https://gvsdevsvzgcivpphcuai.supabase.co https://www.google-analytics.com https://www.googletagmanager.com`,
@@ -843,6 +847,9 @@ export default defineNuxtConfig({
       // Индексации не теряем: профиль и так закрыт `noindex` в layouts/Profile.vue
       // и исключён из карты сайта.
       '/profile/**': { ssr: false },
+      // Приёмка в Telegram (29.11.2026): данные запуска Telegram есть только в
+      // клиенте, без них страница ничего не покажет; в поиске ей не место
+      '/tg/**': { ssr: false, robots: 'noindex, nofollow' },
     },
     // В dev файловый драйвер кэша хранит SWR-payload по пути маршрута,
     // из-за чего «/catalog» (файл) конфликтует с «/catalog/products/**» (нужна директория)

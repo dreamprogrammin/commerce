@@ -244,6 +244,7 @@ const browser = await chromium.launch()
 const browsers = [browser]
 const pages = []
 const errors = []
+const clippedToasts = []
 const failed = []
 const seo = []
 try {
@@ -287,6 +288,20 @@ try {
           return stream
         }
       }
+    })
+    // Описание тоста режется до двух строк (assets/css/toast.css) — каждый показанный тост меряется
+    await ctx.exposeBinding('__toastClipped', (_src, text) => clippedToasts.push(`${viewport.width}: ${text}`))
+    await ctx.addInitScript(() => {
+      new MutationObserver(() => {
+        for (const t of document.querySelectorAll('[data-sonner-toast]:not([data-clip-seen])')) {
+          t.setAttribute('data-clip-seen', '')
+          setTimeout(() => {
+            const desc = t.querySelector('[data-description]')
+            if (desc && desc.scrollHeight > desc.clientHeight + 1)
+              window.__toastClipped(`${t.querySelector('[data-title]')?.textContent} / ${desc.textContent}`)
+          }, 300)
+        }
+      }).observe(document, { childList: true, subtree: true })
     })
     // Поисковики — заглушкой: считаем, о каких адресах им сказали
     await ctx.route('**/api/seo/notify-indexing', async (r) => {
@@ -730,6 +745,7 @@ try {
 
   console.log('\n== консоль')
   check(!errors.length && !failed.length, `ошибок консоли нет: ${errors.length}, ответов с ошибкой: ${failed.length}`)
+  check(clippedToasts.length === 0, `описания тостов не срезаны${clippedToasts.length ? `: ${[...new Set(clippedToasts)].join(' | ')}` : ''}`)
   if (errors.length || failed.length)
     console.error(`ошибки консоли: ${JSON.stringify(errors.slice(0, 5))}\nответы с ошибкой: ${JSON.stringify(failed.slice(0, 5))}`)
 }

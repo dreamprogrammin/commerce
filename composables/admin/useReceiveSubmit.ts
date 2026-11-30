@@ -7,8 +7,8 @@ import { plural } from '@/utils/restockOrder'
 
 /**
  * «Принять» — одно на окно приёмки (components/admin/purchasing/ReceiveOrderDialog.vue)
- * и сверку счёта с телефона на дне «Приёмки товаров» (pages/admin/receiving/[day].vue,
- * 28.11.2026): пришедшее — к остатку, кеш карточек — сразу, показанные новые
+ * и «Оприходовать» сверки счёта с телефона на дне «Приёмки товаров»
+ * (pages/admin/receiving/[day].vue, 28.11.2026): пришедшее — к остатку, кеш карточек — сразу, показанные новые
  * товары — поисковикам, итог — тостом. Ошибку бросает: что с ней делать, решает страница.
  */
 export function useReceiveSubmit() {
@@ -71,7 +71,7 @@ export function useReceiveSubmit() {
     })
     const closed = result.orders.filter(o => o.status === 'received').map(o => `№${o.number}`)
     const open = result.orders.filter(o => o.status !== 'received').map(o => `№${o.number}`)
-    toast.success(`Принято ${result.units} шт. — ${supplier}`, {
+    toast.success(`Оприходовано ${result.units} шт. — ${supplier}`, {
       description: [
         closed.length ? `${closed.length > 1 ? 'Закрыты' : 'Закрыт'} ${closed.join(', ')}` : '',
         open.length ? `${open.join(', ')} — ждём остальное` : '',

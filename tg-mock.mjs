@@ -9,6 +9,13 @@ http.createServer((req, res) => {
       method: req.url.split('/').pop(), body: body ? JSON.parse(body) : null,
     }) + '\n')
     const method = req.url.split('/').pop()
+    // Чат 403000403 — человек остановил бота: Telegram отвечает 403
+    // (приёмка в Telegram, check-tg-receiving.mjs)
+    if (body && JSON.parse(body).chat_id === 403000403) {
+      res.writeHead(403, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }))
+      return
+    }
     // getMe отвечает как настоящий Telegram: боту нужен свой ник, чтобы
     // собрать ссылку «написать в личку».
     const result = method === 'getMe'

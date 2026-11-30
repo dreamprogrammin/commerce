@@ -32,7 +32,7 @@
  *     заказами дня, пометка «на телефоне», «Считать», список «На телефоне» на
  *     главной; посчитанного заново не выгрузить; «Загрузить с телефона» —
  *     сверка: ждали, телефон, сходится или недостача, «закрыть заказы»;
- *     телефон прислал новый счёт, пока сверяли, — «Принять» не принимает
+ *     телефон прислал новый счёт, пока сверяли, — «Оприходовать» не принимает
  *     старый, сверка обновляется; поправленное число принимается, штуки
  *     раскладываются по заказам, остаток растёт, задание закрыто; «Отозвать»;
  *     по заказам приняли, пока считали, — «сверка устарела», не принимает;
@@ -188,8 +188,9 @@ COMMIT;
 const browser = await chromium.launch()
 const pages = []
 const errors = []
+const clippedToasts = []
 const failed = []
-// «Принять» по устаревшему счёту отвечает 409 нарочно — так страница узнаёт, что счёт сменился; ждём его только у этих заданий
+// «Оприходовать» по устаревшему счёту отвечает 409 нарочно — так страница узнаёт, что счёт сменился; ждём его только у этих заданий
 const expected409 = new Set()
 try {
   const adminId = await createUser(emails.admin)
@@ -250,16 +251,40 @@ try {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
     // Окно подписки на Telegram (app.vue) перекрывает кнопки — как будто в нём уже нажали «Не сейчас»
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // Описание тоста режется до двух строк (assets/css/toast.css), а локатор с hasText видит и
+    // срезанное. Каждый показанный тост меряется: влезло ли описание (30.11.2026 не влезала
+    // подсказка «На телефоне откройте «Приёмка товаров» — задание в списке «На телефоне»»)
+    await ctx.exposeBinding('__toastClipped', (_src, text) => clippedToasts.push(`${viewport.width}: ${text}`))
+    await ctx.addInitScript(() => {
+      new MutationObserver(() => {
+        for (const t of document.querySelectorAll('[data-sonner-toast]:not([data-clip-seen])')) {
+          t.setAttribute('data-clip-seen', '')
+          setTimeout(() => {
+            const desc = t.querySelector('[data-description]')
+            if (desc && desc.scrollHeight > desc.clientHeight + 1)
+              window.__toastClipped(`${t.querySelector('[data-title]')?.textContent} / ${desc.textContent}`)
+          }, 300)
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
     const page = await ctx.newPage()
     pages.push(page)
     page.on('pageerror', e => errors.push(e.message))
-    page.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(m.text()))
+    page.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]')
+      // Без `functions serve` функции бота нет: обёртка fetch у @nuxtjs/supabase пишет об этом в консоль
+      && !m.text().includes('/functions/v1/receiving-telegram')
+      && errors.push(`${m.text().slice(0, 200)} @ ${page.url().replace(BASE, '')} ${new Date().toISOString().slice(11, 23)}`))
+    // «Profile loading error: Failed to fetch» плавает (30.11.2026: 2 красных прогона из 6, место не поймано) — где и когда
+    page.on('requestfailed', r => r.url().includes('/rest/v1/profiles') && console.log(`   [профиль оборван: ${r.failure()?.errorText} @ ${page.url().replace(BASE, '')} ${new Date().toISOString().slice(11, 23)}]`))
     page.on('response', (r) => {
       // Известное, не отсюда: предзагрузка данных ссылок шапки на пустой локальной
       // базе (404), серверная корзина вошедшего без корзины (406), фото — бакеты пустые (400)
       if (r.status() >= 400 && !/\/_payload\.json/.test(r.url()) && !(r.status() === 406 && r.url().includes('/rest/v1/server_carts'))
         && !(r.status() === 400 && r.url().startsWith(`${SUPA}/storage/v1/object/public/`))
-        && !(r.status() === 409 && [...expected409].some(id => r.url().endsWith(`/api/admin/receiving/tasks/${id}/receive`)))) {
+        && !(r.status() === 409 && [...expected409].some(id => r.url().endsWith(`/api/admin/receiving/tasks/${id}/receive`)))
+        // «Выгрузить на телефон» зовёт и бот (receiving-telegram): у этого админа Telegram не
+        // привязан, а без `functions serve` функции нет вовсе — бот проверяет check-tg-receiving.mjs
+        && !r.url().includes('/functions/v1/receiving-telegram')) {
         failed.push(`${r.status()} ${r.url().replace(BASE, '')}`)
       }
     })
@@ -277,8 +302,16 @@ try {
       throw new Error(`вход: ${loginError}`)
     await profileDone
     if (path)
-      await page.goto(`${BASE}${path}`, { waitUntil: 'load', timeout: 120000 })
+      await gotoLoaded(page, `${BASE}${path}`)
     return page
+  }
+  // Каждая полная загрузка вошедшего заново грузит профиль (INITIAL_SESSION). Уйти раньше —
+  // запрос оборвётся, в консоли «Profile loading error: Failed to fetch» (30.11.2026 так
+  // покраснел прогон на переходе к «30 февраля» — та страница не ждёт данных)
+  async function gotoLoaded(page, url) {
+    const profile = page.waitForEvent('requestfinished', { predicate: r => r.url().includes('/rest/v1/profiles'), timeout: 15000 }).catch(() => null)
+    await page.goto(url, { waitUntil: 'load', timeout: 120000 })
+    await profile
   }
   const noHScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   const card = (page, supplierId) => page.locator(`[data-testid=receiving-supplier][data-supplier="${supplierId}"]`)
@@ -349,7 +382,7 @@ try {
   check(await card(desk, d.sc).count() === 1 && await card(desk, d.sa).count() === 0, 'после «назад» — список завтрашнего дня')
 
   console.log('\n== прошедший день')
-  await desk.goto(`${BASE}/admin/receiving/${addDays(today, -2)}`, { waitUntil: 'load' })
+  await gotoLoaded(desk, `${BASE}/admin/receiving/${addDays(today, -2)}`)
   await dayLoaded(desk, addDays(today, -2))
   check(await card(desk, d.sb).count() === 0, 'опоздавшего Б в его прошедшем дне нет — он в сегодняшнем')
   const empty = flat(await desk.locator('[data-testid=receiving-day-empty]').innerText().catch(() => ''))
@@ -363,7 +396,7 @@ try {
   check(await card(desk, d.sa).count() === 1, '«Сегодня, …» — на сегодняшний день')
 
   console.log('\n== несуществующая дата')
-  await desk.goto(`${BASE}/admin/receiving/2026-02-30`, { waitUntil: 'load' })
+  await gotoLoaded(desk, `${BASE}/admin/receiving/2026-02-30`)
   await desk.locator('[data-testid=receiving-day-invalid]').waitFor({ timeout: 30000 })
   check(flat(await desk.locator('[data-testid=receiving-day-invalid]').innerText()).startsWith('Такой даты нет.'), '30 февраля — «Такой даты нет»')
 
@@ -389,7 +422,7 @@ try {
     await until(async () => !(await page.getByRole('button', { name: 'Обновить' }).isDisabled()), 15000)
   }
 
-  await desk.goto(`${BASE}/admin/receiving/${today}`, { waitUntil: 'load' })
+  await gotoLoaded(desk, `${BASE}/admin/receiving/${today}`)
   await dayLoaded(desk, today)
   if (!tasksTable) {
     console.log('\n== без миграции 20261128120000')
@@ -481,7 +514,7 @@ try {
     const lineTexts = await chk.locator('[data-testid=receiving-check-line]').allInnerTexts()
     check(flat(lineTexts[0]).includes('ждали 3 · телефон 3') && flat(lineTexts[1]).includes('ждали 5 · телефон 4') && flat(lineTexts[1]).includes('не хватает 1'), `ждали и телефон: ${lineTexts.map(flat).join(' | ')}`)
     check(flat(await chk.locator('[data-testid=receiving-check-summary]').innerText()) === 'Сходится 1 из 2 строк · не хватает в 1.', `итог: «${flat(await chk.locator('[data-testid=receiving-check-summary]').innerText())}»`)
-    check(await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 7 шт.', 'недостача — «закрыть заказы»; «Принять 7 шт.»')
+    check(await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 7 шт.', 'недостача — «закрыть заказы»; «Оприходовать 7 шт.»')
     if (SHOTS)
       await desk.screenshot({ path: `${SHOTS}/receiving-check-1366.png`, fullPage: true })
 
@@ -494,15 +527,15 @@ try {
     await chk.locator('[data-testid=receiving-check-notice]').waitFor({ timeout: 15000 })
     check(flat(await chk.locator('[data-testid=receiving-check-notice]').innerText()).startsWith('Телефон прислал новый счёт'), `плашка: «${flat(await chk.locator('[data-testid=receiving-check-notice]').innerText())}»`)
     check(JSON.stringify([await stockOf(d.a1), await stockOf(d.a2)]) === JSON.stringify(stockBefore) && (await taskRow(taskA.id)).status === 'uploaded', 'старый счёт не принят — остатки прежние')
-    check(await until(async () => await linesOf(chk) === 'ok:3,ok:5', 5000) && await chk.locator('[data-testid=receiving-check-close]').count() === 0 && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 8 шт.', `сверка — по новому счёту: ${await linesOf(chk)}`)
+    check(await until(async () => await linesOf(chk) === 'ok:3,ok:5', 5000) && await chk.locator('[data-testid=receiving-check-close]').count() === 0 && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 8 шт.', `сверка — по новому счёту: ${await linesOf(chk)}`)
 
-    console.log('\n== поправили число — «Принять»')
+    console.log('\n== поправили число — «Оприходовать»')
     const qtyA1 = chk.locator(`[data-testid=receiving-check-line][data-product="${d.a1}"] [data-testid=receiving-check-qty]`)
     await qtyA1.fill('2')
     await qtyA1.press('Tab')
-    check(await linesOf(chk) === 'short:2,ok:5' && await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Принять 7 шт.', `кукла 2 — недостача: ${await linesOf(chk)}`)
+    check(await linesOf(chk) === 'short:2,ok:5' && await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 7 шт.', `кукла 2 — недостача: ${await linesOf(chk)}`)
     await chk.locator('[data-testid=receiving-check-accept]').click()
-    const okToast = toast(desk, `Принято 7 шт. — ${SUP.a}`)
+    const okToast = toast(desk, `Оприходовано 7 шт. — ${SUP.a}`)
     await okToast.waitFor({ timeout: 20000 })
     check(flat(await okToast.innerText()).includes(`Закрыт №${num(a2.id)}`) && flat(await okToast.innerText()).includes(`№${num(a1.id)} — ждём остальное`), `тост: «${flat(await okToast.innerText())}»`)
     check(await stockOf(d.a1) === stockBefore[0] + 2 && await stockOf(d.a2) === stockBefore[1] + 5, `остатки: кукла ${stockBefore[0]}→${await stockOf(d.a1)}, мяч ${stockBefore[1]}→${await stockOf(d.a2)}`)
@@ -565,7 +598,7 @@ try {
   if (SHOTS)
     await phone.screenshot({ path: `${SHOTS}/receiving-day-390.png`, fullPage: true })
   if (tasksTable) {
-    console.log('\n== 390: Г без даты — на телефон, счёт, сверка, «Принять»')
+    console.log('\n== 390: Г без даты — на телефон, счёт, сверка, «Оприходовать»')
     await pick(phone, d.sd)
     await phone.locator('[data-testid=receiving-send]').click()
     await toast(phone, `На телефоне: ${SUP.d}`).waitFor({ timeout: 15000 })
@@ -585,13 +618,14 @@ try {
       await phone.screenshot({ path: `${SHOTS}/receiving-check-390.png`, fullPage: true })
     const stockD = await stockOf(d.d1)
     await chkD.locator('[data-testid=receiving-check-accept]').click()
-    await toast(phone, `Принято 2 шт. — ${SUP.d}`).waitFor({ timeout: 20000 })
+    await toast(phone, `Оприходовано 2 шт. — ${SUP.d}`).waitFor({ timeout: 20000 })
     const [oD] = await rest(`supplier_orders?select=status&id=eq.${d1.id}`)
     check(await stockOf(d.d1) === stockD + 2 && oD.status === 'received', `Г: юла ${stockD}→${await stockOf(d.d1)}, заказ ${oD.status}`)
   }
 
   check(errors.length === 0, `без ошибок консоли${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
   check(failed.length === 0, `без неудачных запросов${failed.length ? `: ${failed.slice(0, 5).join(' | ')}` : ''}`)
+  check(clippedToasts.length === 0, `описания тостов не срезаны${clippedToasts.length ? `: ${[...new Set(clippedToasts)].join(' | ')}` : ''}`)
 }
 catch (error) {
   for (const [i, p] of pages.entries())
