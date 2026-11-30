@@ -167,13 +167,14 @@ export async function loadDeliveries(db: SupabaseClient, now = new Date()): Prom
       id: string
       name: string
       slug: string | null
+      barcode: string | null
       price: number
       final_price: number | null
       stock_quantity: number | null
       is_active: boolean
       product_images: { image_url: string }[]
     }>(productIds, (ids, from, to) => db.from('products')
-      .select('id, name, slug, price, final_price, stock_quantity, is_active, product_images(image_url)')
+      .select('id, name, slug, barcode, price, final_price, stock_quantity, is_active, product_images(image_url)')
       .in('id', ids)
       .order('id')
       .order('display_order', { referencedTable: 'product_images' })
@@ -203,6 +204,7 @@ export async function loadDeliveries(db: SupabaseClient, now = new Date()): Prom
       name: p.name.trim(),
       slug: p.slug,
       imageUrl: p.product_images[0]?.image_url ?? null,
+      barcode: p.barcode?.trim() || null,
       price: Number(p.final_price || p.price || 0),
       stock: p.stock_quantity ?? 0,
       alerts: alerts.get(p.id) ?? 0,

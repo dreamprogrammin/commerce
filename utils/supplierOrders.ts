@@ -329,6 +329,8 @@ export interface DeliveryProduct {
   name: string
   slug: string | null
   imageUrl: string | null
+  /** Штрихкод из карточки — для таблицы сверки (30.11.2026); нет — null */
+  barcode?: string | null
   /** Цена на сайте со скидкой */
   price: number
   stock: number

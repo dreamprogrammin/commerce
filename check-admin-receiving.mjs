@@ -136,6 +136,12 @@ function word(n, one, few, many) {
 // --- Данные ---
 const stamp = Date.now()
 const tail = String(stamp).slice(-9)
+function ean13(twelve) {
+  const sum = [...twelve].reduce((n, ch, i) => n + Number(ch) * (i % 2 ? 3 : 1), 0)
+  return twelve + String((10 - (sum % 10)) % 10)
+}
+// Штрихкод — у куклы: таблица сверки его показывает, у остальных — прочерк
+const BARCODE_A1 = ean13(`460${tail}`)
 const SUP = { a: `Приёмка А ${tail}`, b: `Приёмка Б ${tail}`, c: `Приёмка В ${tail}`, d: `Приёмка Г ${tail}` }
 const emails = { admin: `receiving-admin-${stamp}@example.test` }
 const users = []
@@ -155,8 +161,8 @@ INSERT INTO public.suppliers (name) VALUES ('${SUP.a}') RETURNING id AS sa \\gse
 INSERT INTO public.suppliers (name) VALUES ('${SUP.b}') RETURNING id AS sb \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.c}') RETURNING id AS sc \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.d}') RETURNING id AS sd \\gset
-INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
-VALUES ('Кукла приёмки ${tail}', 'probe-receiving-1-${tail}', 3000, 'PRCG-1-${tail}', 2, true, :'sa', 1500) RETURNING id AS a1 \\gset
+INSERT INTO public.products (name, slug, price, sku, barcode, stock_quantity, is_active, supplier_id, cost_price)
+VALUES ('Кукла приёмки ${tail}', 'probe-receiving-1-${tail}', 3000, 'PRCG-1-${tail}', '${BARCODE_A1}', 2, true, :'sa', 1500) RETURNING id AS a1 \\gset
 INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
 VALUES ('Мяч приёмки ${tail}', 'probe-receiving-2-${tail}', 1500, 'PRCG-2-${tail}', 0, true, :'sa', 700) RETURNING id AS a2 \\gset
 INSERT INTO public.products (name, slug, price, sku, stock_quantity, is_active, supplier_id, cost_price)
@@ -214,6 +220,8 @@ try {
     return { id, number: placed.json.number ?? null }
   }
   const a1 = await placeOrder([[d.a1, 5], [d.a2, 3]], today)
+  // Поставщик поднял цену: во втором заказе мяч по 750 — цена снимается при «Заказано»
+  psql(`UPDATE public.products SET cost_price = 750 WHERE id = :'id';`, { id: d.a2 })
   const a2 = await placeOrder([[d.a2, 2]], today)
   const b1 = await placeOrder([[d.b1, 4]], today)
   const c1 = await placeOrder([[d.c1, 6]], tomorrow)
@@ -412,6 +420,21 @@ try {
   const selectedCount = page => page.locator('[data-testid=receiving-supplier][data-selected=true]').count()
   const chosenText = async page => flat(await page.locator('[data-testid=receiving-chosen]').innerText())
   const checkOf = (page, taskId) => page.locator(`[data-testid=receiving-check][data-task="${taskId}"]`)
+  // Снимок панели сверки без тостов поверх таблицы; стиль снимается, чтобы не мешать проверкам тостов
+  async function shotWithoutToasts(page, el, path) {
+    const style = await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
+    await el.screenshot({ path })
+    await style.evaluate(node => node.remove())
+  }
+  // Ячейки строки таблицы сверки — текстом, пробелы схлопнуты (в ценах — неразрывные)
+  const cellsOf = (el, productId) => el.locator(`[data-testid=receiving-check-line][data-product="${productId}"]`).evaluate((tr) => {
+    const t = id => (tr.querySelector(`[data-testid=${id}]`)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return { sku: t('receiving-check-sku'), barcode: t('receiving-check-barcode'), price: t('receiving-check-price'), cost: t('receiving-check-cost'), ordered: t('receiving-check-ordered'), phone: t('receiving-check-phone'), state: t('receiving-check-state'), sum: t('receiving-check-sum') }
+  })
+  const totalsOf = el => el.locator('[data-testid=receiving-check-total]').evaluate((tr) => {
+    const t = id => (tr.querySelector(`[data-testid=${id}]`)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return { ordered: t('receiving-check-total-ordered'), accepted: t('receiving-check-total-accepted'), sum: t('receiving-check-total-sum') }
+  })
   const linesOf = el => el.locator('[data-testid=receiving-check-line]').evaluateAll(els => els.map(e => `${e.dataset.state}:${e.querySelector('[data-testid=receiving-check-qty]').value}`).join(','))
   const taskRow = async id => (await rest(`receiving_tasks?select=id,supplier_id,order_ids,status,day,revision,counts,base,accepted&id=eq.${id}`))[0]
   const stockOf = async id => (await rest(`products?select=stock_quantity&id=eq.${id}`))[0].stock_quantity
@@ -511,12 +534,24 @@ try {
     check(await desk.locator('[data-testid=receiving-check]').count() === 1, 'сверка — только у А')
     // Кукла: ждали 3 (5 − 2 принятых), телефон 3; мяч: ждали 5 (3 + 2 по двум заказам), телефон 4
     check(await linesOf(chk) === 'ok:3,short:4', `строки: ${await linesOf(chk)}`)
-    const lineTexts = await chk.locator('[data-testid=receiving-check-line]').allInnerTexts()
-    check(flat(lineTexts[0]).includes('ждали 3 · телефон 3') && flat(lineTexts[1]).includes('ждали 5 · телефон 4') && flat(lineTexts[1]).includes('не хватает 1'), `ждали и телефон: ${lineTexts.map(flat).join(' | ')}`)
+    // Таблица «как в накладной» (30.11.2026): колонки, ячейки строк, итого
+    const heads = (await chk.locator('[data-testid=receiving-check-table] thead th').allInnerTexts()).map(flat)
+    check(heads.join('|') === '№|Наименование|Артикул|Штрихкод|Цена на сайте|Цена закупа|Заказано|Принято|Расхождение|Сумма закупа', `колонки: ${heads.join(' | ')}`)
+    const doll = await cellsOf(chk, d.a1)
+    const ball = await cellsOf(chk, d.a2)
+    check(JSON.stringify(doll) === JSON.stringify({ sku: `PRCG-1-${tail}`, barcode: BARCODE_A1, price: '3 000 ₸', cost: '1 500 ₸', ordered: '3 из 5', phone: '', state: 'сходится', sum: '4 500 ₸' }), `кукла: ${JSON.stringify(doll)}`)
+    // Мяч — в двух заказах по 700 и 750: обе цены видны, сумма — как разложит база:
+    // 3 шт. в старый по 700, 1 — в новый по 750
+    check(JSON.stringify(ball) === JSON.stringify({ sku: `PRCG-2-${tail}`, barcode: '—', price: '1 500 ₸', cost: '700 / 750 ₸', ordered: '5', phone: '', state: 'не хватает 1', sum: '2 850 ₸' }), `мяч: ${JSON.stringify(ball)}`)
+    check(JSON.stringify(await totalsOf(chk)) === JSON.stringify({ ordered: '8', accepted: '7', sum: '7 350 ₸' }), `итого: ${JSON.stringify(await totalsOf(chk))}`)
+    check(flat(await chk.locator('[data-testid=receiving-check-money]').innerText()) === 'По закупке: заказано 8 шт. на 8 100 ₸, принято 7 шт. на 7 350 ₸. В продаже принятое — 15 000 ₸.', `деньги: «${flat(await chk.locator('[data-testid=receiving-check-money]').innerText())}»`)
+    check(await chk.locator('[data-testid=receiving-check-table]').evaluate(el => el.scrollWidth <= el.clientWidth), `на 1366 таблица помещается без прокрутки: ${await chk.locator('[data-testid=receiving-check-table]').evaluate(el => `${el.scrollWidth}/${el.clientWidth}`)}`)
     check(flat(await chk.locator('[data-testid=receiving-check-summary]').innerText()) === 'Сходится 1 из 2 строк · не хватает в 1.', `итог: «${flat(await chk.locator('[data-testid=receiving-check-summary]').innerText())}»`)
     check(await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 7 шт.', 'недостача — «закрыть заказы»; «Оприходовать 7 шт.»')
-    if (SHOTS)
+    if (SHOTS) {
       await desk.screenshot({ path: `${SHOTS}/receiving-check-1366.png`, fullPage: true })
+      await shotWithoutToasts(desk, chk, `${SHOTS}/receiving-check-table-1366.png`)
+    }
 
     console.log('\n== пока сверяли, телефон прислал новый счёт')
     const up2 = await api(`/api/admin/receiving/tasks/${taskA.id}/upload`, token, { counts: { [d.a1]: 3, [d.a2]: 5 }, base: 2 })
@@ -534,6 +569,10 @@ try {
     await qtyA1.fill('2')
     await qtyA1.press('Tab')
     check(await linesOf(chk) === 'short:2,ok:5' && await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 7 шт.', `кукла 2 — недостача: ${await linesOf(chk)}`)
+    // Поправили число — счёт телефона на виду, сумма и итого пересчитаны: 2 × 1 500 + 3 × 700 + 2 × 750
+    const dollEdited = await cellsOf(chk, d.a1)
+    check(dollEdited.phone === 'телефон 3' && dollEdited.sum === '3 000 ₸' && JSON.stringify(await totalsOf(chk)) === JSON.stringify({ ordered: '8', accepted: '7', sum: '6 600 ₸' }), `кукла 2 — «${dollEdited.phone}», сумма ${dollEdited.sum}, итого ${JSON.stringify(await totalsOf(chk))}`)
+    const tableSum = Number((await totalsOf(chk)).sum.replace(/\D/g, ''))
     await chk.locator('[data-testid=receiving-check-accept]').click()
     const okToast = toast(desk, `Оприходовано 7 шт. — ${SUP.a}`)
     await okToast.waitFor({ timeout: 20000 })
@@ -541,12 +580,17 @@ try {
     check(await stockOf(d.a1) === stockBefore[0] + 2 && await stockOf(d.a2) === stockBefore[1] + 5, `остатки: кукла ${stockBefore[0]}→${await stockOf(d.a1)}, мяч ${stockBefore[1]}→${await stockOf(d.a2)}`)
     const doneA = await taskRow(taskA.id)
     check(doneA.status === 'done' && doneA.accepted.length === 2, `задание А — ${doneA.status}`)
-    const ordersA = await rest(`supplier_orders?select=id,status,supplier_order_items(product_id,quantity,received_quantity)&id=in.(${a1.id},${a2.id})`)
+    const ordersA = await rest(`supplier_orders?select=id,status,supplier_order_items(product_id,quantity,received_quantity,cost_price)&id=in.(${a1.id},${a2.id})`)
     const oA1 = ordersA.find(o => o.id === a1.id)
     const oA2 = ordersA.find(o => o.id === a2.id)
     const got1 = Object.fromEntries(oA1.supplier_order_items.map(i => [i.product_id, i.received_quantity]))
     // Мяч 5: старый заказ — до заказанного (3), остальное — новому (2)
     check(oA1.status === 'in_transit' && got1[d.a1] === 4 && got1[d.a2] === 3 && oA2.status === 'received' && oA2.supplier_order_items[0].received_quantity === 2, `по заказам: №${num(a1.id)} ${oA1.status} (кукла ${got1[d.a1]}, мяч ${got1[d.a2]}), №${num(a2.id)} ${oA2.status}`)
+    // «Итого» таблицы — то, что база записала: принятое сейчас × цена закупа своего заказа
+    // (кукла 2 из 4 пришли раньше, частичной приёмкой)
+    const before = { [`${a1.id}:${d.a1}`]: 2 }
+    const costInDb = ordersA.flatMap(o => o.supplier_order_items.map(i => (i.received_quantity - (before[`${o.id}:${i.product_id}`] ?? 0)) * Number(i.cost_price ?? 0))).reduce((a, b) => a + b, 0)
+    check(tableSum === 6600 && costInDb === tableSum, `по закупке: в таблице ${tableSum} ₸, в базе ${costInDb} ₸`)
     await until(async () => await card(desk, d.sa).getAttribute('data-task-status') === '', 15000)
     check(await checkOf(desk, taskA.id).count() === 0 && await card(desk, d.sa).locator('[data-testid=receiving-supplier-order]').count() === 1, 'сверка ушла; у А остался открытый заказ')
     check(flat(await desk.locator(`[data-testid=receiving-received][data-supplier="${d.sa}"]`).innerText()).includes(`№${n1}, №${n2}`), 'А — в «Принято в этот день» с обоими заказами')
@@ -614,8 +658,10 @@ try {
     check(await linesOf(chkD) === 'ok:2' && await noHScroll(phone), `сверка на 390 — сходится, без горизонтальной прокрутки: ${await linesOf(chkD)}`)
     const toolbarBox = await phone.locator('[data-testid=receiving-toolbar]').boundingBox()
     check(toolbarBox && toolbarBox.width <= 390 - 32 + 1, `меню на 390 помещается: ${toolbarBox?.width} px`)
-    if (SHOTS)
+    if (SHOTS) {
       await phone.screenshot({ path: `${SHOTS}/receiving-check-390.png`, fullPage: true })
+      await shotWithoutToasts(phone, chkD, `${SHOTS}/receiving-check-table-390.png`)
+    }
     const stockD = await stockOf(d.d1)
     await chkD.locator('[data-testid=receiving-check-accept]').click()
     await toast(phone, `Оприходовано 2 шт. — ${SUP.d}`).waitFor({ timeout: 20000 })

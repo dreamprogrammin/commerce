@@ -1,6 +1,6 @@
 import type { SupplierOrder } from '../../utils/supplierOrders'
 import { describe, expect, it } from 'vitest'
-import { isActiveTask, mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '../../utils/receivingTasks'
+import { invoiceLines, invoiceMoney, isActiveTask, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, splitAcross, taskOrders } from '../../utils/receivingTasks'
 
 /**
  * «Приёмка товаров»: задание на телефон и сверка на ноутбуке (28.11.2026).
@@ -92,6 +92,79 @@ describe('сверка', () => {
     const lines = reconcileLines(merged, { a: 3, b: 5 })
     expect(reconcileSummary(lines, { a: 3, b: 5 })).toEqual({ match: 1, short: 1, extra: 1, units: 8 })
     expect(reconcileSummary(lines, { a: 3, b: 3, c: 2 })).toEqual({ match: 3, short: 0, extra: 0, units: 8 })
+  })
+})
+
+describe('таблица сверки «как в накладной»', () => {
+  // Мяч — в двух заказах по разной цене закупа; кукла — частично пришла раньше; пазл — без цены закупа
+  const orders = [
+    order({ id: 'o2', number: 14, lines: [
+      { productId: 'b', name: 'Мяч', sku: 'M-1', quantity: 2, received: 0, costPrice: 750 },
+    ] }),
+    order({ id: 'o1', number: 12, lines: [
+      { productId: 'a', name: 'Кукла', sku: 'K-1', quantity: 5, received: 2, costPrice: 1500 },
+      { productId: 'b', name: 'Мяч', sku: 'M-1', quantity: 3, received: 0, costPrice: 700 },
+      { productId: 'c', name: 'Пазл', sku: null, quantity: 2, received: 0, costPrice: null },
+      { productId: null, name: 'Удалённый', sku: null, quantity: 1, received: 0, costPrice: 100 },
+    ] }),
+  ]
+  const lines = invoiceLines(orders, mergeTaskOrders(orders, 't'), { a: 3, b: 4 })
+
+  it('строки: заказано всего, пришло раньше, цена закупа и заказы, куда лягут штуки', () => {
+    expect(lines).toEqual([
+      { productId: 'a', name: 'Кукла', sku: 'K-1', waiting: 3, counted: 3, ordered: 5, receivedBefore: 2, costPrice: 1500, costPrices: [], parts: [
+        { number: 12, rest: 3, costPrice: 1500 },
+      ] },
+      // Разные цены одного товара — видны; заказы — по номерам, старый первым
+      { productId: 'b', name: 'Мяч', sku: 'M-1', waiting: 5, counted: 4, ordered: 5, receivedBefore: 0, costPrice: 700, costPrices: [700, 750], parts: [
+        { number: 12, rest: 3, costPrice: 700 },
+        { number: 14, rest: 2, costPrice: 750 },
+      ] },
+      { productId: 'c', name: 'Пазл', sku: null, waiting: 2, counted: 0, ordered: 2, receivedBefore: 0, costPrice: null, costPrices: [], parts: [
+        { number: 12, rest: 2, costPrice: null },
+      ] },
+    ])
+  })
+
+  it('одна и та же цена в двух заказах — не «разные»', () => {
+    const same = [
+      order({ id: 'o1', number: 12, lines: [{ productId: 'b', name: 'Мяч', sku: null, quantity: 3, received: 0, costPrice: 700 }] }),
+      order({ id: 'o2', number: 14, lines: [{ productId: 'b', name: 'Мяч', sku: null, quantity: 2, received: 0, costPrice: 700 }] }),
+    ]
+    expect(invoiceLines(same, mergeTaskOrders(same, 't'), null)[0]!.costPrices).toEqual([])
+  })
+
+  it('раскладка — как у «Оприходовать» в базе: старые первыми до заказанного, лишнее — последнему', () => {
+    const parts = [{ rest: 3 }, { rest: 2 }]
+    expect(splitAcross(parts, 4)).toEqual([3, 1])
+    expect(splitAcross(parts, 2)).toEqual([2, 0])
+    expect(splitAcross(parts, 7)).toEqual([3, 4])
+    expect(splitAcross(parts, 0)).toEqual([0, 0])
+    expect(splitAcross([{ rest: 0 }, { rest: 2 }], 1)).toEqual([0, 1])
+    expect(splitAcross([{ rest: 3 }], 5)).toEqual([5])
+  })
+
+  it('сумма закупа строки — по ценам тех заказов, куда лягут штуки', () => {
+    const [doll, ball, puzzle] = lines
+    expect(lineCost(doll!, 3)).toBe(4500)
+    // 3 — в №12 по 700, 1 — в №14 по 750; одной ценой вышло бы 2800
+    expect(lineCost(ball!, 4)).toBe(2850)
+    // Лишнее — в последний заказ, по его цене
+    expect(lineCost(ball!, 7)).toBe(3 * 700 + 4 * 750)
+    expect(lineCost(ball!, 0)).toBe(0)
+    // Цены закупа нет ни в одном заказе — суммы нет
+    expect(lineCost(puzzle!, 1)).toBeNull()
+  })
+
+  it('итого: по заказу — что ждём, принято — что примем; по закупке и в продаже', () => {
+    const products = new Map([['a', { price: 3000 }], ['b', { price: 1500 }], ['c', { price: 0 }]])
+    const money = invoiceMoney(lines, { a: 3, b: 4, c: 1 }, products)
+    // Ждём: кукла 3 × 1500, мяч 3 × 700 + 2 × 750; пазл без цены закупа в сумму не входит
+    expect(money.ordered).toMatchObject({ units: 10, cost: 8100, withoutCost: 1 })
+    // Примем: кукла 3, мяч 4 (3 × 700 + 1 × 750), пазл 1; в продаже пазла нет — цены на сайте 0
+    expect(money.accepted).toMatchObject({ units: 8, cost: 7350, sale: 15000, withoutCost: 1, withoutSale: 1 })
+    // Ничего не примем — пусто, а не NaN
+    expect(invoiceMoney(lines, {}, products).accepted).toMatchObject({ units: 0, cost: 0, sale: 0, withoutCost: 0 })
   })
 })
 

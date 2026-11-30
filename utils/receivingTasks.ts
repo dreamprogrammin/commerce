@@ -13,8 +13,8 @@
  * отозвано с ноутбука.
  */
 import type { ReceiveOrderData } from './receiveScan'
-import type { DeliveriesData, ReceiveResult, SupplierOrder, SupplierOrderLine, SupplierOrderStatus } from './supplierOrders'
-import { isOpenOrder, remaining } from './supplierOrders'
+import type { DeliveriesData, OrderMoney, ReceiveResult, SupplierOrder, SupplierOrderLine, SupplierOrderStatus } from './supplierOrders'
+import { isOpenOrder, orderMoney, remaining, salePriceOf } from './supplierOrders'
 
 export type ReceivingTaskStatus = 'sent' | 'uploaded' | 'done' | 'cancelled'
 
@@ -126,6 +126,99 @@ export function reconcileLines(merged: Pick<SupplierOrder, 'lines'>, counts: Rec
   return merged.lines
     .filter((l): l is SupplierOrderLine & { productId: string } => Boolean(l.productId))
     .map(l => ({ productId: l.productId, name: l.name, sku: l.sku, waiting: remaining(l), counted: counts?.[l.productId] ?? 0 }))
+}
+
+/*
+ * Сверка — таблицей «как в накладной» (30.11.2026). Владелец: «после загрузки
+ * товара у меня должна открываться таблица товаров, как в накладных:
+ * наименование товара, артикул, штрихкод, цена, цена закупа, количество,
+ * рядом принято сколько, итого цена — это всё нужно для сверки».
+ */
+
+/** Товар строки в одном заказе задания */
+export interface InvoicePart {
+  number: number
+  /** Сколько ещё ждём по этому заказу */
+  rest: number
+  /** Цена закупа — снимок в этом заказе */
+  costPrice: number | null
+}
+
+/** Строка таблицы сверки */
+export interface InvoiceLine extends ReconcileLine {
+  /** Заказано всего по заказам задания и пришло раньше — «из N» у частично принятых */
+  ordered: number
+  receivedBefore: number
+  /** Цена закупа из самого раннего заказа, где она есть; нет ни в одном — null */
+  costPrice: number | null
+  /** Разные цены закупа товара в заказах задания, по номерам заказов; одна — пусто */
+  costPrices: number[]
+  /** Заказы задания с этим товаром, старый первым — по ним «Оприходовать» раскладывает штуки */
+  parts: InvoicePart[]
+}
+
+export function invoiceLines(orders: SupplierOrder[], merged: Pick<SupplierOrder, 'lines'>, counts: Record<string, number> | null): InvoiceLine[] {
+  const parts = new Map<string, InvoicePart[]>()
+  for (const order of [...orders].sort((a, b) => a.number - b.number)) {
+    for (const line of order.lines) {
+      if (!line.productId)
+        continue
+      const list = parts.get(line.productId) ?? []
+      list.push({ number: order.number, rest: remaining(line), costPrice: line.costPrice })
+      parts.set(line.productId, list)
+    }
+  }
+  const source = new Map(merged.lines.filter(l => l.productId).map(l => [l.productId!, l]))
+  return reconcileLines(merged, counts).map((line) => {
+    const from = source.get(line.productId)!
+    const own = parts.get(line.productId) ?? []
+    const prices = [...new Set(own.map(p => p.costPrice).filter((p): p is number => p != null))]
+    return { ...line, ordered: from.quantity, receivedBefore: from.received, costPrice: from.costPrice, costPrices: prices.length > 1 ? prices : [], parts: own }
+  })
+}
+
+/**
+ * Как «Оприходовать» раскладывает штуки товара по заказам задания —
+ * повторяет admin_receive_receiving_task (миграция 20261128120000): старые
+ * первыми, каждому — до заказанного, лишнее — последнему. От раскладки
+ * зависит цена: у одного товара в разных заказах она бывает разной.
+ */
+export function splitAcross(parts: Pick<InvoicePart, 'rest'>[], quantity: number): number[] {
+  let left = Math.max(quantity, 0)
+  return parts.map((part, i) => {
+    const take = i === parts.length - 1 ? left : Math.min(left, part.rest)
+    left -= take
+    return take
+  })
+}
+
+/** Сумма закупа строки, если принять quantity; цены закупа нет ни в одном заказе — null */
+export function lineCost(line: Pick<InvoiceLine, 'parts'>, quantity: number): number | null {
+  if (!line.parts.some(p => p.costPrice != null))
+    return null
+  const takes = splitAcross(line.parts, quantity)
+  return line.parts.reduce((sum, p, i) => sum + (p.costPrice ?? 0) * takes[i]!, 0)
+}
+
+/**
+ * Итого таблицы: по заказу — что ещё ждём, принято — что сейчас оприходуем.
+ * Деньги — orderMoney, как у окна «Принять», по кускам раскладки: у каждого
+ * куска цена его заказа. Без цены закупа в сумму не входит.
+ */
+export function invoiceMoney(
+  lines: InvoiceLine[],
+  quantities: Record<string, number>,
+  products: Map<string, { price: number }>,
+): { ordered: OrderMoney, accepted: OrderMoney } {
+  const pieces = (quantityOf: (l: InvoiceLine) => number) => lines.flatMap((l) => {
+    const salePrice = salePriceOf(l, products)
+    const takes = splitAcross(l.parts, quantityOf(l))
+    return l.parts.map((p, i) => ({ quantity: takes[i]!, costPrice: p.costPrice, salePrice }))
+  })
+  return {
+    ordered: orderMoney(pieces(l => l.waiting)),
+    accepted: orderMoney(pieces(l => quantities[l.productId] ?? 0)),
+  }
 }
 
 /** Итог сверки: сколько строк совпало, где недостача и где лишнее */
