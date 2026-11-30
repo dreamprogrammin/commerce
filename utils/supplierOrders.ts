@@ -505,3 +505,32 @@ export function supplierDeliveries(orders: SupplierOrder[], today: string, nameO
     || (a.nextDay ?? '').localeCompare(b.nextDay ?? '')
     || nameOf(a.supplierId).localeCompare(nameOf(b.supplierId), 'ru'))
 }
+
+/**
+ * Новый товар из «На сайт» (26.11.2026): ляжет ли он в заказ поставщику,
+ * с каким остатком создаётся и прятать ли его до приёмки.
+ *
+ * Остаток — только с приёмкой (30.11.2026). Владелец: «когда я добавляю товар
+ * на сайт, я пишу количество, а когда оприходую товар — количество
+ * суммируется». Вписанный в форму остаток создавал товар сразу с ним, а
+ * «Оприходовать» прибавляла пришедшее сверху: на бою 6 + 5 = 11 у двух
+ * товаров заказа №2. Теперь товар, который ляжет в заказ, создаётся с
+ * остатком 0 и скрытым до приёмки, а поле остатка в форме закрыто. Товар уже
+ * на руках — «В заказ поставщику» 0, тогда остаток из формы.
+ */
+export function newProductOrderPlan(input: {
+  fromOffer: boolean
+  orderQuantity: unknown
+  supplierId: string | null | undefined
+  isActive: boolean | null | undefined
+  stock: number | null | undefined
+}): { quantity: number, ordering: boolean, stock: number, hideUntilReceipt: boolean } {
+  const quantity = Math.min(Math.max(Math.round(Number(input.orderQuantity) || 0), 0), 9999)
+  const ordering = input.fromOffer && quantity > 0 && Boolean(input.supplierId)
+  return {
+    quantity,
+    ordering,
+    stock: ordering ? 0 : Math.max(Number(input.stock) || 0, 0),
+    hideUntilReceipt: ordering && input.isActive !== false,
+  }
+}
