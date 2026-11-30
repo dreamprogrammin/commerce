@@ -553,6 +553,9 @@ try {
   check(await newLine.locator('[data-testid=receive-check]').getAttribute('data-check') === 'ok', 'новый товар — «сойдётся с заказом»')
   const summary = flat(await dialog.locator('[data-testid=receive-summary]').innerText())
   check(summary.startsWith('Будет принято 5 шт.') && summary.includes('На сайте появится 1 новый товар'), `итог: «${summary}»`)
+  // Недовоз (30.11.2026): старый товар 2 из 4 — не хватит 2 по 700
+  const receiveShort = flat(await dialog.locator('[data-testid=receive-shortage]').innerText().catch(() => ''))
+  check(receiveShort === 'Не хватит 2 шт. на 1 400 ₸ по закупке.', `в окне — недостача в деньгах: «${receiveShort}»`)
   if (SHOTS)
     await page.screenshot({ path: `${SHOTS}/deliveries-receive-1366.png` })
   await dialog.locator('[data-testid=receive-submit]').click()
@@ -571,7 +574,32 @@ try {
   const sOld = await lineState(d.old)
   check(sNew.kind === 'ok' && sNew.text === 'сошлось' && sOld.kind === 'short' && sOld.text === 'ждём ещё 2 шт.', `сверка по строкам: ${sNew.text} · ${sOld.text}`)
   const checkLine = flat(await waitCard.locator('[data-testid=delivery-check]').innerText())
-  check(checkLine === 'пришло 5 из 7 шт. · ждём ещё 2 — позиции: сошлось 1, частично 1', `сверка заказа: «${checkLine}»`)
+  check(checkLine === 'пришло 5 из 7 шт. · ждём ещё 2 на 1 400 ₸ — позиции: сошлось 1, частично 1', `сверка заказа: «${checkLine}»`)
+  // Недовоз: после первой приёмки — текст поставщику и WhatsApp
+  const [oldItem] = await rest(`supplier_order_items?select=product_name,sku&order_id=eq.${o1.id}&product_id=eq.${d.old}`)
+  const orderedRu = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(o1.ordered_at))
+  const expectedShort = [
+    `Здравствуйте! Магазин «Ухтышка», заказ №${o1.number} от ${orderedRu} — не довезли:`,
+    '',
+    `1. ${oldItem.sku ? `${oldItem.sku} — ` : ''}${oldItem.product_name} — 2 шт. × 700 ₸ = 1 400 ₸`,
+    '',
+    'Всего: 1 позиция, 2 шт. на 1 400 ₸',
+  ].join('\n')
+  await waitCard.locator('[data-testid=order-shortage-copy]').click()
+  await sleep(400)
+  const copiedShort = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\u00A0/g, ' ')
+  check(copiedShort === expectedShort, `текст недовоза: ${JSON.stringify(copiedShort)}`)
+  const waShort = await waitCard.locator('[data-testid=order-shortage-whatsapp]').getAttribute('href')
+  check(Boolean(waShort?.startsWith('https://wa.me/77010000022?text=')) && decodeURIComponent(waShort.split('?text=')[1]).replace(/\u00A0/g, ' ') === expectedShort, `WhatsApp о недовозе — тот же текст: ${waShort?.slice(0, 40)}…`)
+  // Телефон: кнопки недовоза в карточке заказа переносятся, страница вбок не ездит
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sleep(300)
+  const shortFits = await waitCard.locator('[data-testid=order-shortage]').evaluate(el => el.getBoundingClientRect().right <= window.innerWidth + 0.5 && document.documentElement.scrollWidth <= window.innerWidth)
+  check(shortFits, 'кнопки недовоза на 390 — в ширину экрана, без горизонтальной прокрутки')
+  if (SHOTS)
+    await waitCard.screenshot({ path: `${SHOTS}/deliveries-shortage-390.png` })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await sleep(300)
   check(/— 5 шт\. \(2 позиции\)$/.test(flat(await waitCard.locator('[data-testid=delivery-receipts]').innerText())), `приёмки: «${flat(await waitCard.locator('[data-testid=delivery-receipts]').innerText())}»`)
   if (SHOTS)
     await waitCard.screenshot({ path: `${SHOTS}/deliveries-check-1366.png` })
@@ -586,7 +614,10 @@ try {
   await closedCard.waitFor({ timeout: 15000 })
   const closedOld = flat(await closedCard.locator(`[data-testid=delivery-line][data-product="${d.old}"] [data-testid=line-state]`).innerText())
   const closedCheck = flat(await closedCard.locator('[data-testid=delivery-check]').innerText())
-  check(closedOld === 'недостача 2 шт.' && closedCheck === 'пришло 5 из 7 шт. · не пришло 2 — позиции: сошлось 1, недостача 1', `в закрытых: «${closedOld}», «${closedCheck}»`)
+  check(closedOld === 'недостача 2 шт.' && closedCheck === 'пришло 5 из 7 шт. · не пришло 2 на 1 400 ₸ — позиции: сошлось 1, недостача 1', `в закрытых: «${closedOld}», «${closedCheck}»`)
+  check(await closedCard.locator('[data-testid=order-shortage-copy]').count() === 1 && await closedCard.locator('[data-testid=order-shortage-whatsapp]').count() === 1, 'у закрытого с недостачей — «Текст недовоза» и WhatsApp')
+  if (SHOTS)
+    await closedCard.screenshot({ path: `${SHOTS}/deliveries-closed-shortage-1366.png` })
 
   console.log('\n== база без миграции поставок')
   const open = await api('/api/admin/restock/orders', adminToken, { supplierId: d.sup, items: [{ productId: d.old, quantity: 1 }] })

@@ -3,7 +3,7 @@ import type { ReceiveProduct, ReceiveResult, SupplierOrder, SupplierOrderLine } 
 import { toast } from 'vue-sonner'
 import { useReceiveSubmit } from '@/composables/admin/useReceiveSubmit'
 import { plural } from '@/utils/restockOrder'
-import { receiveDefaults, receiveMoney, receivePlan, remaining, salePriceOf } from '@/utils/supplierOrders'
+import { receiveDefaults, receiveMoney, receivePlan, receiveShortage, remaining, salePriceOf } from '@/utils/supplierOrders'
 
 /*
  * Приёмка заказа поставщику — «Принять» (31.10.2026, «К закупке»), с
@@ -51,6 +51,13 @@ const sum = computed(() => props.order ? receiveMoney(props.order, quantities.va
 const willShow = computed(() => props.order?.lines.filter(l => l.showOnReceipt && l.productId && (quantities.value[l.productId] ?? 0) > 0).length ?? 0)
 
 const money = (n: number) => `${new Intl.NumberFormat('ru-RU').format(Math.round(n))}\u00A0₸`
+/** Чего не хватит при этих числах — в деньгах по закупке (30.11.2026) */
+const shortageNote = computed(() => {
+  const short = props.order ? receiveShortage(props.order, quantities.value) : null
+  if (!short?.units)
+    return ''
+  return `Не хватит ${short.units} шт.${short.cost ? ` на ${money(short.cost)} по закупке` : ''}.`
+})
 
 /** Сколько человек ждут товар, которого сейчас 0, — если его принимают, им придёт уведомление. */
 function waitingFor(productId: string | null): number {
@@ -178,6 +185,8 @@ async function submit() {
         <p class="text-sm" data-testid="receive-summary">
           Будет принято <span class="font-medium tabular-nums">{{ preview.units }}</span> шт.<template v-if="sum && preview.units">
             на <span class="font-medium tabular-nums">{{ money(sum.cost) }}</span> по закупке, в продаже <span class="font-medium tabular-nums">{{ money(sum.sale) }}</span>.
+          </template><template v-if="shortageNote">
+            <span data-testid="receive-shortage">{{ shortageNote }}</span>
           </template><template v-if="preview.notified">
             «Товар снова в наличии» сразу уйдёт <span class="font-medium tabular-nums">{{ preview.notified }}</span>
             {{ plural(preview.notified, 'покупателю', 'покупателям', 'покупателям') }}.

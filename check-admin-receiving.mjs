@@ -157,7 +157,7 @@ UPDATE public.profiles SET role = 'admin' WHERE id = :'admin';
 ALTER TABLE public.profiles ENABLE TRIGGER :"t";
 COMMIT;
 BEGIN;
-INSERT INTO public.suppliers (name) VALUES ('${SUP.a}') RETURNING id AS sa \\gset
+INSERT INTO public.suppliers (name, phone) VALUES ('${SUP.a}', '+7 701 000 00 44') RETURNING id AS sa \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.b}') RETURNING id AS sb \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.c}') RETURNING id AS sc \\gset
 INSERT INTO public.suppliers (name) VALUES ('${SUP.d}') RETURNING id AS sd \\gset
@@ -257,6 +257,8 @@ try {
 
   async function newPage(viewport, path) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
+    // «Текст недовоза» копирует в буфер — страж читает его оттуда
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })
     // Окно подписки на Telegram (app.vue) перекрывает кнопки — как будто в нём уже нажали «Не сейчас»
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     // Описание тоста режется до двух строк (assets/css/toast.css), а локатор с hasText видит и
@@ -545,6 +547,32 @@ try {
     check(JSON.stringify(ball) === JSON.stringify({ sku: `PRCG-2-${tail}`, barcode: '—', price: '1 500 ₸', cost: '700 / 750 ₸', ordered: '5', phone: '', state: 'не хватает 1', sum: '2 850 ₸' }), `мяч: ${JSON.stringify(ball)}`)
     check(JSON.stringify(await totalsOf(chk)) === JSON.stringify({ ordered: '8', accepted: '7', sum: '7 350 ₸' }), `итого: ${JSON.stringify(await totalsOf(chk))}`)
     check(flat(await chk.locator('[data-testid=receiving-check-money]').innerText()) === 'По закупке: заказано 8 шт. на 8 100 ₸, принято 7 шт. на 7 350 ₸. В продаже принятое — 15 000 ₸.', `деньги: «${flat(await chk.locator('[data-testid=receiving-check-money]').innerText())}»`)
+    // Недовоз (30.11.2026): мяч 4 из 5 — не хватит 1 в новом заказе А, по его цене 750
+    const shortBox = chk.locator('[data-testid=receiving-check-shortage]')
+    const shortLine = async () => (await shortBox.count()) ? flat(await shortBox.locator('[data-testid=receiving-check-shortage-text]').innerText()) : ''
+    check(await shortLine() === 'Не хватает 1 шт. на 750 ₸ по закупке', `недовоз: «${await shortLine()}»`)
+    await shortBox.locator('[data-testid=receiving-check-shortage-copy]').click()
+    await toast(desk, `Текст недовоза скопирован: ${SUP.a}`).waitFor({ timeout: 10000 })
+    const copiedShort = (await desk.evaluate(() => navigator.clipboard.readText())).replace(/\xA0/g, ' ')
+    const expectedShort = [
+      `Здравствуйте! Магазин «Ухтышка», заказ №${num(a2.id)} от ${today.split('-').reverse().join('.')} — не довезли:`,
+      '',
+      `1. PRCG-2-${tail} — Мяч приёмки ${tail} — 1 шт. × 750 ₸ = 750 ₸`,
+      '',
+      'Всего: 1 позиция, 1 шт. на 750 ₸',
+    ].join('\n')
+    check(copiedShort === expectedShort, `текст недовоза: ${JSON.stringify(copiedShort)}`)
+    const waShort = await shortBox.locator('[data-testid=receiving-check-shortage-whatsapp]').getAttribute('href')
+    check(Boolean(waShort?.startsWith('https://wa.me/77010000044?text=')) && decodeURIComponent(waShort.split('?text=')[1]).replace(/\xA0/g, ' ') === expectedShort, `WhatsApp поставщику с тем же текстом: ${waShort?.slice(0, 40)}…`)
+    // Телефон: блок недовоза переносится, страница вбок не ездит
+    await desk.setViewportSize({ width: 390, height: 844 })
+    await sleep(300)
+    const shortFits = await shortBox.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth + 0.5 && document.documentElement.scrollWidth <= window.innerWidth)
+    check(shortFits, 'недовоз на 390 — в ширину экрана, без горизонтальной прокрутки')
+    if (SHOTS)
+      await shotWithoutToasts(desk, shortBox, `${SHOTS}/receiving-shortage-390.png`)
+    await desk.setViewportSize({ width: 1366, height: 900 })
+    await sleep(300)
     check(await chk.locator('[data-testid=receiving-check-table]').evaluate(el => el.scrollWidth <= el.clientWidth), `на 1366 таблица помещается без прокрутки: ${await chk.locator('[data-testid=receiving-check-table]').evaluate(el => `${el.scrollWidth}/${el.clientWidth}`)}`)
     check(flat(await chk.locator('[data-testid=receiving-check-summary]').innerText()) === 'Сходится 1 из 2 строк · не хватает в 1.', `итог: «${flat(await chk.locator('[data-testid=receiving-check-summary]').innerText())}»`)
     check(await chk.locator('[data-testid=receiving-check-close]').isVisible() && flat(await chk.locator('[data-testid=receiving-check-accept]').innerText()) === 'Оприходовать 7 шт.', 'недостача — «закрыть заказы»; «Оприходовать 7 шт.»')
@@ -572,6 +600,8 @@ try {
     // Поправили число — счёт телефона на виду, сумма и итого пересчитаны: 2 × 1 500 + 3 × 700 + 2 × 750
     const dollEdited = await cellsOf(chk, d.a1)
     check(dollEdited.phone === 'телефон 3' && dollEdited.sum === '3 000 ₸' && JSON.stringify(await totalsOf(chk)) === JSON.stringify({ ordered: '8', accepted: '7', sum: '6 600 ₸' }), `кукла 2 — «${dollEdited.phone}», сумма ${dollEdited.sum}, итого ${JSON.stringify(await totalsOf(chk))}`)
+    // Мяч теперь 5 из 5, кукла 2 из 3 — не хватит 1 по 1 500 в старом заказе
+    check(await shortLine() === 'Не хватает 1 шт. на 1 500 ₸ по закупке', `недовоз после правки: «${await shortLine()}»`)
     const tableSum = Number((await totalsOf(chk)).sum.replace(/\D/g, ''))
     await chk.locator('[data-testid=receiving-check-accept]').click()
     const okToast = toast(desk, `Оприходовано 7 шт. — ${SUP.a}`)
@@ -655,6 +685,7 @@ try {
     const chkD = checkOf(phone, taskD.id)
     await chkD.waitFor({ timeout: 15000 })
     await sleep(500)
+    check(await chkD.locator('[data-testid=receiving-check-shortage]').count() === 0, 'сходится — недовоза нет')
     check(await linesOf(chkD) === 'ok:2' && await noHScroll(phone), `сверка на 390 — сходится, без горизонтальной прокрутки: ${await linesOf(chkD)}`)
     const toolbarBox = await phone.locator('[data-testid=receiving-toolbar]').boundingBox()
     check(toolbarBox && toolbarBox.width <= 390 - 32 + 1, `меню на 390 помещается: ${toolbarBox?.width} px`)
