@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import type { DaySupplier } from '@/utils/receivingDay'
-import type { ReceivingData, ReceivingTask, ReconcileLine } from '@/utils/receivingTasks'
+import type { InvoiceLine, ReceivingData, ReceivingTask, ReconcileLine } from '@/utils/receivingTasks'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, PackageCheck, RefreshCw, Send, Smartphone, Upload } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useReceiveSubmit } from '@/composables/admin/useReceiveSubmit'
 import { useReceivingTelegram } from '@/composables/admin/useReceivingTelegram'
 import { adminFetch } from '@/utils/adminFetch'
+import { formatPrice } from '@/utils/formatPrice'
 import { dayReceipts, daySuppliers, parseDay } from '@/utils/receivingDay'
-import { mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '@/utils/receivingTasks'
+import { invoiceLines, invoiceMoney, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '@/utils/receivingTasks'
 import { plural, pluralPositions } from '@/utils/restockOrder'
-import { addDays, almatyDay, deliveryDay, longDay, orderSummary, postponedText, receivePlan } from '@/utils/supplierOrders'
+import { addDays, almatyDay, deliveryDay, longDay, orderSummary, postponedText, receivePlan, salePriceOf } from '@/utils/supplierOrders'
 
 definePageMeta({ layout: 'admin' })
 
@@ -224,9 +225,12 @@ async function loadFromPhone() {
 }
 
 // --- Сверка ---
+// Таблицей «как в накладной» (30.11.2026): наименование, артикул, штрихкод,
+// цена на сайте, цена закупа, заказано, принято, расхождение, сумма закупа
 interface CheckView {
-  lines: ReconcileLine[]
+  lines: InvoiceLine[]
   summary: ReturnType<typeof reconcileSummary>
+  money: ReturnType<typeof invoiceMoney>
   notified: number
   short: boolean
 }
@@ -236,13 +240,42 @@ const views = computed(() => {
     const check = checks.value[task.id]
     if (!check || task.status !== 'uploaded')
       continue
-    const lines = linesOf(task)
     const orders = taskOrders(task, data.value?.orders ?? [])
-    const plan = orders.length ? receivePlan(mergeTaskOrders(orders, task.id), check.quantities, productMap.value) : null
-    map.set(task.id, { lines, summary: reconcileSummary(lines, check.quantities), notified: plan?.notified ?? 0, short: Boolean(plan?.short) })
+    const merged = orders.length ? mergeTaskOrders(orders, task.id) : null
+    const lines = merged ? invoiceLines(orders, merged, task.counts) : []
+    const plan = merged ? receivePlan(merged, check.quantities, productMap.value) : null
+    map.set(task.id, {
+      lines,
+      summary: reconcileSummary(lines, check.quantities),
+      money: invoiceMoney(lines, check.quantities, productMap.value),
+      notified: plan?.notified ?? 0,
+      short: Boolean(plan?.short),
+    })
   }
   return map
 })
+const money = (n: number) => `${formatPrice(n)}\u00A0₸`
+const priceOrDash = (n: number | null) => n == null ? '—' : money(n)
+/** Сумма закупа строки — по ценам заказов, куда лягут штуки; цены закупа нет — прочерк */
+function lineSum(line: InvoiceLine, check: Check): string {
+  const sum = lineCost(line, check.quantities[line.productId] ?? 0)
+  return sum == null ? '—' : money(sum)
+}
+/** Подсказка у разных цен закупа: цена и сколько ждём по каждому заказу */
+function costTitle(line: InvoiceLine): string {
+  const parts = line.parts.map(p => `№${p.number} — ${priceOrDash(p.costPrice)}, ждём ${p.rest} шт.`).join('; ')
+  return `Цена закупа по заказам: ${parts}. Штуки ложатся сначала в старый заказ, лишнее — в последний`
+}
+/** Итого деньгами: по закупке — заказано и принято (это сверяют с накладной), в продаже — принятое */
+function moneyText(view: CheckView): string {
+  const { ordered, accepted } = view.money
+  const noCost = view.lines.filter(l => l.costPrice == null).length
+  return [
+    `По закупке: заказано ${ordered.units} шт. на ${money(ordered.cost)}, принято ${accepted.units} шт. на ${money(accepted.cost)}.`,
+    `В продаже принятое — ${money(accepted.sale)}.`,
+    noCost ? `Без цены закупа — ${noCost} ${pluralPositions(noCost)}, в суммы не ${plural(noCost, 'вошла', 'вошли', 'вошли')}.` : '',
+  ].filter(Boolean).join(' ')
+}
 function setQuantity(taskId: string, productId: string, event: Event) {
   const input = event.target as HTMLInputElement
   const check = checks.value[taskId]
@@ -368,7 +401,8 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
 </script>
 
 <template>
-  <div class="container mx-auto max-w-3xl space-y-6 p-4 md:p-8" data-testid="receiving-day-page" :data-day="day ?? ''">
+  <!-- Пока открыта сверка, страница шире: таблице «как в накладной» в 768px тесно -->
+  <div class="container mx-auto space-y-6 p-4 md:p-8" :class="views.size ? 'max-w-6xl' : 'max-w-3xl'" data-testid="receiving-day-page" :data-day="day ?? ''">
     <p v-if="!day" class="text-sm text-muted-foreground" data-testid="receiving-day-invalid">
       Такой даты нет.
       <NuxtLink to="/admin/receiving" class="underline">
@@ -569,44 +603,141 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
                 >
                   {{ checks[task.id]!.notice }}
                 </p>
-                <ul class="divide-y rounded-md border">
-                  <li
-                    v-for="line in views.get(task.id)!.lines"
-                    :key="line.productId"
-                    class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
-                    data-testid="receiving-check-line"
-                    :data-product="line.productId"
-                    :data-state="lineState(line, checks[task.id]!)"
-                  >
-                    <div class="min-w-0 flex-1 basis-40">
-                      <div class="line-clamp-2 break-words">
-                        {{ line.name }}
-                      </div>
-                      <div class="text-xs text-muted-foreground tabular-nums">
-                        ждали {{ line.waiting }} · телефон {{ line.counted }}<template v-if="line.sku">
-                          · арт. {{ line.sku }}
-                        </template>
-                      </div>
-                    </div>
-                    <!-- Итог строки и число — вместе справа: на узком экране переносятся одной группой -->
-                    <div class="ml-auto flex shrink-0 items-center gap-3">
-                      <span class="text-xs font-medium" :class="STATE_CLASS[lineState(line, checks[task.id]!)]" data-testid="receiving-check-state">
-                        {{ lineText(line, checks[task.id]!) }}
-                      </span>
-                      <Input
-                        type="number"
-                        inputmode="numeric"
-                        min="0"
-                        max="9999"
-                        class="h-9 w-20 text-center tabular-nums"
-                        :model-value="checks[task.id]!.quantities[line.productId] ?? 0"
-                        :aria-label="`Оприходовать, шт.: ${line.name}`"
-                        data-testid="receiving-check-qty"
-                        @change="(e: Event) => setQuantity(task.id, line.productId, e)"
-                      />
-                    </div>
-                  </li>
-                </ul>
+                <!-- Как в накладной: на ноутбуке помещается целиком, на телефоне листается вбок -->
+                <div class="overflow-x-auto rounded-md border" data-testid="receiving-check-table">
+                  <table class="w-full min-w-[860px] text-sm">
+                    <thead class="bg-muted/50 text-xs text-muted-foreground">
+                      <tr class="text-left align-bottom">
+                        <th class="w-8 px-2 py-2 text-right font-medium">
+                          №
+                        </th>
+                        <th class="px-2 py-2 font-medium">
+                          Наименование
+                        </th>
+                        <th class="px-2 py-2 font-medium">
+                          Артикул
+                        </th>
+                        <th class="px-2 py-2 font-medium">
+                          Штрихкод
+                        </th>
+                        <th class="px-2 py-2 text-right font-medium">
+                          Цена на сайте
+                        </th>
+                        <th class="px-2 py-2 text-right font-medium">
+                          Цена закупа
+                        </th>
+                        <th class="px-2 py-2 text-right font-medium">
+                          Заказано
+                        </th>
+                        <th class="px-2 py-2 text-center font-medium">
+                          Принято
+                        </th>
+                        <th class="px-2 py-2 font-medium">
+                          Расхождение
+                        </th>
+                        <th class="px-2 py-2 text-right font-medium">
+                          Сумма закупа
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                      <tr
+                        v-for="(line, i) in views.get(task.id)!.lines"
+                        :key="line.productId"
+                        class="align-top"
+                        data-testid="receiving-check-line"
+                        :data-product="line.productId"
+                        :data-state="lineState(line, checks[task.id]!)"
+                      >
+                        <td class="px-2 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {{ i + 1 }}
+                        </td>
+                        <td class="min-w-40 px-2 py-2.5">
+                          <!-- Название целиком: по нему сверяют с бумажной накладной (на бою — до 121 знака) -->
+                          <div class="break-words">
+                            {{ line.name }}
+                          </div>
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 tabular-nums" data-testid="receiving-check-sku">
+                          {{ line.sku || '—' }}
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 tabular-nums" data-testid="receiving-check-barcode">
+                          {{ productMap.get(line.productId)?.barcode || '—' }}
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" data-testid="receiving-check-price">
+                          {{ priceOrDash(salePriceOf(line, productMap)) }}
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" data-testid="receiving-check-cost">
+                          <!-- Один товар в заказах по разной цене: обе видны, сумма — по раскладке, как у «Оприходовать» -->
+                          <span
+                            v-if="line.costPrices.length"
+                            class="text-amber-700 dark:text-amber-400"
+                            :title="costTitle(line)"
+                            data-testid="receiving-check-cost-differs"
+                          >{{ line.costPrices.map(formatPrice).join(' / ') }}&nbsp;₸</span>
+                          <template v-else>
+                            {{ priceOrDash(line.costPrice) }}
+                          </template>
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" data-testid="receiving-check-ordered">
+                          {{ line.waiting }}
+                          <div v-if="line.receivedBefore" class="text-xs text-muted-foreground">
+                            из {{ line.ordered }}
+                          </div>
+                        </td>
+                        <td class="px-2 py-1.5 text-center">
+                          <Input
+                            type="number"
+                            inputmode="numeric"
+                            min="0"
+                            max="9999"
+                            class="mx-auto h-9 w-20 text-center tabular-nums"
+                            :model-value="checks[task.id]!.quantities[line.productId] ?? 0"
+                            :aria-label="`Оприходовать, шт.: ${line.name}`"
+                            data-testid="receiving-check-qty"
+                            @change="(e: Event) => setQuantity(task.id, line.productId, e)"
+                          />
+                          <!-- Число поправили — счёт телефона остаётся на виду -->
+                          <div
+                            v-if="(checks[task.id]!.quantities[line.productId] ?? 0) !== line.counted"
+                            class="mt-0.5 text-xs text-muted-foreground tabular-nums"
+                            data-testid="receiving-check-phone"
+                          >
+                            телефон {{ line.counted }}
+                          </div>
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5">
+                          <span class="text-xs font-medium" :class="STATE_CLASS[lineState(line, checks[task.id]!)]" data-testid="receiving-check-state">
+                            {{ lineText(line, checks[task.id]!) }}
+                          </span>
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" data-testid="receiving-check-sum">
+                          {{ lineSum(line, checks[task.id]!) }}
+                        </td>
+                      </tr>
+                    </tbody>
+                    <tfoot class="border-t bg-muted/30 font-medium">
+                      <tr data-testid="receiving-check-total">
+                        <td colspan="6" class="px-2 py-2 text-right">
+                          Итого
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2 text-right tabular-nums" data-testid="receiving-check-total-ordered">
+                          {{ views.get(task.id)!.money.ordered.units }}
+                        </td>
+                        <td class="whitespace-nowrap px-2 py-2 text-center tabular-nums" data-testid="receiving-check-total-accepted">
+                          {{ views.get(task.id)!.summary.units }}
+                        </td>
+                        <td />
+                        <td class="whitespace-nowrap px-2 py-2 text-right tabular-nums" data-testid="receiving-check-total-sum">
+                          {{ money(views.get(task.id)!.money.accepted.cost) }}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                <p class="text-sm" data-testid="receiving-check-money">
+                  {{ moneyText(views.get(task.id)!) }}
+                </p>
                 <p class="text-sm" data-testid="receiving-check-summary">
                   {{ summaryText(views.get(task.id)!) }}.<template v-if="views.get(task.id)!.notified">
                     «Товар снова в наличии» уйдёт <span class="font-medium tabular-nums">{{ views.get(task.id)!.notified }}</span>
