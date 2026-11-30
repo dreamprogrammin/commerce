@@ -133,8 +133,9 @@ const typeById = computed(() => new Map([...evidenceById.value].map(([id, e]) =>
 // Тема: по признакам, иначе — подобранная ИИ по смыслу
 const topicOf = (o: Offer) => demandById.value.get(o.id) ?? evidenceById.value.get(o.id)?.meaning ?? null
 const byMeaning = (o: Offer) => !demandById.value.get(o.id) && !!evidenceById.value.get(o.id)?.meaning
-// Уровень спроса — метка в углу фото: точная фраза, примерный запрос, тема — у каждого свои трети (offerEstimate)
-const bounds = computed(() => demandBounds(page.value?.topics ?? [], volumes.value, guessVolumes.value))
+// Уровень спроса — метка в углу фото (offerEstimate): у точной фразы и примерного запроса — по числу
+// поисков в месяц (от 30 — средний, от 100 — высокий, 30.11.2026), у темы — трети тем
+const bounds = computed(() => demandBounds(page.value?.topics ?? []))
 const estimateById = computed(() => new Map([...evidenceById.value].map(([id, e]) => [id, offerEstimate(e, bounds.value)])))
 const estimateOf = (o: Offer) => estimateById.value.get(o.id) ?? { level: 'unknown' as const, source: null, volume: 0 }
 const levelOf = (o: Offer) => estimateOf(o).level

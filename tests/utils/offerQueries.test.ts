@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { filterByDemand } from '@/utils/offerDemand'
-import { narrowLevel, narrowLevelBounds, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
+import { narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
 
 /** Точный спрос у товаров поставщиков (18.11.2026): «работает слишком широко, типа по запросу «куклы»». */
 
@@ -58,16 +58,16 @@ describe('offerNarrow — точный спрос по самой частой �
 
 describe('уровень и «Высокий спрос» по точным фразам', () => {
   const volumes = { 'а б': 10, 'в г': 50, 'д е': 300, 'ж з': 2000, 'и к': null }
-  it('трети фраз с цифрами; меньше трёх — делить не на что', () => {
-    expect(narrowLevelBounds(volumes)).toEqual({ mid: 50, high: 300 })
-    expect(narrowLevelBounds({ 'а б': 10, 'в г': 50 })).toBeNull()
-    const b = narrowLevelBounds(volumes)
-    expect(narrowLevel(offerNarrow([['ж з']], volumes), b)).toBe('high')
-    expect(narrowLevel(offerNarrow([['в г']], volumes), b)).toBe('mid')
-    expect(narrowLevel(offerNarrow([['а б']], volumes), b)).toBe('low')
-    expect(narrowLevel(offerNarrow([['и к']], volumes), b)).toBe('none')
-    expect(narrowLevel(offerNarrow([['новая фраза']], volumes), b)).toBe('unknown')
-    expect(narrowLevel(null, b)).toBe('unknown')
+  it('по числу поисков в месяц (30.11.2026): от 100 — высокий, от 30 — средний, меньше — низкий', () => {
+    const v = { ...volumes, 'л м': 100, 'н о': 99, 'п р': 30, 'с т': 20 }
+    const at = (phrase: string) => narrowLevel(offerNarrow([[phrase]], v))
+    expect(['ж з', 'д е', 'л м', 'н о', 'в г', 'п р', 'с т', 'а б'].map(at)).toEqual(['high', 'high', 'high', 'mid', 'mid', 'mid', 'low', 'low'])
+    expect(at('и к')).toBe('none')
+    expect(at('новая фраза')).toBe('unknown')
+    expect(narrowLevel(null)).toBe('unknown')
+    // Одна фраза с цифрой — тоже по числу, а не «средний» за неимением соседей
+    expect(narrowLevel(offerNarrow([['а б']], { 'а б': 10 }))).toBe('low')
+    expect(narrowLevel(offerNarrow([['ж з']], { 'ж з': 2000 }))).toBe('high')
   })
   it('«кукла» темы не делает куклу высокой — решают её фразы; сверху больший спрос', () => {
     const topics = [{ topic_id: 'doll', name: 'Кукла', kind: 'type' as const, keywords: ['кукла'], match_terms: ['кукл'], is_active: true, volume_avg3: 13533, trend_pct: null, season_soon: false, our_total: 0, our_in_stock: 0 }]

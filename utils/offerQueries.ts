@@ -122,24 +122,21 @@ export function offerNarrow(queries: string[][] | null | undefined, volumes: Rec
 }
 
 /**
- * Границы уровней точного спроса — трети фраз с цифрами, как у тем
- * (demandLevelBounds): верхняя треть — высокий. Относительно своих фраз:
- * порог для Казахстана заранее не известен. Фраз с цифрами меньше трёх — null.
+ * Уровень спроса по фразе — по числу поисков в месяц (30.11.2026, владелец:
+ * «нужны только правдивые цифры»). Раньше — трети фраз с цифрами, и на бою
+ * это врало: меньше 10 Google не показывает, у большинства фраз ровно 10, и
+ * граница «высокого» легла на 20 поисков в месяц у запросов разбора ИИ и на
+ * 10 — у точных фраз. Мусоровоз с 20 поисками стоял в «Высоком спросе».
+ * От 100 в месяц (около трёх поисков в день по Казахстану) — высокий, от 30
+ * (около одного в день) — средний, меньше — низкий.
  */
-export function narrowLevelBounds(volumes: Record<string, number | null>): { mid: number, high: number } | null {
-  const v = Object.values(volumes).filter((n): n is number => (n ?? 0) > 0).sort((a, b) => a - b)
-  if (v.length < 3)
-    return null
-  return { mid: v[Math.floor(v.length / 3)]!, high: v[Math.floor((2 * v.length) / 3)]! }
-}
+export const PHRASE_LEVEL_FROM = { mid: 30, high: 100 } as const
 
-/** Уровень по точному спросу: не проверен — «нет данных», ищут редко — «спроса нет» */
-export function narrowLevel(n: OfferNarrow | null, bounds: { mid: number, high: number } | null): DemandLevel {
+/** Уровень по фразе: не проверена — «нет данных», ищут редко — «спроса нет» */
+export function narrowLevel(n: OfferNarrow | null): DemandLevel {
   if (!n?.checked)
     return 'unknown'
   if (n.volume <= 0)
     return 'none'
-  if (!bounds)
-    return 'mid'
-  return n.volume >= bounds.high ? 'high' : n.volume >= bounds.mid ? 'mid' : 'low'
+  return n.volume >= PHRASE_LEVEL_FROM.high ? 'high' : n.volume >= PHRASE_LEVEL_FROM.mid ? 'mid' : 'low'
 }
