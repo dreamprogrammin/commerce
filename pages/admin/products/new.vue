@@ -11,6 +11,7 @@ import { adminFetch } from '@/utils/adminFetch'
 import { aiBudgetLines, aiUsageLines } from '@/utils/aiCost'
 import { pluralPositions } from '@/utils/restockOrder'
 import { modelLabel, productDraft } from '@/utils/supplierOfferList'
+import { newProductOrderPlan } from '@/utils/supplierOrders'
 
 definePageMeta({ layout: 'admin' })
 
@@ -294,10 +295,18 @@ async function createFromForm(payload: {
     payload.data.sku = sku
   }
 
-  const quantity = Math.min(Math.max(Math.round(Number(orderQuantity.value) || 0), 0), 9999)
-  const ordering = Boolean(offerId) && quantity > 0 && Boolean(payload.data.supplier_id)
-  // Скрыт до первой приёмки — если «Активен» не выключен вручную и остатка нет
-  const showOnReceipt = ordering && payload.data.is_active !== false && !(Number(payload.data.stock_quantity) > 0)
+  // Ляжет в заказ поставщику — остаток 0 и скрыт до первой приёмки: остаток
+  // приходит только с «Оприходовать», иначе вписанное и пришедшее сложатся (30.11.2026)
+  const plan = newProductOrderPlan({
+    fromOffer: Boolean(offerId),
+    orderQuantity: orderQuantity.value,
+    supplierId: payload.data.supplier_id,
+    isActive: payload.data.is_active,
+    stock: payload.data.stock_quantity,
+  })
+  const { quantity, ordering } = plan
+  const showOnReceipt = plan.hideUntilReceipt
+  payload.data.stock_quantity = plan.stock
   if (showOnReceipt)
     payload.data.is_active = false
 
@@ -592,7 +601,15 @@ async function createFromForm(payload: {
         </CardContent>
       </Card>
 
-      <ProductForm ref="productForm" :draft="draft" :ai-fill="aiFill" @create="handleCreate" @ai-filled="onAiFilled" @brand-created="createdBrand = $event" />
+      <ProductForm
+        ref="productForm"
+        :draft="draft"
+        :ai-fill="aiFill"
+        :stock-from-receipt="offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
+        @create="handleCreate"
+        @ai-filled="onAiFilled"
+        @brand-created="createdBrand = $event"
+      />
     </div>
   </div>
 </template>

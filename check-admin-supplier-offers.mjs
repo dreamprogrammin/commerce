@@ -1474,6 +1474,21 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   await page.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
   const brandBack = await textOf(page.locator('[data-testid=ai-writer-brand]'))
   check(back13 && brandBack === `Бренд: ${NEW_BRAND}` && await page.locator('[data-testid=ai-brand]').count() === 0 && await page.locator('button[role=combobox]').filter({ hasText: NEW_BRAND }).count() === 1 && await page.locator('#name').inputValue() === t13.name && ai.writes.filter(w => w.article === 'PO-1013').length === writes13, `после перезагрузки бренд, созданный кнопкой, — уже не «новый» и выбран, тексты на месте, к модели не ходили: «${brandBack}»`)
+  // Остаток — только с приёмкой (30.11.2026): владелец вписывал остаток, и «Оприходовать»
+  // прибавляла пришедшее сверху — на бою 6 + 5 = 11. Товар ляжет в заказ — поле закрыто и стоит 0
+  const stockInput = page.locator('#stock')
+  const orderQty = page.locator('[data-testid=supplier-order-qty]')
+  const stockNote = page.locator('[data-testid=stock-from-receipt]')
+  check(await stockInput.isDisabled() && await stockInput.inputValue() === '0' && await textOf(stockNote) === 'Остаток придёт с приёмкой: в заказ поставщику — 5 шт. Товар уже на руках — поставьте «В заказ поставщику» 0.', `остаток закрыт — придёт с приёмкой: ${await stockInput.isDisabled() ? 'закрыт' : 'открыт'}, «${await stockInput.inputValue()}», «${await textOf(stockNote)}»`)
+  if (SHOTS)
+    await stockInput.locator('xpath=..').screenshot({ path: `${SHOTS}/stock-from-receipt-1366.png` })
+  // Товар на руках — «В заказ поставщику» 0: остаток вписывается; снова 5 — поле закрыто, вписанное обнулено
+  await orderQty.fill('0')
+  const openWhenZero = await stockInput.isEnabled() && !(await stockNote.count())
+  await stockInput.fill('6')
+  await orderQty.fill('5')
+  await sleep(300)
+  check(openWhenZero && await stockInput.isDisabled() && await stockInput.inputValue() === '0', `«В заказ» 0 — остаток открыт (${openWhenZero}); снова 5 — вписанные 6 обнулены: «${await stockInput.inputValue()}»`)
   await page.locator('#price').fill('1990')
   await page.getByRole('button', { name: 'Создать товар' }).click()
   await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
@@ -1485,8 +1500,8 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   check(made.category === categoryId && Boolean(made.brand) && made.brand === brandRow?.id && made.description === t13.description && made.seo === t13.seo_description, `у товара — раздел, новый бренд и тексты ИИ: раздел ${made.category === categoryId ? 'свой' : made.category}, бренд ${made.brand && made.brand === brandRow?.id ? 'новый' : made.brand}`)
   check(psql(`SELECT status FROM public.supplier_offers WHERE id = '${offerIdOf(1013)}';`) === 'added', 'у поставщика товар отмечен «Добавлен»')
   // С 26.11.2026 созданный из «На сайт» ложится в формирующийся заказ своему поставщику и скрыт до приёмки («Поставки»)
-  const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
-  check(drafted.active === false && drafted.qty === 5, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.) и скрыт с сайта до приёмки`)
+  const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'stock', p.stock_quantity, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
+  check(drafted.active === false && drafted.qty === 5 && drafted.stock === 0, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.), скрыт с сайта до приёмки, остаток ${drafted.stock} — придёт с приёмкой`)
   await page.unroute('**/api/seo/notify-indexing')
 
   console.log('\n== «Тексты для сайта»: отказ модели и «Написать заново»')

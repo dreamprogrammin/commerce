@@ -1,6 +1,6 @@
 import type { SupplierOrder } from '../../utils/supplierOrders'
 import { describe, expect, it } from 'vitest'
-import { addDays, almatyDay, calendarDay, daysBetween, deliveryDay, expectedState, isOpenOrder, lineCheck, longDay, monthGrid, monthTitle, ORDER_STATUS_LABEL, orderCheck, orderMoney, ordersByDay, orderSheetLines, orderSummary, postponedText, receiveDefaults, receiveMoney, receivePlan, remaining, savedOrderMoney, shiftMonth, supplierDeliveries, supplierOrderText } from '../../utils/supplierOrders'
+import { addDays, almatyDay, calendarDay, daysBetween, deliveryDay, expectedState, isOpenOrder, lineCheck, longDay, monthGrid, monthTitle, newProductOrderPlan, ORDER_STATUS_LABEL, orderCheck, orderMoney, ordersByDay, orderSheetLines, orderSummary, postponedText, receiveDefaults, receiveMoney, receivePlan, remaining, savedOrderMoney, shiftMonth, supplierDeliveries, supplierOrderText } from '../../utils/supplierOrders'
 
 /**
  * Заказы поставщикам — шаг 2 «К закупке» (31.10.2026).
@@ -228,5 +228,35 @@ describe('календарь и поставщики (27.11.2026)', () => {
   it('ordersByDay — открытые по дням календаря', () => {
     const map = ordersByDay([order({ id: '1', expectedAt: '2026-11-20' }), order({ id: '2', expectedAt: today }), order({ id: '3', expectedAt: '2026-12-01' }), order({ id: '4', expectedAt: null })], today)
     expect([...map].map(([d, l]) => [d, l.map(o => o.id)])).toEqual([[today, ['1', '2']], ['2026-12-01', ['3']]])
+  })
+})
+
+describe('новый товар из «На сайт» — остаток только с приёмкой (30.11.2026)', () => {
+  const base = { fromOffer: true, orderQuantity: 5, supplierId: 's1', isActive: true, stock: 0 }
+
+  it('ложится в заказ — остаток 0, даже если в форме вписан; скрыт до приёмки', () => {
+    // Случай с боя: вписали 6, в заказ ушло 5, «Оприходовать» прибавила 5 — стало 11
+    expect(newProductOrderPlan({ ...base, stock: 6 })).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: true })
+    expect(newProductOrderPlan(base)).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: true })
+  })
+
+  it('«Активен» выключен вручную — скрыт и без приёмки, остаток всё равно 0', () => {
+    expect(newProductOrderPlan({ ...base, isActive: false, stock: 6 })).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: false })
+  })
+
+  it('товар уже на руках — «В заказ поставщику» 0: в заказ не ложится, остаток из формы', () => {
+    expect(newProductOrderPlan({ ...base, orderQuantity: 0, stock: 6 })).toEqual({ quantity: 0, ordering: false, stock: 6, hideUntilReceipt: false })
+    expect(newProductOrderPlan({ ...base, orderQuantity: '', stock: 6 })).toMatchObject({ ordering: false, stock: 6 })
+  })
+
+  it('без поставщика или не из «На сайт» — в заказ не ложится, остаток из формы', () => {
+    expect(newProductOrderPlan({ ...base, supplierId: null, stock: 6 })).toMatchObject({ ordering: false, stock: 6, hideUntilReceipt: false })
+    expect(newProductOrderPlan({ ...base, fromOffer: false, stock: 6 })).toMatchObject({ ordering: false, stock: 6, hideUntilReceipt: false })
+  })
+
+  it('количество в заказ — целое от 0 до 9999', () => {
+    expect(newProductOrderPlan({ ...base, orderQuantity: 2.6 }).quantity).toBe(3)
+    expect(newProductOrderPlan({ ...base, orderQuantity: 20000 }).quantity).toBe(9999)
+    expect(newProductOrderPlan({ ...base, orderQuantity: -3 })).toMatchObject({ quantity: 0, ordering: false })
   })
 })

@@ -67,6 +67,12 @@ const props = defineProps<{
   draft?: (ProductDraft & { photoUrl: string | null }) | null
   /** «Тексты для сайта» — что написал ИИ; ложится в поля, которых не трогали */
   aiFill?: AiProductFill | null
+  /**
+   * Новый товар из «На сайт» ляжет в заказ поставщику на столько штук
+   * (30.11.2026): остаток придёт только с приёмкой — поле закрыто и стоит 0,
+   * иначе «Оприходовать» прибавит пришедшее к вписанному
+   */
+  stockFromReceipt?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -1215,6 +1221,14 @@ const stockQuantityValue = computed({
   },
 })
 
+// Товар ложится в заказ поставщику — так же решает страница (newProductOrderPlan):
+// есть количество в заказ и выбран поставщик. Остаток тогда только с приёмкой
+const stockLocked = computed(() => (props.stockFromReceipt ?? 0) > 0 && Boolean(formData.value.supplier_id))
+watch(stockLocked, (locked) => {
+  if (locked && formData.value)
+    formData.value.stock_quantity = 0
+}, { immediate: true })
+
 const pieceCountValue = computed({
   get() {
     return formData.value.piece_count ?? undefined
@@ -2114,7 +2128,12 @@ const seoKeywordsString = computed({
               type="number"
               placeholder="0"
               min="0"
+              :disabled="stockLocked"
             />
+            <p v-if="stockLocked" class="text-xs text-muted-foreground mt-1" data-testid="stock-from-receipt">
+              Остаток придёт с приёмкой: в заказ поставщику — {{ stockFromReceipt }} шт.
+              Товар уже на руках — поставьте «В заказ поставщику» 0.
+            </p>
           </div>
 
           <div class="grid grid-cols-2 gap-4">
