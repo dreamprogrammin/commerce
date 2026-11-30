@@ -149,8 +149,9 @@ async function sendToPhone() {
   // Посчитанное ждёт сверки — выгрузка заново его бы потеряла
   const waiting = list.filter(s => taskOf.value.get(s.supplierId)?.status === 'uploaded')
   if (waiting.length) {
-    toast.error('Счёт с телефона ждёт сверки', {
-      description: `${names(waiting)}: сначала «Загрузить с телефона» и «Оприходовать» — или отзовите задание`,
+    // Имена — в заголовке: описание режется до двух строк (assets/css/toast.css)
+    toast.error(`Счёт с телефона ждёт сверки: ${names(waiting)}`, {
+      description: 'Сначала «Загрузить с телефона» и «Оприходовать» — или «Отозвать»',
     })
     return
   }
@@ -303,10 +304,14 @@ async function accept(s: DaySupplier, task: ReceivingTask) {
       if (fresh?.status === 'uploaded')
         openCheck(fresh, `Телефон прислал новый счёт ${when(fresh.uploadedAt)} — сверка обновлена, проверьте ещё раз`)
     }
-    else if (reason === 'stale') {
+    else {
+      // Причина целиком — в сверке: описание тоста режется до двух строк (assets/css/toast.css),
+      // а «сверка устарела» из базы — три с лишним
       check.notice = message
     }
-    toast.error('Не удалось оприходовать', { description: message })
+    toast.error('Не удалось оприходовать', {
+      description: reason === 'stale' ? 'Сверка устарела — отзовите задание и посчитайте заново' : message,
+    })
   }
   finally {
     busy.value = null

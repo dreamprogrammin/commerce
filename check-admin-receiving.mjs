@@ -188,6 +188,7 @@ COMMIT;
 const browser = await chromium.launch()
 const pages = []
 const errors = []
+const clippedToasts = []
 const failed = []
 // «Оприходовать» по устаревшему счёту отвечает 409 нарочно — так страница узнаёт, что счёт сменился; ждём его только у этих заданий
 const expected409 = new Set()
@@ -250,6 +251,22 @@ try {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
     // Окно подписки на Telegram (app.vue) перекрывает кнопки — как будто в нём уже нажали «Не сейчас»
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // Описание тоста режется до двух строк (assets/css/toast.css), а локатор с hasText видит и
+    // срезанное. Каждый показанный тост меряется: влезло ли описание (30.11.2026 не влезала
+    // подсказка «На телефоне откройте «Приёмка товаров» — задание в списке «На телефоне»»)
+    await ctx.exposeBinding('__toastClipped', (_src, text) => clippedToasts.push(`${viewport.width}: ${text}`))
+    await ctx.addInitScript(() => {
+      new MutationObserver(() => {
+        for (const t of document.querySelectorAll('[data-sonner-toast]:not([data-clip-seen])')) {
+          t.setAttribute('data-clip-seen', '')
+          setTimeout(() => {
+            const desc = t.querySelector('[data-description]')
+            if (desc && desc.scrollHeight > desc.clientHeight + 1)
+              window.__toastClipped(`${t.querySelector('[data-title]')?.textContent} / ${desc.textContent}`)
+          }, 300)
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
     const page = await ctx.newPage()
     pages.push(page)
     page.on('pageerror', e => errors.push(e.message))
@@ -608,6 +625,7 @@ try {
 
   check(errors.length === 0, `без ошибок консоли${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
   check(failed.length === 0, `без неудачных запросов${failed.length ? `: ${failed.slice(0, 5).join(' | ')}` : ''}`)
+  check(clippedToasts.length === 0, `описания тостов не срезаны${clippedToasts.length ? `: ${[...new Set(clippedToasts)].join(' | ')}` : ''}`)
 }
 catch (error) {
   for (const [i, p] of pages.entries())
