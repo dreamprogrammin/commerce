@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { DaySupplier } from '@/utils/receivingDay'
 import type { ReceivingData, ReceivingTask, ReconcileLine } from '@/utils/receivingTasks'
-import { CalendarDays, ChevronLeft, ChevronRight, Download, PackageCheck, RefreshCw, Smartphone, Upload } from 'lucide-vue-next'
+import { CalendarDays, ChevronLeft, ChevronRight, Download, PackageCheck, RefreshCw, Send, Smartphone, Upload } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useReceiveSubmit } from '@/composables/admin/useReceiveSubmit'
+import { useReceivingTelegram } from '@/composables/admin/useReceivingTelegram'
 import { adminFetch } from '@/utils/adminFetch'
 import { dayReceipts, daySuppliers, parseDay } from '@/utils/receivingDay'
 import { mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '@/utils/receivingTasks'
@@ -22,8 +23,14 @@ definePageMeta({ layout: 'admin' })
  * телефона“: туда загружаются товары, которые были приняты по факту, и далее
  * мы сверяем со списком». Как на ТСД: задание на поставщика уходит на
  * телефон (`receiving_tasks`), телефон считает коробки и присылает счёт,
- * здесь счёт сверяется с заказом, и «Принять» прибавляет остаток. Остаток
- * прибавляет только ноутбук — решение владельца: у телефона «Принять» нет.
+ * здесь счёт сверяется с заказом, и «Оприходовать» прибавляет остаток. Остаток
+ * прибавляет только ноутбук — решение владельца: у телефона такой кнопки нет.
+ *
+ * С 29.11.2026 задание приходит ещё и в Telegram: после «Выгрузить на
+ * телефон» бот пишет владельцу «Приёмка: Поставщик» с кнопкой «Открыть
+ * приёмку» (мини-приложение pages/tg/receiving.vue); «В Telegram» у задания —
+ * прислать ещё раз. Владелец 29.11: «если всё ок — нажимаешь „товар принят“
+ * и далее товар оприходовать» — одна кнопка «Оприходовать N шт.».
  *
  * День берётся из адреса один раз: страницы админки держатся в памяти
  * (keepalive), и `useRoute()` у спрятанной страницы живой — ушли на другую,
@@ -32,6 +39,7 @@ definePageMeta({ layout: 'admin' })
 const day = parseDay(useRoute().params.day)
 
 const { receiveTask } = useReceiveSubmit()
+const { notifyTelegram } = useReceivingTelegram()
 
 const data = ref<ReceivingData | null>(null)
 const isLoading = ref(true)
@@ -48,7 +56,7 @@ interface Check {
   notice: string | null
 }
 const checks = ref<Record<string, Check>>({})
-/** Идёт: send, load, receive:<задание>, cancel:<задание> */
+/** Идёт: send, load, receive:<задание>, cancel:<задание>, tg:<задание> */
 const busy = ref<string | null>(null)
 /** Задание, у которого спросили «Отозвать?» */
 const cancelAsk = ref<string | null>(null)
@@ -142,19 +150,25 @@ async function sendToPhone() {
   const waiting = list.filter(s => taskOf.value.get(s.supplierId)?.status === 'uploaded')
   if (waiting.length) {
     toast.error('Счёт с телефона ждёт сверки', {
-      description: `${names(waiting)}: сначала «Загрузить с телефона» и «Принять» — или отзовите задание`,
+      description: `${names(waiting)}: сначала «Загрузить с телефона» и «Оприходовать» — или отзовите задание`,
     })
     return
   }
   busy.value = 'send'
   try {
-    await adminFetch('/api/admin/receiving/send', {
+    const tasks = await adminFetch<{ id: string }[]>('/api/admin/receiving/send', {
       method: 'POST',
       body: { orderIds: list.flatMap(s => s.orders.map(o => o.id)), day },
     })
+    // Задания уже на телефоне; бот — вдогонку: не вышло — на телефоне есть страница счёта.
+    // Почему не вышло — отдельным тостом, предупреждением (выгрузка-то прошла): в одном
+    // описании (две строки) обе мысли не помещались
+    const tg = await notifyTelegram((tasks ?? []).map(t => t.id))
     toast.success(`На телефоне: ${names(list)}`, {
-      description: 'На телефоне откройте «Приёмка товаров» — задание в списке «На телефоне»',
+      description: tg.ok ? tg.text : 'Откройте на телефоне «Приёмка товаров» → «На телефоне»',
     })
+    if (!tg.ok && tg.text)
+      toast.warning('В Telegram не отправлено', { description: tg.text })
     selected.value = []
     await load()
   }
@@ -197,7 +211,7 @@ async function loadFromPhone() {
       toast.error('С телефона загружать нечего', { description: rest })
       return
     }
-    toast.success(`Загружено с телефона: ${names(opened)}`, { description: rest || 'Сверьте со списком и нажмите «Принять»' })
+    toast.success(`Загружено с телефона: ${names(opened)}`, { description: rest || 'Сверьте со списком и нажмите «Оприходовать»' })
     // Меню своё сделало: галочки снимаются, как после «Выгрузить на телефон»
     selected.value = []
     await nextTick()
@@ -292,7 +306,24 @@ async function accept(s: DaySupplier, task: ReceivingTask) {
     else if (reason === 'stale') {
       check.notice = message
     }
-    toast.error('Не удалось принять', { description: message })
+    toast.error('Не удалось оприходовать', { description: message })
+  }
+  finally {
+    busy.value = null
+  }
+}
+
+/** «В Telegram» у задания — бот пришлёт его ещё раз: сообщение потерялось или открыть со второго телефона */
+async function resendTelegram(task: ReceivingTask) {
+  if (busy.value)
+    return
+  busy.value = `tg:${task.id}`
+  try {
+    const tg = await notifyTelegram([task.id])
+    if (tg.ok)
+      toast.success(`В Telegram: ${supplierName(task.supplierId)}`, { description: tg.text })
+    else
+      toast.error(`Не отправлено в Telegram: ${supplierName(task.supplierId)}`, { description: tg.text })
   }
   finally {
     busy.value = null
@@ -492,6 +523,16 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
                 <NuxtLink :to="`/admin/receiving/count/${task.id}`" class="text-primary hover:underline" data-testid="receiving-supplier-count">
                   Считать
                 </NuxtLink>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
+                  :disabled="busy !== null"
+                  data-testid="receiving-supplier-tg"
+                  @click="resendTelegram(task)"
+                >
+                  <Send class="h-3.5 w-3.5" />
+                  {{ busy === `tg:${task.id}` ? 'Отправляю…' : 'В Telegram' }}
+                </button>
                 <template v-if="cancelAsk === task.id">
                   <span class="text-muted-foreground">Отозвать с телефона?</span>
                   <Button size="sm" variant="destructive" :disabled="busy !== null" data-testid="receiving-cancel-yes" @click="cancelTask(task)">
@@ -554,7 +595,7 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
                         max="9999"
                         class="h-9 w-20 text-center tabular-nums"
                         :model-value="checks[task.id]!.quantities[line.productId] ?? 0"
-                        :aria-label="`Принять: ${line.name}`"
+                        :aria-label="`Оприходовать, шт.: ${line.name}`"
                         data-testid="receiving-check-qty"
                         @change="(e: Event) => setQuantity(task.id, line.productId, e)"
                       />
@@ -586,7 +627,7 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
                     @click="accept(s, task)"
                   >
                     <PackageCheck class="mr-1.5 h-4 w-4" />
-                    {{ busy === `receive:${task.id}` ? 'Принимаю…' : `Принять ${views.get(task.id)!.summary.units} шт.` }}
+                    {{ busy === `receive:${task.id}` ? 'Оприходую…' : `Оприходовать ${views.get(task.id)!.summary.units} шт.` }}
                   </Button>
                   <Button variant="ghost" data-testid="receiving-check-hide" @click="dropCheck(task.id)">
                     Скрыть
