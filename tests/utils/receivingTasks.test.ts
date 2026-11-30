@@ -1,6 +1,6 @@
 import type { SupplierOrder } from '../../utils/supplierOrders'
 import { describe, expect, it } from 'vitest'
-import { invoiceLines, invoiceMoney, isActiveTask, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, splitAcross, taskOrders } from '../../utils/receivingTasks'
+import { invoiceLines, invoiceMoney, invoiceShortage, isActiveTask, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, splitAcross, taskOrders } from '../../utils/receivingTasks'
 
 /**
  * «Приёмка товаров»: задание на телефон и сверка на ноутбуке (28.11.2026).
@@ -165,6 +165,33 @@ describe('таблица сверки «как в накладной»', () => {
     expect(money.accepted).toMatchObject({ units: 8, cost: 7350, sale: 15000, withoutCost: 1, withoutSale: 1 })
     // Ничего не примем — пусто, а не NaN
     expect(invoiceMoney(lines, {}, products).accepted).toMatchObject({ units: 0, cost: 0, sale: 0, withoutCost: 0 })
+  })
+
+  it('недовоз по сверке — по заказам, куда не лягут штуки, и по их ценам (30.11.2026)', () => {
+    // Мяч 4 из 5: 3 — в №12, 1 — в №14, не хватит 1 по 750; пазл 1 из 2 — без цены
+    expect(invoiceShortage(lines, { a: 3, b: 4, c: 1 })).toEqual({
+      items: [
+        { name: 'Мяч', sku: 'M-1', missing: 1, unitPrice: 750, cost: 750 },
+        { name: 'Пазл', sku: null, missing: 1, unitPrice: null, cost: null },
+      ],
+      units: 2,
+      cost: 750,
+      withoutCost: 1,
+      numbers: [12, 14],
+    })
+    // Мяч 1 из 5: не хватит 2 по 700 и 2 по 750 — цены разные, за штуку не пишем
+    expect(invoiceShortage(lines, { a: 1, b: 1, c: 2 })).toEqual({
+      items: [
+        { name: 'Кукла', sku: 'K-1', missing: 2, unitPrice: 1500, cost: 3000 },
+        { name: 'Мяч', sku: 'M-1', missing: 4, unitPrice: null, cost: 2900 },
+      ],
+      units: 6,
+      cost: 5900,
+      withoutCost: 0,
+      numbers: [12, 14],
+    })
+    // Всё пришло, а лишнее — не недостача
+    expect(invoiceShortage(lines, { a: 3, b: 7, c: 2 }).units).toBe(0)
   })
 })
 

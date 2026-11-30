@@ -13,8 +13,8 @@
  * отозвано с ноутбука.
  */
 import type { ReceiveOrderData } from './receiveScan'
-import type { DeliveriesData, OrderMoney, ReceiveResult, SupplierOrder, SupplierOrderLine, SupplierOrderStatus } from './supplierOrders'
-import { isOpenOrder, orderMoney, remaining, salePriceOf } from './supplierOrders'
+import type { DeliveriesData, OrderMoney, ReceiveResult, Shortage, ShortageItem, SupplierOrder, SupplierOrderLine, SupplierOrderStatus } from './supplierOrders'
+import { isOpenOrder, orderMoney, remaining, salePriceOf, shortageOf } from './supplierOrders'
 
 export type ReceivingTaskStatus = 'sent' | 'uploaded' | 'done' | 'cancelled'
 
@@ -219,6 +219,33 @@ export function invoiceMoney(
     ordered: orderMoney(pieces(l => l.waiting)),
     accepted: orderMoney(pieces(l => quantities[l.productId] ?? 0)),
   }
+}
+
+/**
+ * Недовоз по сверке (30.11.2026): чего не хватит, если оприходовать
+ * quantities, — по заказам, куда штуки не лягут (раскладка splitAcross), и по
+ * их ценам. Для суммы недостачи и сообщения поставщику.
+ */
+export function invoiceShortage(lines: InvoiceLine[], quantities: Record<string, number>): Shortage {
+  const numbers: number[] = []
+  const items = lines.flatMap((line): ShortageItem[] => {
+    const takes = splitAcross(line.parts, quantities[line.productId] ?? 0)
+    const short = line.parts
+      .map((p, i) => ({ number: p.number, missing: Math.max(p.rest - takes[i]!, 0), costPrice: p.costPrice }))
+      .filter(p => p.missing > 0)
+    if (!short.length)
+      return []
+    numbers.push(...short.map(p => p.number))
+    const prices = [...new Set(short.map(p => p.costPrice))]
+    return [{
+      name: line.name,
+      sku: line.sku,
+      missing: short.reduce((n, p) => n + p.missing, 0),
+      unitPrice: prices.length === 1 ? prices[0]! : null,
+      cost: short.every(p => p.costPrice != null) ? short.reduce((n, p) => n + p.missing * p.costPrice!, 0) : null,
+    }]
+  })
+  return shortageOf(items, numbers)
 }
 
 /** Итог сверки: сколько строк совпало, где недостача и где лишнее */

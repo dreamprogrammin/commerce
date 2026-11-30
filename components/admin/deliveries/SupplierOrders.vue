@@ -38,9 +38,11 @@ import {
   orderCheck,
   ordersByDay,
   orderSheetLines,
+  orderShortage,
   orderSummary,
   postponedText,
   savedOrderMoney,
+  shortageText,
   supplierOrderText,
 } from '@/utils/supplierOrders'
 
@@ -158,8 +160,10 @@ function checkText(order: SupplierOrder): string {
   if (!c.received && isOpenOrder(order))
     return `пока ничего не пришло — ждём ${c.ordered} шт.`
   const units = [`пришло ${c.received} из ${c.ordered} шт.`]
+  // Недостача в деньгах по закупке (30.11.2026) — сколько не платить или вернуть
+  const short = orderShortage(order).cost
   if (c.missing)
-    units.push(isOpenOrder(order) ? `ждём ещё ${c.missing}` : `не пришло ${c.missing}`)
+    units.push(`${isOpenOrder(order) ? 'ждём ещё' : 'не пришло'} ${c.missing}${short ? ` на ${money(short)}` : ''}`)
   if (c.extra)
     units.push(`лишних ${c.extra}`)
   const lines = [
@@ -326,6 +330,27 @@ async function copyText(order: SupplierOrder) {
   }
 }
 const whatsappOf = (order: SupplierOrder) => whatsappUrl(supplierById.value.get(order.supplierId)?.phone, supplierOrderText(order))
+
+/*
+ * Недовоз (30.11.2026). Владелец: «бывает так, что товара отправили меньше,
+ * чем я заказал». После приёмки, если чего-то не хватает, — текст поставщику:
+ * что не довезли, по ценам заказа и на сколько. У открытого заказа — после
+ * первой приёмки (до неё не пришло всё, это ещё не недовоз), у закрытого — всегда.
+ */
+function claimable(order: SupplierOrder): boolean {
+  return order.status !== 'cancelled' && orderShortage(order).units > 0
+    && (order.status === 'received' || orderSummary(order).receivedUnits > 0)
+}
+async function copyShortage(order: SupplierOrder) {
+  try {
+    await navigator.clipboard.writeText(shortageText(orderShortage(order), [order]))
+    toast.success(`Текст недовоза по заказу №${order.number} скопирован`)
+  }
+  catch {
+    toast.error('Не удалось скопировать')
+  }
+}
+const shortageWhatsappOf = (order: SupplierOrder) => whatsappUrl(supplierById.value.get(order.supplierId)?.phone, shortageText(orderShortage(order), [order]))
 
 // Таблица Excel для поставщика — как в «К закупке»: фото, артикул, его цена, количество
 const sheetBusy = ref<string | null>(null)
@@ -500,6 +525,25 @@ async function downloadSheet(order: SupplierOrder) {
                 <div class="text-muted-foreground tabular-nums" data-testid="delivery-check">
                   {{ checkText(order) }}
                 </div>
+                <div v-if="claimable(order)" class="flex flex-wrap gap-2 pt-1" data-testid="order-shortage">
+                  <Button variant="outline" size="sm" data-testid="order-shortage-copy" @click="copyShortage(order)">
+                    <Copy class="mr-1.5 h-4 w-4" />
+                    Текст недовоза
+                  </Button>
+                  <Button
+                    v-if="shortageWhatsappOf(order)"
+                    as="a"
+                    variant="outline"
+                    size="sm"
+                    :href="shortageWhatsappOf(order)!"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="order-shortage-whatsapp"
+                  >
+                    <MessageCircle class="mr-1.5 h-4 w-4" />
+                    Недовоз в WhatsApp
+                  </Button>
+                </div>
               </div>
               <div class="flex flex-wrap gap-2 lg:justify-end">
                 <Button size="sm" :disabled="busy !== null" data-testid="order-receive" @click="receivingOrder = order">
@@ -638,6 +682,25 @@ async function downloadSheet(order: SupplierOrder) {
               </div>
               <div v-if="order.status === 'received'" class="text-sm text-muted-foreground tabular-nums" data-testid="delivery-check">
                 {{ checkText(order) }}
+              </div>
+              <div v-if="claimable(order)" class="flex flex-wrap gap-2" data-testid="order-shortage">
+                <Button variant="outline" size="sm" data-testid="order-shortage-copy" @click="copyShortage(order)">
+                  <Copy class="mr-1.5 h-4 w-4" />
+                  Текст недовоза
+                </Button>
+                <Button
+                  v-if="shortageWhatsappOf(order)"
+                  as="a"
+                  variant="outline"
+                  size="sm"
+                  :href="shortageWhatsappOf(order)!"
+                  target="_blank"
+                  rel="noopener"
+                  data-testid="order-shortage-whatsapp"
+                >
+                  <MessageCircle class="mr-1.5 h-4 w-4" />
+                  Недовоз в WhatsApp
+                </Button>
               </div>
               <p v-if="order.status === 'cancelled' && hiddenWaiting(order)" class="text-xs text-amber-700 dark:text-amber-400">
                 {{ count(hiddenWaiting(order), 'новый товар', 'новых товара', 'новых товаров') }} из него так и не пришли и скрыты с сайта.

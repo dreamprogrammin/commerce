@@ -5,7 +5,8 @@
  */
 import type { OrderSheetLine } from './orderSheet'
 import type { DraftRow, RestockItem } from './restockOrder'
-import { orderText, plural } from './restockOrder'
+import { formatPrice } from './formatPrice'
+import { orderText, plural, pluralPositions } from './restockOrder'
 
 /** draft — «Формируется» (26.11.2026): копится, поставщику ещё не отправлен */
 export type SupplierOrderStatus = 'draft' | 'ordered' | 'in_transit' | 'received' | 'cancelled'
@@ -203,6 +204,90 @@ export function savedOrderMoney(order: Pick<SupplierOrder, 'lines'>, products: M
 /** Деньги того, что принимается сейчас */
 export function receiveMoney(order: Pick<SupplierOrder, 'lines'>, quantities: Record<string, number>, products: Map<string, { price: number }>): OrderMoney {
   return orderMoney(order.lines.filter(l => l.productId).map(l => ({ quantity: quantities[l.productId!] ?? 0, costPrice: l.costPrice, salePrice: salePriceOf(l, products) })))
+}
+
+/*
+ * Недовоз (30.11.2026). Владелец: «бывает так, что товара отправили меньше,
+ * чем я заказал, — с этим что можно сделать». Решено: недостача в деньгах по
+ * закупке и готовое сообщение поставщику — что не довезли и на сколько.
+ * Цена — снимок в заказе (то, о чём договорились при заказе).
+ */
+
+/** Чего не довезли по строке */
+export interface ShortageItem {
+  name: string
+  sku: string | null
+  missing: number
+  /** Цена закупа за штуку, если одна на все недостающие; разные или нет — null */
+  unitPrice: number | null
+  /** Сумма по закупке; цены нет — null */
+  cost: number | null
+}
+
+export interface Shortage {
+  items: ShortageItem[]
+  units: number
+  /** По закупке — строки с ценой */
+  cost: number
+  /** Строк без цены закупа — в сумму не вошли */
+  withoutCost: number
+  /** Заказы, по которым чего-то не хватает, по возрастанию */
+  numbers: number[]
+}
+
+export function shortageOf(items: ShortageItem[], numbers: number[]): Shortage {
+  return {
+    items,
+    units: items.reduce((n, i) => n + i.missing, 0),
+    cost: items.reduce((n, i) => n + (i.cost ?? 0), 0),
+    withoutCost: items.filter(i => i.cost == null).length,
+    numbers: items.length ? [...new Set(numbers)].sort((a, b) => a - b) : [],
+  }
+}
+
+/** Недостача заказа — чего не пришло по строкам; лишнее по одной строке другую не гасит */
+export function orderShortage(order: Pick<SupplierOrder, 'number' | 'lines'>): Shortage {
+  const items = order.lines
+    .filter(l => remaining(l) > 0)
+    .map(l => ({ name: l.name, sku: l.sku, missing: remaining(l), unitPrice: l.costPrice, cost: l.costPrice == null ? null : l.costPrice * remaining(l) }))
+  return shortageOf(items, [order.number])
+}
+
+/** Чего не хватит, если принять quantities, — окно «Принять» */
+export function receiveShortage(order: Pick<SupplierOrder, 'number' | 'lines'>, quantities: Record<string, number>): Shortage {
+  return orderShortage({
+    number: order.number,
+    lines: order.lines.map(l => ({ ...l, received: l.received + (l.productId ? quantities[l.productId] ?? 0 : 0) })),
+  })
+}
+
+const moneyText = (n: number) => `${formatPrice(n)}\u00A0₸`
+const orderDay = (o: Pick<SupplierOrder, 'createdAt' | 'orderedAt'>) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(o.orderedAt ?? o.createdAt))
+
+/**
+ * Сообщение поставщику о недовозе — в стиле текста заказа (orderText):
+ * номера заказов с датами, по строкам — сколько не довезли, цена и сумма,
+ * итог. Сумма — «на», если цена есть у всех строк, иначе — «по ценам заказа».
+ */
+export function shortageText(shortage: Shortage, orders: Pick<SupplierOrder, 'number' | 'createdAt' | 'orderedAt'>[]): string {
+  const refs = shortage.numbers.map((n) => {
+    const o = orders.find(x => x.number === n)
+    return o ? `№${n} от ${orderDay(o)}` : `№${n}`
+  })
+  const lines = shortage.items.map((item, i) => {
+    const sku = item.sku?.trim()
+    const money = item.cost == null ? '' : item.unitPrice != null ? ` × ${moneyText(item.unitPrice)} = ${moneyText(item.cost)}` : ` на ${moneyText(item.cost)}`
+    return `${i + 1}. ${sku ? `${sku} — ` : ''}${item.name.trim()} — ${item.missing} шт.${money}`
+  })
+  const positions = shortage.items.length
+  const total = `Всего: ${positions} ${pluralPositions(positions)}, ${shortage.units} шт.`
+  return [
+    `Здравствуйте! Магазин «Ухтышка», ${refs.length > 1 ? 'заказы' : 'заказ'} ${refs.join(', ')} — не довезли:`,
+    '',
+    ...lines,
+    '',
+    !shortage.cost ? total : shortage.withoutCost ? `${total}; по ценам заказа — ${moneyText(shortage.cost)}` : `${total} на ${moneyText(shortage.cost)}`,
+  ].join('\n')
 }
 
 /**

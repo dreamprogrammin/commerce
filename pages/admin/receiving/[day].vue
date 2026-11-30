@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import type { DaySupplier } from '@/utils/receivingDay'
 import type { InvoiceLine, ReceivingData, ReceivingTask, ReconcileLine } from '@/utils/receivingTasks'
-import { CalendarDays, ChevronLeft, ChevronRight, Download, PackageCheck, RefreshCw, Send, Smartphone, Upload } from 'lucide-vue-next'
+import type { Shortage } from '@/utils/supplierOrders'
+import { CalendarDays, ChevronLeft, ChevronRight, Copy, Download, MessageCircle, PackageCheck, RefreshCw, Send, Smartphone, Upload } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useReceiveSubmit } from '@/composables/admin/useReceiveSubmit'
 import { useReceivingTelegram } from '@/composables/admin/useReceivingTelegram'
 import { adminFetch } from '@/utils/adminFetch'
 import { formatPrice } from '@/utils/formatPrice'
 import { dayReceipts, daySuppliers, parseDay } from '@/utils/receivingDay'
-import { invoiceLines, invoiceMoney, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '@/utils/receivingTasks'
-import { plural, pluralPositions } from '@/utils/restockOrder'
-import { addDays, almatyDay, deliveryDay, longDay, orderSummary, postponedText, receivePlan, salePriceOf } from '@/utils/supplierOrders'
+import { invoiceLines, invoiceMoney, invoiceShortage, lineCost, mergeTaskOrders, reconcileLines, reconcileSummary, taskOrders } from '@/utils/receivingTasks'
+import { plural, pluralPositions, whatsappUrl } from '@/utils/restockOrder'
+import { addDays, almatyDay, deliveryDay, longDay, orderSummary, postponedText, receivePlan, salePriceOf, shortageText } from '@/utils/supplierOrders'
 
 definePageMeta({ layout: 'admin' })
 
@@ -231,6 +232,8 @@ interface CheckView {
   lines: InvoiceLine[]
   summary: ReturnType<typeof reconcileSummary>
   money: ReturnType<typeof invoiceMoney>
+  /** Чего не хватит при этих числах — сумма и сообщение поставщику (30.11.2026) */
+  shortage: Shortage
   notified: number
   short: boolean
 }
@@ -248,6 +251,7 @@ const views = computed(() => {
       lines,
       summary: reconcileSummary(lines, check.quantities),
       money: invoiceMoney(lines, check.quantities, productMap.value),
+      shortage: invoiceShortage(lines, check.quantities),
       notified: plan?.notified ?? 0,
       short: Boolean(plan?.short),
     })
@@ -261,6 +265,31 @@ function lineSum(line: InvoiceLine, check: Check): string {
   const sum = lineCost(line, check.quantities[line.productId] ?? 0)
   return sum == null ? '—' : money(sum)
 }
+/*
+ * Недовоз (30.11.2026). Владелец: «бывает так, что товара отправили меньше,
+ * чем я заказал». Сумма недостачи по закупке и готовое сообщение поставщику —
+ * по текущим числам «Принято», до «Оприходовать» и после правки чисел.
+ */
+function shortageLine(shortage: Shortage): string {
+  const units = `Не хватает ${shortage.units} шт.`
+  if (!shortage.cost)
+    return units
+  return `${units} на ${money(shortage.cost)} по закупке${shortage.withoutCost ? `; без цены закупа — ${shortage.withoutCost} ${pluralPositions(shortage.withoutCost)}` : ''}`
+}
+function shortageMessage(task: ReceivingTask): string {
+  const view = views.value.get(task.id)
+  return view ? shortageText(view.shortage, taskOrders(task, data.value?.orders ?? [])) : ''
+}
+async function copyShortage(task: ReceivingTask) {
+  try {
+    await navigator.clipboard.writeText(shortageMessage(task))
+    toast.success(`Текст недовоза скопирован: ${supplierName(task.supplierId)}`)
+  }
+  catch {
+    toast.error('Не удалось скопировать')
+  }
+}
+const shortageWhatsapp = (task: ReceivingTask) => whatsappUrl(data.value?.suppliers.find(s => s.id === task.supplierId)?.phone, shortageMessage(task))
 /** Подсказка у разных цен закупа: цена и сколько ждём по каждому заказу */
 function costTitle(line: InvoiceLine): string {
   const parts = line.parts.map(p => `№${p.number} — ${priceOrDash(p.costPrice)}, ждём ${p.rest} шт.`).join('; ')
@@ -744,6 +773,34 @@ const numbers = (list: number[]) => list.map(n => `№${n}`).join(', ')
                     {{ plural(views.get(task.id)!.notified, 'покупателю', 'покупателям', 'покупателям') }}.
                   </template>
                 </p>
+                <!-- Недовоз: сколько не хватит в деньгах и сообщение поставщику -->
+                <div
+                  v-if="views.get(task.id)!.shortage.units"
+                  class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+                  data-testid="receiving-check-shortage"
+                >
+                  <span class="font-medium tabular-nums" data-testid="receiving-check-shortage-text">{{ shortageLine(views.get(task.id)!.shortage) }}</span>
+                  <div class="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" class="bg-background" data-testid="receiving-check-shortage-copy" @click="copyShortage(task)">
+                      <Copy class="mr-1.5 h-4 w-4" />
+                      Текст недовоза
+                    </Button>
+                    <Button
+                      v-if="shortageWhatsapp(task)"
+                      as="a"
+                      variant="outline"
+                      size="sm"
+                      class="bg-background"
+                      :href="shortageWhatsapp(task)!"
+                      target="_blank"
+                      rel="noopener"
+                      data-testid="receiving-check-shortage-whatsapp"
+                    >
+                      <MessageCircle class="mr-1.5 h-4 w-4" />
+                      Недовоз в WhatsApp
+                    </Button>
+                  </div>
+                </div>
                 <label v-if="views.get(task.id)!.short" class="flex items-start gap-2 text-sm">
                   <Checkbox
                     :model-value="checks[task.id]!.close"
