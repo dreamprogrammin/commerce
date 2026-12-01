@@ -130,7 +130,8 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     db.rpc('supplier_offer_demand'),
     // «Не разобрано ИИ» — и разобранные по прежнему правилу (1.12.2026): их ИИ разберёт заново.
     // without_guess из supplier_offer_demand() считает только товары без разбора
-    db.from('supplier_offers').select('id', { count: 'exact', head: true })
+    db.from('supplier_offers')
+      .select('id', { count: 'exact', head: true })
       .eq('status', 'new')
       .gte('posted_at', since)
       .not('read_items->0', 'is', null)
