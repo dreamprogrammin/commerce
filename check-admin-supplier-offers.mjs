@@ -14,7 +14,7 @@
  * фото 1030 — не с CDN Telegram. Подделка — закрытый канал из 80 сообщений по
  * часу (там же описан); приглашение на Member… — аккаунт в канале, на
  * Expired… — устарело. Заглушка ИИ «читает» подпись — артикул и цену из неё;
- * у постов 1013–1024 свои ответы, каждый — на свою ветку карточки (aiAnswer).
+ * у постов 1013–1025 свои ответы, каждый — на свою ветку карточки (aiAnswer).
  *
  * Проверяет:
  *  1) маршруты: гость — 401, не-администратор — 403; негодные канал, товары и
@@ -77,7 +77,14 @@
  *     (без остатка бюджета), после перезагрузки он в форме без нового
  *     запроса, расход — «тогда»; бренд, созданный кнопкой «Создать бренд»,
  *     после перезагрузки уже не «новый» и уходит в товар; без миграции
- *     20261126120000 «Сгенерировать» работает, просто ответ не сохраняется.
+ *     20261126120000 «Сгенерировать» работает, просто ответ не сохраняется;
+ * 18) варианты в посте (1.12.2026): один товар в трёх цветах — на карточке
+ *     строка «Варианты: …»; «На сайт» — список вариантов по 5 шт., его можно
+ *     поправить; галочка снята — один товар, как раньше; ИИ вариантов не
+ *     нашёл — галочка, и варианты вписывают сами; «Завести 3 варианта» — три
+ *     товара в одной группе вариаций с вариантом в названии, артикуле,
+ *     color_name и «Цвете», каждый в заказе своим количеством и скрыт до
+ *     приёмки, уведомление одно; повтор — «уже есть», новых нет.
  *
  * Данные заводит сам — администратор, покупатель, два поставщика с каналами,
  * вход подделки Telegram, ключ ИИ для заглушки, раздел и бренд для «Текстов
@@ -314,7 +321,7 @@ function textSpend(usage) {
 }
 function aiAnswer(article, caption) {
   const price = Number(/Цена (\d+)/.exec(caption)?.[1]) || null
-  const item = patch => ({ name: `Игрушка ${article}`, article, brand: null, price_text: price, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, ...patch })
+  const item = patch => ({ name: `Игрушка ${article}`, article, brand: null, price_text: price, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, variants: [], ...patch })
   const tries = (ai.tries.get(article) ?? 0) + 1
   ai.tries.set(article, tries)
   switch (article) {
@@ -329,6 +336,8 @@ function aiAnswer(article, caption) {
     case 'PO-1022': return 'garbage'
     case 'PO-1023': return { items: [item(), ...['B-2', 'B-3', 'B-4'].map(a => item({ name: `Набор ${a}`, article: a }))] }
     case 'PO-1024': return { items: [item({ price_note: 'от 3 шт' })] }
+    // Один товар в трёх цветах (1.12.2026) — одна строка со списком вариантов
+    case 'PO-1025': return { items: [item({ variants: ['красный', 'синий', 'зелёный'] })] }
     default: return { items: [item()] }
   }
 }
@@ -531,7 +540,7 @@ COMMIT;
 }
 
 // Товары сайта, созданные «На сайт», и их фото в product-images
-const PROBE_PRODUCTS = `sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')`
+const PROBE_PRODUCTS = `((sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')) OR (sku LIKE 'PO-1025-%' AND name LIKE 'Игрушка PO-1025, %'))`
 async function removeProbeProducts() {
   const ids = psql(`SELECT coalesce(string_agg(id::text, ','), '') FROM public.products WHERE ${PROBE_PRODUCTS};`).split(',').filter(Boolean)
   for (const id of ids) {
@@ -1505,6 +1514,115 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   // С 26.11.2026 созданный из «На сайт» ложится в формирующийся заказ своему поставщику и скрыт до приёмки («Поставки»)
   const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'stock', p.stock_quantity, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
   check(drafted.active === false && drafted.qty === 5 && drafted.stock === 0, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.), скрыт с сайта до приёмки, остаток ${drafted.stock} — придёт с приёмкой`)
+
+  // Варианты в посте (1.12.2026). Владелец: «поставщики не упариваются с вариантами — выкладывают один пост,
+  // и в нём может быть несколько вариантов или цветов». ИИ выписывает их списком, «На сайт» заводит по товару на вариант
+  console.log('\n== варианты в посте: по товару на вариант')
+  // Ждём саму карточку, а не тишину сети: networkidle здесь однажды не наступил за 120 с, причина не найдена
+  await page.goto(`${BASE}/admin/supplier-offers`, { waitUntil: 'load', timeout: 120000 })
+  const card25 = page.locator('[data-testid=offer-card]', { hasText: 'PO-1025' })
+  await card25.waitFor({ timeout: 60000 })
+  await painted(page)
+  const variants25 = await textOf(card25.locator('[data-testid=offer-variants]'))
+  const variantLines = await page.locator('[data-testid=offer-variants]').count()
+  check(variants25 === 'Варианты: красный · синий · зелёный' && variantLines === 1, `на карточке — строка вариантов, у товаров без вариантов её нет: «${variants25}», строк ${variantLines}`)
+  if (SHOTS)
+    await card25.screenshot({ path: `${SHOTS}/offer-variants-1366.png` })
+  const phone25 = await newPage({ width: 390, height: 844 })
+  const phoneCard25 = phone25.locator('[data-testid=offer-card]', { hasText: 'PO-1025' })
+  await phoneCard25.scrollIntoViewIfNeeded()
+  check(await noScroll(phone25) && await phoneCard25.locator('[data-testid=offer-variants]').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'строка вариантов на телефоне — в ширину карточки')
+  if (SHOTS)
+    await phoneCard25.screenshot({ path: `${SHOTS}/offer-variants-390.png` })
+  await phone25.goto(`${BASE}/admin/products/new?offer=${offerIdOf(1025)}`, { waitUntil: 'load', timeout: 120000 })
+  await phone25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  const rowsFit = await phone25.locator('[data-testid=variant-row]').evaluateAll(rows => rows.map(r => r.scrollWidth <= r.clientWidth + 1 && r.getBoundingClientRect().right <= document.documentElement.clientWidth))
+  check(await noScroll(phone25) && rowsFit.length === 3 && rowsFit.every(Boolean), `список вариантов на телефоне — без прокрутки вбок, строки в ширину экрана: ${rowsFit.join(', ')}`)
+  if (SHOTS)
+    await phone25.locator('[data-testid=offer-variants-card]').screenshot({ path: `${SHOTS}/variants-card-390.png` })
+  await phone25.context().close()
+  // ИИ вариантов не нашёл (или пост прочитан до 1.12.2026) — та же галочка, а варианты вписывают сами
+  const manual = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1016)}`, false)
+  const manualCard = manual.locator('[data-testid=offer-variants-card]')
+  await manualCard.waitFor({ timeout: 30000 })
+  const manualOff = sp(await manualCard.textContent()).startsWith('Несколько цветов или видов — завести каждый отдельным товаром') && await manual.locator('[data-testid=variant-row]').count() === 0 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
+  await manual.locator('[data-testid=variants-enabled]').click()
+  await manual.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  const manualNames = await manual.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value))
+  const manualQty = await manual.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value))
+  await manual.locator('[data-testid=variant-name]').nth(0).fill('розовый')
+  await manual.locator('[data-testid=variant-name]').nth(1).fill('голубой')
+  // Галочка стоит — подсказки «поставьте галочку» уже нет
+  const manualOn = await manual.getByRole('button', { name: 'Завести 2 варианта' }).count() === 1 && await manual.locator('[data-testid=supplier-order]').count() === 0 && await manual.locator('[data-testid=variants-manual]').count() === 1 && !sp(await manualCard.textContent()).includes('поставьте галочку')
+  check(manualOff && JSON.stringify(manualNames) === '["",""]' && JSON.stringify(manualQty) === '["5","5"]' && manualOn, `ИИ вариантов не нашёл — галочка «Несколько цветов или видов…»; поставлена — две пустые строки по 5 шт.; вписаны — «Завести 2 варианта»: ${manualOff} · ${JSON.stringify(manualNames)} · ${JSON.stringify(manualQty)} · ${manualOn}`)
+  if (SHOTS)
+    await manualCard.screenshot({ path: `${SHOTS}/variants-manual-1366.png` })
+  await manual.context().close()
+
+  await card25.locator('[data-testid=offer-to-site]').first().click()
+  await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1025), { timeout: 30000 })
+  const variantsCard = page.locator('[data-testid=offer-variants-card]')
+  const variantsShown = await appeared(page.locator('[data-testid=variant-row]').first())
+  await page.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  const variantsState = async () => ({
+    names: await page.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value)),
+    qty: await page.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value)),
+    total: await textOf(page.locator('[data-testid=variants-total]')),
+  })
+  const vs0 = await variantsState()
+  check(variantsShown && JSON.stringify(vs0.names) === '["красный","синий","зелёный"]' && JSON.stringify(vs0.qty) === '["5","5","5"]' && vs0.total === 'В заказ поставщику — 3 варианта, всего 15 шт. До приёмки варианты скрыты с сайта.', `«Варианты из поста» — что прочитал ИИ, по 5 шт.: ${vs0.names.join(', ')} · ${vs0.qty.join(', ')} · «${vs0.total}»`)
+  // Число не отрывается от слова: на 390 «15» уезжало в конец строки, «шт.» — на следующую
+  const rawTotal = await page.locator('[data-testid=variants-total]').textContent()
+  const rawNote = await page.locator('[data-testid=stock-from-receipt]').textContent()
+  check(rawTotal.includes('3\u00A0варианта') && rawTotal.includes('15\u00A0шт.') && rawNote.includes('15\u00A0шт.'), 'число и «шт.» / «варианта» — неразрывно, переносом не разрываются')
+  const stockNote25 = await textOf(page.locator('[data-testid=stock-from-receipt]'))
+  check(await page.locator('[data-testid=supplier-order]').count() === 0 && await page.getByRole('button', { name: 'Завести 3 варианта' }).count() === 1 && await page.locator('#stock').isDisabled() && stockNote25 === 'Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего 15 шт.', `общего «В заказ поставщику» нет, кнопка «Завести 3 варианта», остаток закрыт: «${stockNote25}»`)
+  // Поставщик не даёт выбрать цвет — галочку снимают, и заводится один товар, как раньше
+  await page.locator('[data-testid=variants-enabled]').click()
+  const asOne = await appeared(page.locator('[data-testid=supplier-order]'), 5000) && await page.getByRole('button', { name: 'Создать товар' }).count() === 1 && await page.locator('[data-testid=variant-row]').count() === 0
+  await page.locator('[data-testid=variants-enabled]').click()
+  await page.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  check(asOne && await page.locator('[data-testid=variant-row]').count() === 3 && await page.locator('[data-testid=supplier-order]').count() === 0, 'галочка снята — один товар и общее «В заказ поставщику»; снова поставлена — список на месте')
+  // ИИ ошибся: «зелёный» на фото — жёлтый, синего нет, зато есть тигр; у каждого своё количество
+  const variantRowAt = i => page.locator('[data-testid=variant-row]').nth(i)
+  await variantRowAt(2).locator('[data-testid=variant-name]').fill('жёлтый')
+  await variantRowAt(1).locator('[data-testid=variant-remove]').click()
+  await page.locator('[data-testid=variant-add]').click()
+  await variantRowAt(2).locator('[data-testid=variant-name]').fill('тигр')
+  for (const [i, q] of [[0, '2'], [1, '3'], [2, '1']])
+    await variantRowAt(i).locator('[data-testid=variant-qty]').fill(q)
+  const vs1 = await variantsState()
+  check(JSON.stringify(vs1.names) === '["красный","жёлтый","тигр"]' && JSON.stringify(vs1.qty) === '["2","3","1"]' && vs1.total === 'В заказ поставщику — 3 варианта, всего 6 шт. До приёмки варианты скрыты с сайта.', `список правится — переименовать, убрать, добавить, своё количество: ${vs1.names.join(', ')} · ${vs1.qty.join(', ')} · «${vs1.total}»`)
+  if (SHOTS)
+    await variantsCard.screenshot({ path: `${SHOTS}/variants-card-1366.png` })
+  await page.locator('#price').fill('2490')
+  await page.getByRole('button', { name: 'Завести 3 варианта' }).click()
+  await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
+  const v25 = JSON.parse(psql(`SELECT coalesce(json_agg(json_build_object('name', p.name, 'sku', p.sku, 'slug', p.slug, 'group', p.model_group_id, 'colorName', p.color_name, 'active', p.is_active, 'stock', p.stock_quantity, 'cost', p.cost_price, 'price', p.price, 'supplier', p.supplier_id::text,
+    'images', (SELECT count(*) FROM public.product_images i WHERE i.product_id = p.id),
+    'color', (SELECT o.value FROM public.product_attribute_values v JOIN public.attribute_options o ON o.id = v.option_id JOIN public.attributes a ON a.id = v.attribute_id WHERE v.product_id = p.id AND a.slug = 'color'),
+    'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) ORDER BY p.created_at), '[]') FROM public.products p WHERE p.sku LIKE 'PO-1025-%';`))
+  check(JSON.stringify(v25.map(p => p.name)) === JSON.stringify(['Игрушка PO-1025, красный', 'Игрушка PO-1025, жёлтый', 'Игрушка PO-1025, тигр']) && JSON.stringify(v25.map(p => p.sku)) === JSON.stringify(['PO-1025-красный', 'PO-1025-жёлтый', 'PO-1025-тигр']), `по товару на вариант — вариант в названии и артикуле: ${v25.map(p => `${p.name} (${p.sku})`).join('; ')}`)
+  const groups25 = [...new Set(v25.map(p => p.group))]
+  check(groups25.length === 1 && Boolean(groups25[0]) && new Set(v25.map(p => p.slug)).size === 3, `одна группа вариаций, адреса разные: группа ${groups25.join(', ')}`)
+  check(JSON.stringify(v25.map(p => p.colorName)) === '["Красный","Жёлтый","Тигр"]' && JSON.stringify(v25.map(p => p.color)) === '["Красный","Жёлтый",null]', `вариант — в color_name, цвет — в «Цвете» сайта, у тигра «Цвета» нет: ${v25.map(p => `${p.colorName}/${p.color}`).join(', ')}`)
+  check(v25.length === 3 && v25.every(p => p.active === false && p.stock === 0 && p.images === 1 && Number(p.price) === 2490 && Number(p.cost) === 1025 && p.supplier === supplierOpenId), `общее у всех: цена 2490, закупочная 1025, поставщик, фото поста; скрыты до приёмки, остаток 0: ${v25.map(p => `${p.active}/${p.stock}/${p.images}/${p.price}/${p.cost}`).join(', ')}`)
+  check(JSON.stringify(v25.map(p => p.qty)) === '[2,3,1]', `в заказе поставщику — свои количества: ${v25.map(p => p.qty).join(', ')}`)
+  check(psql(`SELECT status FROM public.supplier_offers WHERE id = '${offerIdOf(1025)}';`) === 'added', 'у поставщика пост отмечен «Добавлен»')
+  const variantsToast = toastWith(page, 'Заведено 3 варианта: красный, жёлтый, тигр')
+  const variantsToastText = await appeared(variantsToast, 10000) ? await textOf(variantsToast) : ''
+  check(/В заказ №\d+ поставщику: красный — 2, жёлтый — 3, тигр — 1 шт\. До приёмки варианты скрыты с сайта\./.test(variantsToastText) && await page.locator('[data-sonner-toast]', { hasText: 'Игрушка PO-1025' }).count() === 0, `одно уведомление на все варианты, без «Товар … создан» на каждый: «${variantsToastText}»`)
+  // Второй раз те же варианты — ни одного: адрес и артикул «красного» уже заняты
+  const again25 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1025)}`, false)
+  await again25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  await again25.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  await again25.locator('#price').fill('2490')
+  await again25.getByRole('button', { name: 'Завести 3 варианта' }).click()
+  const takenToast = toastWith(again25, 'Такие товары уже есть на сайте')
+  const takenText = await appeared(takenToast, 15000) ? await textOf(takenToast) : ''
+  check(takenText.includes('Игрушка PO-1025, красный') && new URL(again25.url()).pathname === '/admin/products/new' && psql(`SELECT count(*) FROM public.products WHERE sku LIKE 'PO-1025%';`) === '3', `повтор — «Такие товары уже есть на сайте», новых нет: «${takenText}»`)
+  await again25.context().close()
+
   await page.unroute('**/api/seo/notify-indexing')
 
   console.log('\n== «Тексты для сайта»: отказ модели и «Написать заново»')

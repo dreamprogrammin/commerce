@@ -105,6 +105,13 @@ describe('запрос к модели', () => {
     expect(offerProductData(item, null, 3)).toContain('В посте товаров: 3 — пиши только про этот: «Машинка на пульте PO-1013», артикул PO-1013')
   })
 
+  it('варианты товара (1.12.2026): модель знает о них и не пишет один цвет на все', () => {
+    const data = offerProductData({ ...item, variants: ['красный', 'синий', 'зелёный'] }, null, 1)
+    expect(data).toContain('- Варианты в посте: красный, синий, зелёный. Каждый станет отдельным товаром, вариант допишется в конец названия — ни в названии, ни в описании цвет или вид не называй.')
+    expect(offerProductData({ ...item, variants: [] }, null, 1)).not.toContain('Варианты в посте')
+    expect(offerProductData(item, null, 1)).not.toContain('Варианты в посте')
+  })
+
   it('правила магазина и задание — как у кнопки, но ответ JSON, а не «Имя поля:»', () => {
     const system = productSystem(categories, brands)
     expect(system.startsWith(PROMPT_SHOP_RULES)).toBe(true)

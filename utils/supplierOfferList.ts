@@ -46,6 +46,12 @@ export interface OfferItem {
   /** high — прочитано чётко; иначе в doubt — что под сомнением */
   confidence: 'high' | 'medium' | 'low'
   doubt: string | null
+  /**
+   * Варианты одного товара с фото (1.12.2026): цвета или виды серии — «На
+   * сайт» заводит по товару на вариант. Пусто — вариантов нет; нет поля —
+   * сервер старой сборки.
+   */
+  variants?: string[]
 }
 
 export interface Offer {

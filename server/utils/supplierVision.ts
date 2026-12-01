@@ -115,7 +115,7 @@ export async function readFailure(error: unknown): Promise<{ text: string, stop:
  * цена по правилу владельца, подпись главнее фото.
  */
 export async function offerItemsReader(): Promise<(raw: unknown) => OfferItem[] | null> {
-  const { pickPrice } = await loadCore()
+  const { normVariants, pickPrice } = await loadCore()
   return (raw) => {
     if (!Array.isArray(raw))
       return null
@@ -132,6 +132,8 @@ export async function offerItemsReader(): Promise<(raw: unknown) => OfferItem[] 
         age: it.age,
         confidence: it.confidence,
         doubt: it.doubt,
+        // В прочитанном до 1.12.2026 поля нет
+        variants: normVariants(it.variants),
       }
     })
   }

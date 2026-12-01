@@ -296,6 +296,8 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
   async function createProduct(
     productData: ProductInsert,
     newImageFiles: ImageWithBlur[], // 🎯 Изменено: принимаем blur
+    // Варианты из поста заводятся пачкой — об успехе страница скажет одним уведомлением
+    options: { quiet?: boolean } = {},
   ) {
     isSaving.value = true
     try {
@@ -317,7 +319,8 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
 
       revalidateProductPages({ productId: newProduct.id })
 
-      toast.success(`Товар "${newProduct.name}" успешно создан.`)
+      if (!options.quiet)
+        toast.success(`Товар "${newProduct.name}" успешно создан.`)
       return newProduct
     }
     catch (error: any) {
