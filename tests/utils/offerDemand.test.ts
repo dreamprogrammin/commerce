@@ -1,6 +1,6 @@
 import type { OfferDemandTopic } from '@/utils/offerDemand'
 import { describe, expect, it } from 'vitest'
-import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches } from '@/utils/offerDemand'
+import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, demandLevelLabel, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 
 function topic(over: Partial<OfferDemandTopic>): OfferDemandTopic {
@@ -262,5 +262,35 @@ describe('offerLevel — уровень без разбора ИИ', () => {
     const n = offerNarrow([['кукла hola ветеринар']], { 'кукла hola ветеринар': null })
     expect(offerLevel(n, { volume: 2400 }, { mid: 300, high: 500 })).toBe('high')
     expect(offerLevel(n, null, { mid: 300, high: 500 })).toBe('none')
+  })
+})
+
+describe('метка «по теме» (1.12.2026)', () => {
+  // Трети тем: 100 · 3 000 · 5 400 — «Машинки» высокий, «Детская кухня» средний
+  const topics = [
+    topic({ topic_id: 'cars', name: 'Машинки', match_terms: ['машинк'], volume_avg3: 5400 }),
+    topic({ topic_id: 'kitchen', name: 'Детская кухня', match_terms: ['кухн'], volume_avg3: 3000 }),
+    topic({ topic_id: 'puzzle', name: 'Пазлы', match_terms: ['пазл'], volume_avg3: 100 }),
+  ]
+  const o = (caption: string, queries: string[][] | null, guess: { query: string | null, topic: string | null }[] | null) => ({ caption, items: null, queries, guess })
+  const label = (x: ReturnType<typeof o>, volumes: Record<string, number | null> = {}, guessVolumes: Record<string, number | null> = {}) =>
+    demandLevelLabel(offerEstimate(offerEvidence(x, topics, volumes, guessVolumes), demandBounds(topics)))
+
+  it('своих цифр у товара нет — уровень темы, подписан «по теме»', () => {
+    // Как мусоровоз владельца, только и у примерного запроса цифры нет: уровень дают «Машинки»
+    expect(label(o('Машинка-мусоровоз ECO', [['мусоровоз eco']], [{ query: 'игрушечный мусоровоз', topic: 'cars' }]), { 'мусоровоз eco': null }, { 'игрушечный мусоровоз': null })).toBe('Спрос высокий · по теме')
+    // Тема по смыслу (подобрал ИИ) — тоже тема
+    expect(label(o('Трюмо Kids', null, [{ query: null, topic: 'kitchen' }]))).toBe('Спрос средний · по теме')
+  })
+
+  it('цифра у точной фразы или примерного запроса — метка самого товара, без подписи', () => {
+    expect(label(o('Машинка HOLA', [['машинка hola купить']], null), { 'машинка hola купить': 260 })).toBe('Спрос высокий')
+    expect(label(o('Мусоровоз ECO', null, [{ query: 'игрушечный мусоровоз', topic: 'cars' }]), {}, { 'игрушечный мусоровоз': 20 })).toBe('Спрос низкий')
+  })
+
+  it('«спроса нет» по проверенным фразам и «нет данных» — без подписи; ноль у темы — с подписью', () => {
+    expect(label(o('Слайм HOLA', [['слайм hola']], null), { 'слайм hola': null })).toBe('Спроса нет')
+    expect(label(o('Слайм', null, null))).toBe('Спрос: нет данных')
+    expect(demandLevelLabel({ level: 'none', source: 'topic' })).toBe('Спроса нет · по теме')
   })
 })

@@ -14,7 +14,7 @@ import { formatPrice } from '@/utils/formatPrice'
 import { rankTop } from '@/utils/kaspiMatch'
 import { offerKaspiKey } from '@/utils/kaspiSnapshot'
 import { DEMAND_REFRESH_COST, formatUsd, formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
-import { compareByDemand, DEMAND_LEVEL_TEXT, demandBounds, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
+import { compareByDemand, demandBounds, demandLevelLabel, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
 import { plural } from '@/utils/restockOrder'
@@ -134,7 +134,8 @@ const typeById = computed(() => new Map([...evidenceById.value].map(([id, e]) =>
 const topicOf = (o: Offer) => demandById.value.get(o.id) ?? evidenceById.value.get(o.id)?.meaning ?? null
 const byMeaning = (o: Offer) => !demandById.value.get(o.id) && !!evidenceById.value.get(o.id)?.meaning
 // Уровень спроса — метка в углу фото (offerEstimate): у точной фразы и примерного запроса — по числу
-// поисков в месяц (от 30 — средний, от 100 — высокий, 30.11.2026), у темы — трети тем
+// поисков в месяц (от 30 — средний, от 100 — высокий, 30.11.2026), у темы — трети тем; уровень
+// темы подписан «по теме» (demandLevelLabel, 1.12.2026)
 const bounds = computed(() => demandBounds(page.value?.topics ?? []))
 const estimateById = computed(() => new Map([...evidenceById.value].map(([id, e]) => [id, offerEstimate(e, bounds.value)])))
 const estimateOf = (o: Offer) => estimateById.value.get(o.id) ?? { level: 'unknown' as const, source: null, volume: 0 }
@@ -842,7 +843,7 @@ async function downloadOrder() {
                     <ImageOff class="h-6 w-6" />
                   </span>
                   <span v-if="page.topics" class="absolute left-2.5 top-2.5 shadow-sm" :class="[CHIP, LEVEL_CHIP[levelOf(o)]]" :data-level="levelOf(o)" :data-source="estimateOf(o).source" data-testid="offer-demand-level">
-                    {{ DEMAND_LEVEL_TEXT[levelOf(o)] }}
+                    {{ demandLevelLabel(estimateOf(o)) }}
                   </span>
                   <span v-if="o.photoCount > 1" class="absolute bottom-2.5 right-2.5 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">
                     {{ o.photoCount }} фото
@@ -1021,7 +1022,7 @@ async function downloadOrder() {
                   <span v-else class="text-xs text-muted-foreground">цены нет</span>
                 </div>
                 <div v-if="page.topics || volumes" class="flex min-w-0 flex-[0_1_190px] flex-col items-start gap-1">
-                  <span :class="[CHIP, levelChipFlat(o)]">{{ DEMAND_LEVEL_TEXT[levelOf(o)] }}</span>
+                  <span :class="[CHIP, levelChipFlat(o)]" :data-level="levelOf(o)" :data-source="estimateOf(o).source" data-testid="offer-row-level">{{ demandLevelLabel(estimateOf(o)) }}</span>
                   <span v-if="narrowById.get(o.id) && estimateOf(o).source !== 'type'" class="break-words text-xs text-muted-foreground">
                     {{ listNarrowText(narrowById.get(o.id)!) }}
                   </span>
