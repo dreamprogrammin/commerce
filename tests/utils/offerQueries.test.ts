@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { filterByDemand } from '@/utils/offerDemand'
-import { narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
+import { demandCoverage, narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
 
 /** Точный спрос у товаров поставщиков (18.11.2026): «работает слишком широко, типа по запросу «куклы»». */
 
@@ -76,5 +76,52 @@ describe('уровень и «Высокий спрос» по точным фр
     expect(filterByDemand(list, topics, 'high', volumes).map(o => o.caption)).toEqual(['машинка', 'кукла барби'])
     // Без точного спроса (нет миграции) — как прежде, по темам
     expect(filterByDemand(list, topics, 'high', null).length).toBe(0)
+  })
+})
+
+/**
+ * Доли товаров на карточке «Спрос в Google» (макет «SupplierChannels.dc.html»,
+ * 1.12.2026): «Точный · Примерный · Без цифр · Ждут». Владелец 30.11: «нужны
+ * только правдивые цифры» — доли складываются в число товаров.
+ */
+describe('demandCoverage', () => {
+  const volumes = { 'кукла барби купить': 40, 'кукла hx11': null, 'машинка такси': 0, 'пазл 1000': null }
+  const guessVolumes = { 'кукла модная': 720, 'игрушка заяц': null }
+
+  it('цифра у точной фразы — «Точный», даже если есть и у примерного', () => {
+    const c = demandCoverage([{ items: 1, queries: [['кукла hx11', 'кукла барби купить']], guess: ['кукла модная'] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 0, waiting: 0 })
+  })
+
+  it('точные проверены без цифр, у примерного цифра — «Примерный»; 0 поисков — не цифра', () => {
+    const c = demandCoverage([{ items: 2, queries: [['кукла hx11'], ['машинка такси']], guess: ['кукла модная', 'кукла модная'] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 2, none: 0, waiting: 0 })
+  })
+
+  it('всё проверено, цифр нет — «Без цифр»; модель не поняла вещь — тоже', () => {
+    const c = demandCoverage([{ items: 2, queries: [['пазл 1000'], ['кукла hx11']], guess: ['игрушка заяц', null] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 0, none: 2, waiting: 0 })
+  })
+
+  it('«Ждут»: фраз нет, разбора нет, точная или примерная фраза не проверена', () => {
+    const c = demandCoverage([
+      { items: 2, queries: null, guess: ['кукла модная', null] }, // примерная с цифрой — уже «Примерный»
+      { items: 1, queries: [['пазл 1000']], guess: null },
+      { items: 1, queries: [['пазл 1000', 'пазл новый']], guess: ['игрушка заяц'] },
+      { items: 1, queries: [['пазл 1000']], guess: ['конструктор магнитный'] },
+    ], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 1, none: 0, waiting: 4 })
+  })
+
+  it('без миграции разбора примерного не ждём: проверенные точные без цифр — «Без цифр»', () => {
+    const c = demandCoverage([{ items: 2, queries: [['пазл 1000'], ['кукла барби купить']], guess: null }], volumes, {}, false)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 1, waiting: 0 })
+  })
+
+  it('товаров в посте больше, чем списков фраз, — недостающие без фраз; доли сходятся с числом товаров', () => {
+    const posts = [{ items: 3, queries: [['кукла барби купить']], guess: [null, null, null] }]
+    const c = demandCoverage(posts, volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 2, waiting: 0 })
+    expect(c.exact + c.approx + c.none + c.waiting).toBe(3)
   })
 })

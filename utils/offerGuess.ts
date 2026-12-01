@@ -42,6 +42,12 @@ export const GUESS_RULE = 2
  */
 export const GUESS_DUE_FILTER = `demand_guess.is.null,demand_guess->0->>v.is.null,demand_guess->0->>v.neq.${GUESS_RULE}`
 
+/** Разбор по нынешнему правилу — то, что GUESS_DUE_FILTER не берёт (у пустого списка пометки нет) */
+export function guessIsCurrent(raw: unknown): boolean {
+  const first = Array.isArray(raw) ? raw[0] : null
+  return !!first && typeof first === 'object' && (first as { v?: unknown }).v === GUESS_RULE
+}
+
 /**
  * Ответ модели — `{ items: [{ id, query, topic }] }`: topic — номер темы по
  * списку в запросе, с 1; 0 — ни одна не подходит. Номер вне списка — тоже

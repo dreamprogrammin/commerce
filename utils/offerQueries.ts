@@ -28,6 +28,67 @@ export interface OfferNarrowSummary {
   /** Проверка идёт */
   pending: boolean
   last: { status: 'pending' | 'done' | 'failed', error: string | null, items: number | null, sent: number, finishedAt: string | null } | null
+  /** Товары новых постов по ответу DataForSEO — карточка «Спрос в Google» (demandCoverage); null — не посчиталось */
+  coverage: DemandCoverage | null
+}
+
+/**
+ * Товары новых постов по ответу DataForSEO (макет «SupplierChannels.dc.html»,
+ * 1.12.2026): «Точный · Примерный · Ждут» на карточке «Спрос в Google». В
+ * товарах, а не во фразах: владелец следит, у скольких товаров появилась
+ * цифра. Четвёртая доля — «Без цифр»: проверено, а Google цифр не дал; без
+ * неё доли не сходились бы с числом товаров («нужны только правдивые цифры»).
+ */
+export interface DemandCoverage {
+  /** Цифра есть у точной фразы — по названию */
+  exact: number
+  /** Точной цифры нет, есть у примерного запроса разбора ИИ */
+  approx: number
+  /** Всё проверено, цифр нет — ищут слишком редко */
+  none: number
+  /** Фразы ещё не проверены или не подобраны */
+  waiting: number
+}
+
+/** Пост для demandCoverage: товаров в нём и что о них известно */
+export interface CoveragePost {
+  items: number
+  /** Точные фразы по товарам; null — ещё не подобраны */
+  queries: string[][] | null
+  /** Примерный запрос по товарам; null — разбора нет или он по прежнему правилу */
+  guess: (string | null)[] | null
+}
+
+/**
+ * Доли товаров. Цифра — поисков в месяц больше нуля; фраза проверена, если
+ * она есть в ответах DataForSEO (null — «данных нет»). `guessOn` — есть ли
+ * разбор ИИ (миграция 20261122120000); без него примерного запроса не ждём.
+ */
+export function demandCoverage(posts: CoveragePost[], volumes: Record<string, number | null>, guessVolumes: Record<string, number | null>, guessOn: boolean): DemandCoverage {
+  const out: DemandCoverage = { exact: 0, approx: 0, none: 0, waiting: 0 }
+  for (const post of posts) {
+    for (let i = 0; i < post.items; i++) {
+      const exact = post.queries?.[i] ?? []
+      const guess = post.guess?.[i] ?? null
+      if (exact.some(p => (volumes[p] ?? 0) > 0)) {
+        out.exact++
+        continue
+      }
+      if (guess && (guessVolumes[guess] ?? 0) > 0) {
+        out.approx++
+        continue
+      }
+      const waiting = post.queries == null
+        || (guessOn && post.guess == null)
+        || exact.some(p => !Object.hasOwn(volumes, p))
+        || (!!guess && !Object.hasOwn(guessVolumes, guess))
+      if (waiting)
+        out.waiting++
+      else
+        out.none++
+    }
+  }
+  return out
 }
 
 /** Фраз на один товар, не больше */

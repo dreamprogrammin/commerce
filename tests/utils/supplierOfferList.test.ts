@@ -1,13 +1,13 @@
 import type { Offer, OfferChannel } from '../../utils/supplierOfferList'
 import { describe, expect, it } from 'vitest'
-import { collectedText, dayTitle, groupOffers, isOfferStatus, modelLabel, offerOrderLine, productDraft, visionCost } from '../../utils/supplierOfferList'
+import { collectedText, dayTitle, groupOffers, isOfferStatus, modelLabel, offerOrderLine, postsByDay, productDraft, visionCost } from '../../utils/supplierOfferList'
 
 // 4 ноября 2026, 15:00 в Алматы (UTC+5)
 const NOW = new Date('2026-11-04T10:00:00Z')
 const channels: OfferChannel[] = [
-  { id: 'c1', title: 'AMR Toys', supplierName: 'AmrToys', closed: false, collectedAt: null },
-  { id: 'c2', title: 'AMR Toys 2', supplierName: 'AmrToys', closed: true, collectedAt: null },
-  { id: 'c3', title: 'Оптом Игрушки Алматы', supplierName: 'Оптом', closed: true, collectedAt: null },
+  { id: 'c1', title: 'AMR Toys', supplierName: 'AmrToys', closed: false, collectedAt: null, posts: [] },
+  { id: 'c2', title: 'AMR Toys 2', supplierName: 'AmrToys', closed: true, collectedAt: null, posts: [] },
+  { id: 'c3', title: 'Оптом Игрушки Алматы', supplierName: 'Оптом', closed: true, collectedAt: null, posts: [] },
 ]
 function offer(id: string, channelId: string, postedAt: string): Offer {
   return { id, channelId, postedAt, caption: '', postUrl: `https://t.me/x/${id}`, photoUrl: null, photoCount: 1, status: 'new', statusAt: null, items: null, readError: null, queries: null, guess: null }
@@ -124,5 +124,28 @@ describe('offerOrderLine', () => {
 
   it('пост не прочитан — первая непустая строка подписи, без артикула и цены', () => {
     expect(offerOrderLine({ ...offer, items: null }, null, 'AmrToys')).toMatchObject({ key: 'o1:-', name: 'Новинка!', article: null, price: null })
+  })
+})
+
+/** Столбики постов у канала — макет «SupplierChannels.dc.html» (1.12.2026) */
+describe('postsByDay', () => {
+  it('14 дней по Алматы, от старых к сегодняшнему; день — по времени Алматы, не UTC', () => {
+    const days = postsByDay([
+      '2026-11-04T09:59:00Z', // сегодня, 14:59
+      '2026-11-03T19:30:00Z', // сегодня, 00:30 — по UTC это ещё вчера
+      '2026-11-03T18:59:00Z', // вчера, 23:59
+      '2026-10-21T19:00:00Z', // 22 октября, 00:00 — первый день окна
+    ], 14, NOW)
+    expect(days).toHaveLength(14)
+    expect(days).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2])
+  })
+
+  it('раньше окна и позже «сейчас» — мимо', () => {
+    // 21 октября, 23:59 и 5 ноября, 00:00 по Алматы
+    expect(postsByDay(['2026-10-21T18:59:00Z', '2026-11-04T19:00:00Z'], 14, NOW)).toEqual(Array.from({ length: 14 }, () => 0))
+  })
+
+  it('постов нет — нули, а не пустой список', () => {
+    expect(postsByDay([], 3, NOW)).toEqual([0, 0, 0])
   })
 })

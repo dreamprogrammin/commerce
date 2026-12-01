@@ -5,20 +5,21 @@ import type { OfferNarrow, OfferNarrowSummary } from '@/utils/offerQueries'
 import type { OrderSheetLine } from '@/utils/orderSheet'
 import type { Offer, OfferChannel, OfferGrouping, OfferReading, OfferStatus } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
-import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, Lock, RefreshCw, Search, Send, ShoppingCart, Sparkles, Undo2, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, RefreshCw, ShoppingCart, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import KaspiLine from '@/components/admin/purchasing/KaspiLine.vue'
 import OfferGuessLine from '@/components/admin/purchasing/OfferGuessLine.vue'
+import SupplierChannels from '@/components/admin/purchasing/SupplierChannels.vue'
 import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { formatPrice } from '@/utils/formatPrice'
 import { rankTop } from '@/utils/kaspiMatch'
 import { offerKaspiKey } from '@/utils/kaspiSnapshot'
-import { DEMAND_REFRESH_COST, formatUsd, formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
+import { formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
 import { compareByDemand, demandBounds, demandLevelLabel, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
 import { plural } from '@/utils/restockOrder'
-import { collectedText, dayTitle, groupOffers, modelLabel, offerOrderLine, timeOf } from '@/utils/supplierOfferList'
+import { dayTitle, groupOffers, offerOrderLine, timeOf } from '@/utils/supplierOfferList'
 
 /*
  * «Товары поставщиков» (4 ноября 2026) — список ссылок умного закупа.
@@ -206,7 +207,6 @@ function newTopicLink(o: Offer) {
   return { path: '/admin/demand', query: d ? { newTopic: d.name, keyword: d.keyword } : { newTopic: '' } }
 }
 const channelById = computed(() => new Map((page.value?.channels ?? []).map(c => [c.id, c])))
-const closedWithoutAccount = computed(() => !!page.value && !page.value.account && page.value.channels.some(c => c.closed))
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
 const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`
@@ -228,8 +228,11 @@ function meta(o: Offer) {
 }
 
 // --- Сбор ---
+/** Какой канал собирается и сколько в нём уже новых */
 const collecting = ref<{ id: string, added: number } | null>(null)
 const channelErrors = ref<Record<string, string>>({})
+/** Новых за сборы в этой вкладке — по каналам: «+N новых» у канала */
+const fresh = ref<Record<string, number>>({})
 
 /**
  * «ИИ прочёл 11, не прочлось 1» — для уведомления; пусто — читать было
@@ -251,28 +254,34 @@ function readText(r: ReadReply) {
 /*
  * Каналы по очереди, не разом: закрытые читает один аккаунт Telegram, а одну
  * сессию из двух мест сразу Telegram может закрыть. За запрос сервер берёт до
- * 30 товаров канала; ответил `more` — зовём снова.
+ * 30 товаров канала; ответил `more` — зовём снова. «Собрать новые» — все
+ * каналы, кнопка у канала (макет «SupplierChannels.dc.html», 1.12.2026) — его один.
  */
-async function collectAll() {
+async function collectChannels(list: OfferChannel[]) {
   const p = page.value
-  if (collecting.value || !p)
+  if (collecting.value || !p || !list.length)
     return
-  channelErrors.value = {}
+  // Прежние ошибки других каналов остаются: их сейчас не собирали
+  const errors = { ...channelErrors.value }
+  for (const channel of list)
+    delete errors[channel.id]
+  channelErrors.value = errors
   let added = 0
   const read: ReadReply = { done: 0, failed: 0, left: 0, off: null }
-  for (const channel of p.channels) {
+  for (const channel of list) {
     if (channel.closed && !p.account) {
-      channelErrors.value[channel.id] = 'Закрытый канал — подключите аккаунт Telegram'
+      channelErrors.value = { ...channelErrors.value, [channel.id]: 'Закрытый канал — подключите аккаунт Telegram' }
       continue
     }
-    collecting.value = { id: channel.id, added }
+    let mine = 0
+    collecting.value = { id: channel.id, added: 0 }
     try {
       for (let i = 0; i < 20; i++) {
         const res = await adminFetch<{ added: number, more: boolean, read: ReadReply }>('/api/admin/supplier-offers/collect', {
           method: 'POST',
           body: { channelId: channel.id },
         })
-        added += res.added
+        mine += res.added
         read.done += res.read.done
         read.failed += res.read.failed
         // Не читали вовсе — остаток не в счёт: «Прочитать» без ключа не поможет
@@ -280,17 +289,20 @@ async function collectAll() {
           read.off ||= res.read.off
         else
           read.left += res.read.left
-        collecting.value = { id: channel.id, added }
+        collecting.value = { id: channel.id, added: mine }
         if (!res.more)
           break
       }
     }
     catch (e) {
-      channelErrors.value[channel.id] = errorText(e, 'Не удалось собрать')
+      channelErrors.value = { ...channelErrors.value, [channel.id]: errorText(e, 'Не удалось собрать') }
     }
+    added += mine
+    if (mine)
+      fresh.value = { ...fresh.value, [channel.id]: (fresh.value[channel.id] ?? 0) + mine }
   }
   collecting.value = null
-  const failed = Object.keys(channelErrors.value).length
+  const failed = list.filter(c => channelErrors.value[c.id]).length
   const ai = readText(read)
   if (failed)
     toast.error(`Новых товаров: ${added}${ai ? `, ${ai}` : ''}. Не собрано: ${count(failed, 'канал', 'канала', 'каналов')} — причина у канала`)
@@ -298,6 +310,13 @@ async function collectAll() {
     toast.success(added ? `Новых товаров: ${added}${ai ? ` · ${ai}` : ''}` : 'Новых товаров нет')
   await refresh()
   await fillQueries(true)
+}
+
+const collectAll = () => collectChannels(page.value?.channels ?? [])
+function collectOne(channelId: string) {
+  const channel = page.value?.channels.find(c => c.id === channelId)
+  if (channel)
+    collectChannels([channel])
 }
 
 // --- Чтение ИИ ---
@@ -584,129 +603,24 @@ async function downloadOrder() {
             <span class="text-[13px] text-muted-foreground">Осталось {{ page.counts.new }}</span>
           </section>
 
-          <!-- Каналы -->
-          <section class="flex min-w-0 flex-[2_1_460px] flex-col gap-1 p-5" :class="CARD" data-testid="offers-channels">
-            <h2 class="mb-2 text-base font-semibold">
-              Каналы поставщиков
-            </h2>
-            <div v-if="!page.channels.length" class="space-y-3">
-              <p class="text-sm text-muted-foreground">
-                Каналов нет — их добавляют поставщикам: «⋯» → «Редактировать» → «Каналы в Telegram».
-              </p>
-              <Button variant="outline" size="sm" as-child>
-                <NuxtLink to="/admin/suppliers">
-                  Поставщики
-                </NuxtLink>
-              </Button>
-            </div>
-            <ul v-else>
-              <li v-for="c in page.channels" :key="c.id" class="flex flex-wrap items-center gap-3 border-b border-neutral-100 py-2.5" data-testid="offers-channel">
-                <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <Lock v-if="c.closed" class="size-[18px]" aria-label="Закрытый канал" />
-                  <Send v-else class="size-[18px]" />
-                </span>
-                <div class="flex min-w-0 flex-[1_1_200px] flex-col gap-0.5">
-                  <span class="break-words text-sm font-medium">{{ c.title }}</span>
-                  <span v-if="c.supplierName || c.closed" class="text-xs text-muted-foreground">{{ [c.supplierName, c.closed ? 'закрытый канал' : ''].filter(Boolean).join(' · ') }}</span>
-                </div>
-                <span v-if="channelErrors[c.id]" class="text-xs text-destructive" data-testid="offers-channel-error">
-                  {{ channelErrors[c.id] }}
-                </span>
-                <span v-else class="text-xs text-muted-foreground">
-                  {{ collecting?.id === c.id ? `собираю… новых: ${collecting.added}` : collectedText(c.collectedAt) }}
-                </span>
-              </li>
-            </ul>
-            <div v-if="closedWithoutAccount" class="mt-2.5 flex flex-col gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between" data-testid="offers-no-account">
-              <p>Закрытые каналы читаются через аккаунт Telegram — подключите его.</p>
-              <Button variant="outline" size="sm" class="shrink-0" as-child>
-                <NuxtLink to="/admin/telegram">
-                  Аккаунт Telegram
-                </NuxtLink>
-              </Button>
-            </div>
-            <!-- Чтение ИИ -->
-            <template v-if="page.channels.length">
-              <p v-if="!page.reading" class="flex items-center gap-2 pt-2.5 text-[13px] text-muted-foreground" data-testid="offers-reading">
-                <Sparkles class="size-4 shrink-0 text-primary" />
-                Артикул и цену с фото прочтёт ИИ — после миграции базы 20261105120000_supplier_offers_read.
-              </p>
-              <div v-else-if="!page.reading.key" class="mt-2.5 flex flex-col gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between" data-testid="offers-reading">
-                <p>Артикул и цену с фото читает ИИ — задайте ключ для {{ modelLabel(page.reading.model) }} на странице «Модели ИИ».</p>
-                <Button variant="outline" size="sm" class="shrink-0" as-child>
-                  <NuxtLink to="/admin/ai">
-                    Модели ИИ
-                  </NuxtLink>
-                </Button>
-              </div>
-              <div v-else class="flex flex-col gap-2 pt-2.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between" data-testid="offers-reading">
-                <p class="flex items-start gap-2">
-                  <Sparkles class="mt-0.5 size-4 shrink-0 text-primary" />
-                  <span>
-                    Артикул и цену с фото читает {{ modelLabel(page.reading.model) }} при «Собрать новые».
-                    <span v-if="page.reading.failed === page.reading.unread && page.reading.unread" data-testid="offers-unread">
-                      Не прочлось: {{ page.reading.unread }} — причина на карточке.
-                    </span>
-                    <span v-else-if="page.reading.unread" data-testid="offers-unread">
-                      Не прочитано: {{ page.reading.unread }}<template v-if="page.reading.failed">, из них не прочлось — {{ page.reading.failed }}</template>.
-                    </span>
-                  </span>
-                </p>
-                <Button
-                  v-if="page.reading.unread"
-                  variant="outline"
-                  size="sm"
-                  class="shrink-0"
-                  :disabled="rereading !== null || !!collecting"
-                  data-testid="offers-reread"
-                  @click="rereadAll"
-                >
-                  {{ rereading !== null ? `Читаю… ${rereading}` : 'Прочитать' }}
-                </Button>
-              </div>
-              <!-- Точный спрос: запросы покупателя к товарам и ответ DataForSEO -->
-              <div v-if="page.narrow" class="flex flex-col gap-2 pt-2.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between" data-testid="offers-narrow">
-                <p class="flex items-start gap-2">
-                  <Search class="mt-0.5 size-4 shrink-0 text-primary" />
-                  <!-- Пробелы между соседними пилюлями-фразами Vue выкидывает при сборке — отступ стилем -->
-                  <span class="[&>span+span]:ml-1">
-                    Точный спрос: ИИ подбирает товару запросы покупателей, DataForSEO отвечает, сколько их ищут.
-                    <span v-if="page.narrow.withoutGuess != null" data-testid="offers-guess-about">По названию не ищут — примерный: ИИ разбирает, что это за вещь и как такое ищут.</span>
-                    <span v-if="querying !== null" data-testid="offers-narrow-state">{{ queryStep === 'guess' ? 'Разбираю товары…' : 'Подбираю запросы…' }} {{ querying }}</span>
-                    <span v-else-if="page.narrow.pending || checking" data-testid="offers-narrow-state">Ждём ответа DataForSEO…</span>
-                    <template v-else>
-                      <span v-if="page.narrow.withoutQueries" data-testid="offers-narrow-state">Без запросов: {{ count(page.narrow.withoutQueries, 'товар', 'товара', 'товаров') }}.</span>
-                      <span v-if="page.narrow.withoutGuess" data-testid="offers-guess-state">Не разобрано ИИ: {{ count(page.narrow.withoutGuess, 'товар', 'товара', 'товаров') }}.</span>
-                      <span v-if="page.narrow.unchecked" data-testid="offers-narrow-unchecked">Не проверено: {{ count(page.narrow.unchecked, 'запрос', 'запроса', 'запросов') }}.</span>
-                      <span v-else-if="!page.narrow.withoutQueries && Object.keys(page.narrow.volumes).length" data-testid="offers-narrow-state">Все запросы проверены.</span>
-                      <span v-if="page.narrow.last?.status === 'failed'" class="text-destructive" data-testid="offers-narrow-error">Последняя проверка: {{ page.narrow.last.error }}</span>
-                    </template>
-                  </span>
-                </p>
-                <div class="flex shrink-0 gap-2">
-                  <Button
-                    v-if="(page.narrow.withoutQueries || page.narrow.withoutGuess) && querying === null"
-                    variant="outline"
-                    size="sm"
-                    :disabled="!!collecting || rereading !== null"
-                    data-testid="offers-queries"
-                    @click="fillQueries()"
-                  >
-                    Подобрать запросы
-                  </Button>
-                  <Button
-                    v-if="page.narrow.unchecked"
-                    size="sm"
-                    :disabled="checking || page.narrow.pending || querying !== null"
-                    data-testid="offers-check-demand"
-                    @click="checkDemand"
-                  >
-                    {{ checking ? 'Спрашиваю…' : `Узнать спрос · ≈ ${formatUsd(DEMAND_REFRESH_COST / 2)}` }}
-                  </Button>
-                </div>
-              </div>
-            </template>
-          </section>
+          <!-- Каналы: макет «SupplierChannels.dc.html» (1.12.2026) -->
+          <SupplierChannels
+            :channels="page.channels"
+            :account="page.account"
+            :reading="page.reading"
+            :narrow="page.narrow"
+            :collecting="collecting"
+            :fresh="fresh"
+            :channel-errors="channelErrors"
+            :rereading="rereading"
+            :querying="querying"
+            :query-step="queryStep"
+            :checking="checking"
+            @collect="collectOne"
+            @reread="rereadAll"
+            @queries="fillQueries()"
+            @demand="checkDemand"
+          />
         </div>
 
         <!-- Заказ поставщику: выбранное «В заказ» -->

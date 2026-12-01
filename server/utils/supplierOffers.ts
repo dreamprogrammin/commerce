@@ -4,13 +4,15 @@ import type { VisionReader } from './supplierVision'
 import type { ChannelPost, ReadOptions } from './telegramAccount'
 import type { DemandTopic } from '~/utils/marketDemand'
 import type { OfferDemandTopic } from '~/utils/offerDemand'
-import type { OfferNarrowSummary } from '~/utils/offerQueries'
+import type { CoveragePost, DemandCoverage, OfferNarrowSummary } from '~/utils/offerQueries'
 import type { Offer, OfferChannel, OfferReading, OfferStatus } from '~/utils/supplierOfferList'
 import type { PreviewPost } from '~/utils/telegramPreview'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { savedOfferTexts } from '~/utils/aiWriter'
-import { GUESS_DUE_FILTER, guessesOf } from '~/utils/offerGuess'
+import { GUESS_DUE_FILTER, guessesOf, guessIsCurrent } from '~/utils/offerGuess'
+import { demandCoverage } from '~/utils/offerQueries'
+import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
 import { pgrstTableNotFound } from './pgrstErrors'
 import { loadVisionReader, offerItemsReader, readFailure, visionModel } from './supplierVision'
@@ -54,6 +56,8 @@ const LIST_LIMIT = 300
 /** Бакет больше не примет */
 const PHOTO_MAX_BYTES = 2 * 1024 * 1024
 const DAY_MS = 86_400_000
+/** Строк за запрос: больше PostgREST на Supabase не отдаёт и молча обрезает */
+const ROWS_PAGE = 1000
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 /** ИИ читает по столько товаров сразу: лимиты провайдера на новом счёте невелики */
 const READ_AT_ONCE = 2
@@ -89,6 +93,75 @@ interface OfferRow {
   written_texts?: unknown
 }
 
+interface DbError { code?: string, message: string }
+
+/** Все строки выборки — страницами по ROWS_PAGE; ошибка — что успели и она сама */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null, error: DbError | null }>): Promise<{ rows: T[], error: DbError | null }> {
+  const rows: T[] = []
+  for (let from = 0; ; from += ROWS_PAGE) {
+    const { data, error } = await page(from, from + ROWS_PAGE - 1)
+    if (error)
+      return { rows, error }
+    rows.push(...((data ?? []) as T[]))
+    if (!data || data.length < ROWS_PAGE)
+      return { rows, error: null }
+  }
+}
+
+interface CoverageRow { id: string, search_queries: unknown, demand_guess?: unknown }
+
+/**
+ * Посты для долей спроса (coverageOf): новые прочитанные за OFFER_DAYS — все,
+ * а не страница списка: в ней не больше LIST_LIMIT. На бою 1.12.2026 — 1 190
+ * постов, ≈ 300 КБ JSON, сжатием — в разы меньше (fetch Node просит gzip).
+ */
+function coverageRows(db: SupabaseClient, since: string, withGuess: boolean) {
+  return allRows<CoverageRow>((from, to) => db.from('supplier_offers')
+    .select(withGuess ? 'id, search_queries, demand_guess' : 'id, search_queries')
+    .eq('status', 'new')
+    .gte('posted_at', since)
+    .not('read_items->0', 'is', null)
+    .order('id')
+    .range(from, to))
+}
+
+/**
+ * Товары новых прочитанных постов по ответу DataForSEO — карточка «Спрос в
+ * Google» (макет «SupplierChannels.dc.html», 1.12.2026). Товаров в посте — по
+ * фразам или разбору; у поста без того и другого — по read_items, отдельной
+ * выборкой (таких почти не бывает, а read_items тяжёлые). Не посчиталось —
+ * null: доли не врут нулями.
+ */
+async function coverageOf(db: SupabaseClient, since: string, main: { rows: CoverageRow[], error: DbError | null }, guessOn: boolean, volumes: Record<string, number | null>, guessVolumes: Record<string, number | null>): Promise<DemandCoverage | null> {
+  const bare = new Map<string, number>()
+  let error = main.error
+  if (!error && main.rows.some(r => !Array.isArray(r.search_queries) && !(guessOn && guessIsCurrent(r.demand_guess)))) {
+    const sizes = await allRows<{ id: string, read_items: unknown }>((from, to) => {
+      const q = db.from('supplier_offers')
+        .select('id, read_items')
+        .eq('status', 'new')
+        .gte('posted_at', since)
+        .not('read_items->0', 'is', null)
+        .is('search_queries', null)
+      return (guessOn ? q.or(GUESS_DUE_FILTER) : q).order('id').range(from, to)
+    })
+    error = sizes.error
+    for (const r of sizes.rows)
+      bare.set(r.id, Array.isArray(r.read_items) ? r.read_items.length : 0)
+  }
+  if (error) {
+    console.error('[supplier-offers] доли спроса не посчитались:', error.message)
+    return null
+  }
+  const posts = main.rows.map((r): CoveragePost => {
+    const queries = queriesOf(r.search_queries)
+    // Разбор по прежнему правилу — ждёт нового (GUESS_DUE_FILTER), его запрос не в счёт
+    const guess = guessOn && guessIsCurrent(r.demand_guess) ? (guessesOf(r.demand_guess) ?? []).map(g => g?.query ?? null) : null
+    return { items: queries?.length ?? guess?.length ?? bare.get(r.id) ?? 0, queries, guess }
+  })
+  return demandCoverage(posts, volumes, guessVolumes, guessOn)
+}
+
 /** Фразы товаров поста из базы: массив массивов строк, иначе null */
 function queriesOf(raw: unknown): string[][] | null {
   if (!Array.isArray(raw))
@@ -118,7 +191,8 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     .gte('posted_at', since)
     .order('posted_at', { ascending: false })
     .limit(LIST_LIMIT)
-  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue] = await Promise.all([
+  const postsSince = new Date(Date.now() - POSTS_DAYS * DAY_MS).toISOString()
+  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, readTotal, recent, covered] = await Promise.all([
     db.from('supplier_channels').select('id, title, invite_hash, collected_at, suppliers(name)').order('created_at'),
     listOffers(`${OFFER_COLUMNS}, ${READ_COLUMNS}, ${QUERY_COLUMNS}, ${GUESS_COLUMNS}`),
     db.rpc('supplier_offers_summary'),
@@ -136,6 +210,20 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       .gte('posted_at', since)
       .not('read_items->0', 'is', null)
       .or(GUESS_DUE_FILTER),
+    // «N из M распознано»: новые с фото, как в supplier_offers_read_summary()
+    db.from('supplier_offers')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'new')
+      .gte('posted_at', since)
+      .not('photo_path', 'is', null),
+    // Столбики у канала — посты за POSTS_DAYS дней, всех статусов
+    allRows<{ channel_id: string, posted_at: string }>((from, to) => db.from('supplier_offers')
+      .select('channel_id, posted_at')
+      .gte('posted_at', postsSince)
+      .order('id')
+      .range(from, to)),
+    // Доли спроса — с разбором ИИ; нет его колонки — ниже ещё раз без неё
+    coverageRows(db, since, true),
   ])
   // Миграции разбора ИИ ещё нет — без него; точного спроса — без запросов; чтения ИИ — и без прочитанного, как до 5.11
   const guessInstalled = withGuess.error?.code !== '42703'
@@ -146,7 +234,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
   const offers = readInstalled ? withRead : await listOffers(OFFER_COLUMNS)
   if ([channels, offers, summary].some(r => supplierOffersNotInstalled(r.error)))
     return { installed: false as const }
-  const failed = channels.error ?? offers.error ?? summary.error ?? (readInstalled ? readSummary.error : null)
+  const failed = channels.error ?? offers.error ?? summary.error ?? (readInstalled ? readSummary.error ?? readTotal.error : null)
   if (failed)
     throw dbError(failed)
 
@@ -157,7 +245,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
   // Ключи — только «задан или нет»: ни самих ключей, ни их последних знаков страница не видит
   const keyed = new Set(aiKeys.error ? [] : ((aiKeys.data ?? []) as { provider: string }[]).map(k => k.provider))
   const reading: OfferReading | null = readInstalled && read
-    ? { model, key: keyed.has(model.slice(0, model.indexOf('/'))), unread: read.unread, failed: read.failed }
+    ? { model, key: keyed.has(model.slice(0, model.indexOf('/'))), unread: read.unread, failed: read.failed, total: readTotal.count ?? read.unread }
     : null
   // Темы спроса — страница сверяет с ними товары (utils/offerDemand.ts); миграции спроса нет — null
   if (demand.error && !demandNotInstalled(demand.error))
@@ -181,7 +269,9 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     throw dbError(narrowSummary.error)
   // guess_volumes и without_guess — с миграции 20261122120000
   const n = narrowInstalled ? narrowSummary.data as { volumes: Record<string, number | null>, guess_volumes?: Record<string, number | null>, unchecked: number, without_queries: number, without_guess?: number, pending: boolean, last: { status: 'pending' | 'done' | 'failed', error: string | null, items: number | null, sent: number, finished_at: string | null } | null } : null
+  const coverage = n ? await coverageOf(db, since, guessInstalled ? covered : await coverageRows(db, since, false), guessInstalled, n.volumes ?? {}, n.guess_volumes ?? {}) : null
   const narrow: OfferNarrowSummary | null = n && {
+    coverage,
     volumes: n.volumes ?? {},
     unchecked: n.unchecked,
     withoutQueries: n.without_queries,
@@ -190,6 +280,12 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     pending: n.pending,
     last: n.last && { status: n.last.status, error: n.last.error, items: n.last.items, sent: n.last.sent, finishedAt: n.last.finished_at },
   }
+  // Столбики каналов: не прочлось — пусто, а не нули
+  if (recent.error)
+    console.error('[supplier-offers] посты по дням не прочлись:', recent.error.message)
+  const postedBy = new Map<string, string[]>()
+  for (const r of recent.rows)
+    postedBy.set(r.channel_id, [...(postedBy.get(r.channel_id) ?? []), r.posted_at])
   const offerRows = (offers.data ?? []) as unknown as OfferRow[]
   // Цифры Kaspi по товарам (20.11.2026); миграции нет — null
   const kaspi = await kaspiSummariesFor(db, 'offer', offerRows.map(o => o.id))
@@ -211,6 +307,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       supplierName: c.suppliers?.name ?? '',
       closed: !!c.invite_hash,
       collectedAt: c.collected_at,
+      posts: recent.error ? [] : postsByDay(postedBy.get(c.id) ?? []),
     })),
     offers: offerRows.map((o): Offer => ({
       id: o.id,

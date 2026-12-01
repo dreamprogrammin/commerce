@@ -776,7 +776,7 @@ try {
   const statusCount = async (page, id) => Number((await page.locator(`[data-testid=offers-status-${id}] span`).textContent()).trim())
   // Заголовок группы — «Поставщик · 12»: название и счётчик (макет 18.11 — счётчик пилюлей рядом)
   const groupTitles = page => page.locator('[data-testid=offers-group-title]').evaluateAll(hs => hs.map(h => `${h.textContent.trim()} · ${h.parentElement.querySelector('[data-testid=offers-group-count]').textContent.trim()}`))
-  // Соседние фразы строки «Точный спрос» не слипаются («62 товара.Не проверено»): между ними — зазор
+  // Соседние фразы строки состояния спроса не слипаются («62 товара.Не проверено»): между ними — зазор
   const narrowGaps = page => page.locator('[data-testid=offers-narrow] p > span').evaluate((box) => {
     const spans = [...box.querySelectorAll(':scope > span')]
     const out = []
@@ -789,7 +789,7 @@ try {
       if (Math.abs(end.top - b[0].top) < 2)
         out.push(Math.round(b[0].left - end.right))
     }
-    return out
+    return { spans: spans.length, gaps: out }
   })
   const noScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   // Список перечитывается после сбора, смены отбора и перезагрузки — ждать сам ответ:
@@ -809,6 +809,80 @@ try {
     await painted(page)
     return text
   }
+  // Кнопка у канала (макет «SupplierChannels.dc.html», 1.12.2026): каналы в запросах сбора и
+  // что было видно во время него — сбор короткий, ловит наблюдатель, поставленный до нажатия
+  async function collectChannel(page, channelId, toastText) {
+    await noToasts(page)
+    const channels = []
+    const onRequest = (r) => {
+      if (new URL(r.url()).pathname === '/api/admin/supplier-offers/collect')
+        channels.push(r.postDataJSON()?.channelId)
+    }
+    page.on('request', onRequest)
+    await page.evaluate(() => {
+      window.__collectSeen = { busy: false, row: false }
+      const look = () => {
+        if (document.querySelector('[data-testid=offers-live][data-state=busy]'))
+          window.__collectSeen.busy = true
+        if ([...document.querySelectorAll('[data-testid=offers-channel]')].some(l => l.textContent.includes('Собираю… новых:')))
+          window.__collectSeen.row = true
+      }
+      window.__collectWatch = new MutationObserver(look)
+      window.__collectWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    })
+    const reread = listed(page)
+    await page.locator(`[data-testid=offers-channel][data-channel="${channelId}"] [data-testid=offers-channel-collect]`).click()
+    // Кадр «во время сбора» — для глаз; сбор бывает быстрее снимка
+    if (SHOTS)
+      await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-busy-1366.png` }).catch(() => {})
+    const toast = toastWith(page, toastText).last()
+    await toast.waitFor({ timeout: 180000 })
+    const text = sp(await toast.textContent())
+    await reread
+    await painted(page)
+    page.off('request', onRequest)
+    const seen = await page.evaluate(() => {
+      window.__collectWatch.disconnect()
+      return window.__collectSeen
+    })
+    return { text, channels, seen }
+  }
+  // Столбики у канала — постов за 14 дней; в базе — за 14 суток (посты стража — за последние 3 дня)
+  const channelPosts = page => page.locator('[data-testid=offers-channel]').evaluateAll(ls => ls.map((l) => {
+    const g = l.querySelector('[data-testid=offers-channel-posts]')
+    const heights = g ? [...g.children].map(b => Math.round(b.getBoundingClientRect().height)) : []
+    return { id: l.dataset.channel, total: g ? Number(g.dataset.total) : null, bars: heights.length, tallest: Math.max(0, ...heights) }
+  }))
+  const postsInDb = () => JSON.parse(psql(`SELECT coalesce(json_object_agg(channel_id, n), '{}') FROM (SELECT channel_id, count(*) AS n FROM public.supplier_offers WHERE posted_at >= now() - interval '14 days' GROUP BY channel_id) s;`))
+  async function postsMatch(page) {
+    const shown = await channelPosts(page)
+    const db = postsInDb()
+    const ok = shown.length > 0 && shown.every(c => c.bars === 14 && c.total === (db[c.id] ?? 0) && (c.total ? c.tallest === 28 : c.tallest === 3))
+    return { ok, detail: shown.map(c => `${c.total} (в базе ${db[c.id] ?? 0}), столбиков ${c.bars}, выше всех ${c.tallest} px`).join(' | ') }
+  }
+  // Доли спроса «Спрос в Google» — на странице и расчётом в базе, независимо от сервера
+  const coverOnPage = page => page.locator('[data-testid=offers-narrow]').evaluate(el => Object.fromEntries(['exact', 'approx', 'none', 'waiting'].map(k => [k, Number((el.querySelector(`[data-cover=${k}]`)?.textContent ?? '').replace(/\D/g, '') || Number.NaN)])))
+  const coverInDb = () => JSON.parse(psql(`WITH items AS (
+    SELECT CASE WHEN jsonb_typeof(o.search_queries -> i.n) = 'array' THEN o.search_queries -> i.n ELSE '[]' END AS exact,
+           CASE WHEN o.demand_guess -> 0 ->> 'v' = '2' THEN o.demand_guess -> i.n ->> 'query' END AS guess,
+           o.search_queries IS NULL OR coalesce(o.demand_guess -> 0 ->> 'v', '') <> '2' AS undone
+    FROM public.supplier_offers o
+    CROSS JOIN LATERAL generate_series(0, jsonb_array_length(o.read_items) - 1) AS i(n)
+    WHERE o.status = 'new' AND o.posted_at >= now() - interval '30 days' AND o.read_items -> 0 IS NOT NULL
+  ), judged AS (
+    SELECT EXISTS (SELECT 1 FROM jsonb_array_elements_text(it.exact) p JOIN public.market_demand_keywords k ON k.keyword = p WHERE k.search_volume > 0) AS exact,
+           EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = it.guess AND k.search_volume > 0) AS approx,
+           it.undone
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(it.exact) p WHERE NOT EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = p))
+           OR (it.guess IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = it.guess)) AS waiting
+    FROM items it
+  )
+  SELECT json_build_object(
+    'exact', count(*) FILTER (WHERE exact),
+    'approx', count(*) FILTER (WHERE NOT exact AND approx),
+    'none', count(*) FILTER (WHERE NOT exact AND NOT approx AND NOT waiting),
+    'waiting', count(*) FILTER (WHERE NOT exact AND NOT approx AND waiting))
+  FROM judged;`))
   // «Прочитать»: текст уведомления и сколько раз страница позвала сервер
   async function reread(page, toastText) {
     await noToasts(page)
@@ -877,6 +951,9 @@ try {
   check(offersOf(expiredId) === 0, 'устаревшее приглашение — ничего не собрано')
   const errorsUnder = await page.locator('[data-testid=offers-channel-error]').evaluateAll(ps => ps.map(p => p.textContent.trim()))
   check(errorsUnder.length === 1 && /Приглашение в канал устарело/.test(errorsUnder[0]), `причина — у канала: «${errorsUnder[0]}»`)
+  check(await page.locator('[data-testid=offers-live]').count() === 0, 'у канала ошибка — «На связи» нет')
+  const firstPosts = await postsMatch(page)
+  check(firstPosts.ok, `столбики постов за 14 дней — как в базе: ${firstPosts.detail}`)
   const total = openPosts.length + closedCount
   check(await statusCount(page, 'new') === total && await cards(page).count() === total, `«Новые» — ${total}, карточек столько же`)
 
@@ -903,8 +980,9 @@ try {
     check(await big.locator('[data-testid=offer-row]').count() === bigTotal, 'в «Списке» группа тоже раскрыта')
     await page.locator('[data-testid=offers-view-grid]').click()
   }
-  const gaps = await narrowGaps(page)
-  check(gaps.length > 0 && gaps.every(g => g >= 3), `«Точный спрос» — фразы не слипаются, зазоры ${JSON.stringify(gaps)} px`)
+  // С макета «SupplierChannels.dc.html» (1.12.2026) объяснение ушло в подсказки — в строке бывает одна фраза
+  const hint = await narrowGaps(page)
+  check(hint.spans > 0 && hint.gaps.every(g => g >= 3), `«Спрос в Google» — фразы строки состояния не слипаются: ${hint.spans} фраз, зазоры ${JSON.stringify(hint.gaps)} px`)
   await page.evaluate(() => sessionStorage.removeItem('manualMore'))
   await page.reload({ waitUntil: 'networkidle' })
   await cards(page).first().waitFor()
@@ -977,8 +1055,11 @@ try {
   check(zk.articles[0] === 'Арт. ЗК-50' && zk.prices[0] === '5 000 ₸', `закрытый канал — тоже прочитан: ${zk.articles[0]} · ${zk.prices[0]}`)
   const c30 = await cardOf(page, 'PO-1030')
   check(!c30.items && !c30.none.length && !c30.error.length, 'товар без фото — без чтения и без ошибки')
-  const line = await readLine(page)
-  check(line.startsWith('Артикул и цену с фото читает Claude Haiku 5.5 при «Собрать новые».') && line.includes('Не прочлось: 2 — причина на карточке.') && await page.locator('[data-testid=offers-reread]').isVisible(), `строка чтения — модель и непрочитанное: «${line}»`)
+  // Карточка «Артикул и цена с фото» (макет «SupplierChannels.dc.html»): «N из M распознано» — новые с фото, как в базе
+  const ocrTruth = JSON.parse(psql(`SELECT json_build_object('done', count(*) FILTER (WHERE read_items IS NOT NULL), 'total', count(*)) FROM public.supplier_offers WHERE status = 'new' AND posted_at >= now() - interval '30 days' AND photo_path IS NOT NULL;`))
+  const ocrLine = sp(await page.locator('[data-testid=offers-ocr-count]').innerText())
+  const unreadLine = sp(await page.locator('[data-testid=offers-unread]').textContent())
+  check(sp(await page.locator('[data-testid=offers-reading-model]').textContent()) === 'Claude Haiku 5.5' && ocrTruth.total > 0 && ocrLine === `${ocrTruth.done} из ${ocrTruth.total} распознано` && unreadLine === 'Не прочлось: 2 — причина на карточке.' && await page.locator('[data-testid=offers-reread]').isVisible(), `карточка чтения — модель, «${ocrLine}» (в базе ${ocrTruth.done} из ${ocrTruth.total}), «${unreadLine}», «Прочитать»`)
   if (SHOTS) {
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1016' }).scrollIntoViewIfNeeded()
     await page.screenshot({ path: `${SHOTS}/offers-1366-items.png` })
@@ -992,13 +1073,25 @@ try {
   await reload(page)
   await collect(page, 'Новых товаров нет')
   check(offersOf(openId) === openPosts.length && offersOf(memberId) === closedCount, 'второй сбор — ничего нового, ничего не задвоилось')
+  const liveOk = await page.locator('[data-testid=offers-live]').evaluateAll(ls => ls.map(l => `${l.dataset.state} ${l.textContent.trim()}`))
+  check(liveOk.length === 1 && liveOk[0] === 'ok На связи', `каналы собраны без ошибок — «На связи»: ${liveOk.join(' | ')}`)
   check(Number(psql(`SELECT count(*) FROM public.supplier_offers WHERE message_id = 999;`)) === 0, 'товар старше 30 дней — удалён')
   check(!(await bucketFiles(openId)).includes(`${openId}/999.png`), 'его фото — тоже')
   check(!(await bucketFiles(ORPHAN)).length, 'фото канала, которого больше нет, — удалены')
   addPost(1061, Date.now() - 5 * 60_000)
   addPost(1067, Date.now() - 4 * 60_000)
   addPost(1068, Date.now() - 3 * 60_000)
-  const twoToast = await collect(page, 'Новых товаров: 2')
+  const one = await collectChannel(page, openId, 'Новых товаров: 2')
+  const twoToast = one.text
+  const freshPills = await page.locator('[data-testid=offers-channel-fresh]').evaluateAll(ps => ps.map(p => ({ id: p.closest('[data-testid=offers-channel]').dataset.channel, text: p.textContent.trim() })))
+  check(one.channels.length > 0 && one.channels.every(id => id === openId) && one.seen.busy && one.seen.row, `кнопка у канала — собран только он (запросов сбора ${one.channels.length}, чужих ${one.channels.filter(id => id !== openId).length}), во время сбора — «Собираю…» у блока и у канала: ${JSON.stringify(one.seen)}`)
+  check(freshPills.length === 1 && freshPills[0].id === openId && freshPills[0].text === '+2 новых', `у канала — «+2 новых», у другого ничего: ${freshPills.map(f => f.text).join(' | ')}`)
+  if (SHOTS) {
+    await page.mouse.move(5, 5)
+    await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-fresh-1366.png` })
+  }
+  const twoPosts = await postsMatch(page)
+  check(twoPosts.ok, `столбики после сбора — как в базе: ${twoPosts.detail}`)
   check(offersOf(openId) === openPosts.length + 2, 'новые посты — только они: 2 с фото, текст мимо')
   check(twoToast.includes('ИИ прочёл 2') && ai.requests.filter(r => r.article === 'PO-1061' || r.article === 'PO-1068').length === 2, `новые прочитаны сразу, прежние второй раз — нет: «${twoToast}»`)
 
@@ -1167,7 +1260,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   psql(`UPDATE public.supplier_offers SET demand_guess = NULL, guessed_at = NULL WHERE id = :'o';`, { o: offer20 })
   await reload(page)
   const guessLeft = sp(await page.locator('[data-testid=offers-guess-state]').textContent())
-  check(guessLeft === 'Не разобрано ИИ: 1 товар.' && await page.locator('[data-testid=offers-queries]').count() === 1 && sp(await page.locator('[data-testid=offers-guess-about]').textContent()).startsWith('По названию не ищут — примерный'), `разбора нет у одного товара — «${guessLeft}», кнопка «Подобрать запросы»`)
+  check(guessLeft === 'Не разобрано ИИ: 1 товар.' && await page.locator('[data-testid=offers-queries]').count() === 1 && sp(await page.locator('[data-testid=offers-guess-about]').textContent()).startsWith('Примерный · ') && (await page.locator('[data-testid=offers-guess-about]').getAttribute('title')).startsWith('По названию не ищут — примерный'), `разбора нет у одного товара — «${guessLeft}», кнопка «Подобрать запросы», в легенде «Примерный»`)
   const guessedBefore = ai.guesses.length
   await noToasts(page)
   const reguessed = listed(page)
@@ -1266,6 +1359,10 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(JSON.stringify(g0.sample) === JSON.stringify(['1023', '2', '3', '4'].map(n => ({ v: 2, query: `похожие игрушки ${n}`, topic: null }))), `разбор по товарам поста, в их порядке, строчными: ${JSON.stringify(g0.sample)}`)
   const narrowLine = async () => sp(await page.locator('[data-testid=offers-narrow]').innerText())
   const before = await narrowLine()
+  // Доли «Спрос в Google» (макет «SupplierChannels.dc.html», 1.12.2026) — как расчёт в базе; до проверки фразы ждут
+  const coverBefore = await coverOnPage(page)
+  const coverBeforeDb = coverInDb()
+  check(JSON.stringify(coverBefore) === JSON.stringify(coverBeforeDb) && coverBefore.waiting > 0 && coverBefore.exact + coverBefore.approx === 0, `доли до проверки — как в базе: ${JSON.stringify(coverBefore)} (в базе ${JSON.stringify(coverBeforeDb)})`)
   check(/Не проверено: \d+ запрос/.test(before) && await page.locator('[data-testid=offers-check-demand]').count() === 1 && sp(await page.locator('[data-testid=offers-check-demand]').innerText()).startsWith('Узнать спрос · ≈ $'), `до проверки — «${before}», кнопка «Узнать спрос» с ценой`)
   check(await page.locator('[data-testid=offer-narrow]').count() === 0 && await page.locator('[data-testid=offer-topic]').count() > 0, 'пока DataForSEO не ответил — спрос по темам, как прежде')
   // 21.11.2026, как на бою: цифра есть у одной фразы одного товара (пришла с «Новыми запросами»).
@@ -1318,7 +1415,37 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(likeSent > 0 && sentWords.slice(0, likeSent).every(k => k.startsWith('похожие игрушки ')), `примерные запросы — в той же задаче, первыми: ${likeSent} из ${sentWords.length}`)
   check(sp(await doneToast.textContent()) === `DataForSEO ответил: ${phrases} ${Number(phrases) % 10 === 1 && Number(phrases) % 100 !== 11 ? 'запрос' : [2, 3, 4].includes(Number(phrases) % 10) && ![12, 13, 14].includes(Number(phrases) % 100) ? 'запроса' : 'запросов'}`, `уведомление: «${sp(await doneToast.textContent())}»`)
   const after = await narrowLine()
-  check(after.includes('Все запросы проверены') && await page.locator('[data-testid=offers-check-demand]').count() === 0, `после ответа — «${after}», кнопки нет`)
+  const coverAfter = await coverOnPage(page)
+  const coverAfterDb = coverInDb()
+  const doneText = await page.locator('[data-testid=offers-narrow-done]').count() ? sp(await page.locator('[data-testid=offers-narrow-done]').textContent()) : ''
+  check(doneText === 'Спрос узнан для всех' && await page.locator('[data-testid=offers-check-demand]').count() === 0, `после ответа — «Спрос узнан для всех», кнопки нет: «${after}»`)
+  check(JSON.stringify(coverAfter) === JSON.stringify(coverAfterDb) && coverAfter.waiting === 0 && coverAfter.exact + coverAfter.approx > 0, `доли после ответа — как в базе, ждущих нет: ${JSON.stringify(coverAfter)} (в базе ${JSON.stringify(coverAfterDb)})`)
+  if (SHOTS) {
+    await page.mouse.move(5, 5)
+    await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-1366.png` })
+  }
+  // «Без цифр» (отступление от макета): проверено, а Google цифр не дал — у одного товара все его фразы без цифр
+  const silenced = psql(`WITH it AS (
+    SELECT o.search_queries -> 0 AS exact, o.demand_guess -> 0 ->> 'query' AS guess
+    FROM public.supplier_offers o
+    WHERE o.status = 'new' AND jsonb_typeof(o.search_queries -> 0) = 'array' AND o.demand_guess -> 0 ->> 'v' = '2'
+    ORDER BY o.posted_at DESC, o.id LIMIT 1
+  ), ph AS (
+    SELECT jsonb_array_elements_text(exact) AS p FROM it UNION SELECT guess FROM it WHERE guess IS NOT NULL
+  )
+  SELECT coalesce(json_agg(json_build_object('k', k.keyword, 'v', k.search_volume)), '[]') FROM public.market_demand_keywords k JOIN ph ON ph.p = k.keyword;`)
+  psql(`UPDATE public.market_demand_keywords SET search_volume = NULL WHERE keyword IN (SELECT s.k FROM json_to_recordset(:'s'::json) AS s(k text, v int));`, { s: silenced })
+  await reload(page)
+  const coverSilent = await coverOnPage(page)
+  const coverSilentDb = coverInDb()
+  if (SHOTS)
+    await page.locator('[data-testid=offers-narrow]').screenshot({ path: `${SHOTS}/channels-none-1366.png` })
+  psql(`UPDATE public.market_demand_keywords k SET search_volume = s.v FROM json_to_recordset(:'s'::json) AS s(k text, v int) WHERE k.keyword = s.k;`, { s: silenced })
+  check(JSON.parse(silenced).length > 0 && JSON.stringify(coverSilent) === JSON.stringify(coverSilentDb) && coverSilent.none > 0 && coverSilent.waiting === 0, `фразы товара без цифр — «Без цифр», как в базе: ${JSON.stringify(coverSilent)} (в базе ${JSON.stringify(coverSilentDb)}), фраз ${JSON.parse(silenced).length}`)
+  // Вторая перезагрузка подряд обрывала запрос профиля — «Failed to fetch» в консоли: сначала дождаться тишины
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  await reload(page)
+  check(JSON.stringify(await coverOnPage(page)) === JSON.stringify(coverAfter), 'цифры вернули — доли прежние')
   const narrowOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).evaluate(el => ({
     level: el.querySelector('[data-testid=offer-demand-level]')?.dataset.level,
     phrase: el.querySelector('[data-testid=offer-narrow-phrase]')?.textContent.trim(),
@@ -1930,6 +2057,18 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   const prices = await cards(phone).locator('[data-testid=offer-price]').evaluateAll(ps => ps.slice(0, 12).map(p => p.getClientRects().length === 1 && p.getBoundingClientRect().right <= p.closest('[data-testid=offer-card]').getBoundingClientRect().right + 0.5))
   check(prices.length === 12 && prices.every(Boolean), `цена с ₸ — одной строкой и в карточке: ${prices.filter(Boolean).length} из ${prices.length}`)
   check(await phone.locator('[data-testid=offers-reread]').evaluate(b => b.scrollWidth <= b.clientWidth + 1), '«Прочитать» помещается в кнопку')
+  // Блок каналов на телефоне (макет «SupplierChannels.dc.html»): ничего не вылезает за карточку блока
+  const channelsBox = await phone.locator('[data-testid=offers-channels]').evaluate((sec) => {
+    const r = sec.getBoundingClientRect()
+    const out = [...sec.querySelectorAll('*')].filter((e) => {
+      const b = e.getBoundingClientRect()
+      return b.width && (b.left < r.left - 0.5 || b.right > r.right + 0.5)
+    }).map(e => e.dataset.testid || e.className.toString().slice(0, 40))
+    return { width: Math.round(r.width), out }
+  })
+  check(channelsBox.out.length === 0, `блок каналов на 390 px — всё внутри (${channelsBox.width} px): ${channelsBox.out.join(', ')}`)
+  if (SHOTS)
+    await phone.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-390.png` })
   if (SHOTS) {
     await phone.screenshot({ path: `${SHOTS}/offers-390.png` })
     // Прочитанное в узкой карточке — второй кадр, ниже строки чтения
