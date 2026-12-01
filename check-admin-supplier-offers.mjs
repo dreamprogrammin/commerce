@@ -1119,12 +1119,13 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1016' }).screenshot({ path: `${SHOTS}/offer-demand.png` })
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1020' }).screenshot({ path: `${SHOTS}/offer-no-demand.png` })
   }
-  const levelOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).locator('[data-testid=offer-demand-level]').evaluate(e => ({ level: e.dataset.level, text: e.textContent.trim().replace(/\s+/g, ' ') }))
+  const levelOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).locator('[data-testid=offer-demand-level]').evaluate(e => ({ level: e.dataset.level, source: e.dataset.source, text: e.textContent.trim().replace(/\s+/g, ' ') }))
   const l16 = await levelOf('PO-1016')
   const l18 = await levelOf('PO-1018')
   const l20 = await levelOf('PO-1020')
   // Тем с цифрами одна — делить на трети не на что, уровень средний
-  check(l16.level === 'mid' && l16.text === 'Спрос средний', `уровень у темы с цифрами: ${JSON.stringify(l16)}`)
+  // 1.12.2026: уровень дала тема, а не цифры товара, — подписан «по теме»
+  check(l16.level === 'mid' && l16.source === 'topic' && l16.text === 'Спрос средний · по теме', `уровень у темы с цифрами — «по теме»: ${JSON.stringify(l16)}`)
   check(l18.level === 'unknown' && l20.level === 'unknown' && l20.text === 'Спрос: нет данных', `уровень без цифр и без темы — «нет данных»: ${l18.level}, ${JSON.stringify(l20)}`)
   check(await page.locator('[data-testid=offer-card]').count() === await page.locator('[data-testid=offer-demand-level]').count(), 'уровень — на каждой карточке')
   const d20 = await demandOf('PO-1020')
@@ -1182,6 +1183,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     return {
       level: el.querySelector('[data-testid=offer-demand-level]')?.dataset.level,
       source: el.querySelector('[data-testid=offer-demand-level]')?.dataset.source,
+      label: t('offer-demand-level'),
       meaning: el.querySelector('[data-testid=offer-topic]')?.dataset.meaning,
       topic: t('offer-topic-name'),
       topicVolume: t('offer-demand-volume'),
@@ -1193,8 +1195,33 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // Темы с цифрами 100, 900, 2 400 — 900 средний
   check(m20.meaning === 'true' && m20.topic === 'Проверка спроса средний (подобрал ИИ)' && m20.topicVolume === '900 поисков в месяц' && m20.level === 'mid' && m20.source === 'meaning', `PO-1020 без признаков темы — тема по смыслу, уровень по ней: ${JSON.stringify(m20)}`)
   check(m20.guess === '«похожие игрушки 1020»' && m20.guessVolume === 'спрос ещё не проверен', `и как такое ищут: ${m20.guess} — ${m20.guessVolume}`)
+  check(m20.label === 'Спрос средний · по теме', `тема по смыслу — тоже тема: «${m20.label}»`)
   const m16 = await meaningOf('PO-1016')
   check(!m16.meaning && m16.source === 'topic' && m16.topic === 'Проверка спроса' && m16.topicVolume === '2 400 поисков в месяц', `тема по признакам — как была, без «подобрал ИИ»: ${JSON.stringify(m16)}`)
+  // 1.12.2026: «Спрос высокий · по теме» длиннее прежней метки — на телефоне в углу фото и в строке
+  // «Списка» не шире своего места. Здесь, пока DataForSEO не ответил: дальше у товаров свои цифры и «по теме» нет
+  const topicPhone = await newPage({ width: 390, height: 844 })
+  const chipsFit = sel => topicPhone.locator(sel).evaluateAll(ls => ls.map(l => ({
+    byTopic: l.textContent.includes('по теме'),
+    fits: l.getBoundingClientRect().right <= l.parentElement.getBoundingClientRect().right + 0.5 && l.scrollWidth <= l.clientWidth + 1,
+  })))
+  const gridChips = await chipsFit('[data-testid=offer-demand-level]')
+  if (SHOTS) {
+    const topicCard = topicPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1016' })
+    await topicCard.scrollIntoViewIfNeeded()
+    await topicCard.screenshot({ path: `${SHOTS}/offer-topic-390.png` })
+  }
+  await topicPhone.locator('[data-testid=offers-view-list]').click()
+  await topicPhone.locator('[data-testid=offer-row]').first().waitFor({ timeout: 10000 })
+  const rowChips = await chipsFit('[data-testid=offer-row-level]')
+  const fitText = list => `${list.filter(c => c.fits).length} из ${list.length}, «по теме» — ${list.filter(c => c.byTopic).length}`
+  check(gridChips.some(c => c.byTopic) && gridChips.every(c => c.fits) && rowChips.some(c => c.byTopic) && rowChips.every(c => c.fits), `метка «по теме» на телефоне — в углу фото и в строке списка помещается: ${fitText(gridChips)}; ${fitText(rowChips)}`)
+  if (SHOTS) {
+    const topicRow = topicPhone.locator('[data-testid=offer-row]', { hasText: 'PO-1016' })
+    await topicRow.scrollIntoViewIfNeeded()
+    await topicRow.screenshot({ path: `${SHOTS}/offer-topic-row-390.png` })
+  }
+  await topicPhone.context().close()
   await page.locator('[data-testid=offers-demand-none]').click()
   await painted(page)
   const noneNames = await cards(page).locator('[data-testid=offer-name]').evaluateAll(ns => ns.map(n => n.textContent.trim()))
@@ -1278,6 +1305,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     more: el.querySelector('[data-testid=offer-narrow-more]')?.textContent.replace(/\s+/g, ' ').trim(),
     items: [...el.querySelectorAll('[data-testid=offer-item-narrow]')].map(e => e.textContent.replace(/\s+/g, ' ').trim()),
     source: el.querySelector('[data-testid=offer-demand-level]')?.dataset.source,
+    label: el.querySelector('[data-testid=offer-demand-level]')?.textContent.replace(/\s+/g, ' ').trim(),
     guess: ['offer-guess-phrase', 'offer-guess-volume'].map(s => el.querySelector(`[data-testid=${s}]`)?.textContent.replace(/\s+/g, ' ').trim()).join(' — '),
   }))
   const n16 = await narrowOf('PO-1016')
@@ -1292,6 +1320,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // 22.11.2026: по названию не ищут (было — «спроса нет») — уровень по примерному запросу; 20 в месяц — низкий
   check(n18.level === 'low' && n18.source === 'type' && n18.volume === 'ищут слишком редко — цифр нет' && n18.guess === '«похожие игрушки 1018» — 20 поисков в месяц', `PO-1018 — по названию не ищут, уровень по примерному запросу: ${JSON.stringify(n18)}`)
   check(n16.source === 'narrow' && n16.guess === '«похожие игрушки 1016» — 480 поисков в месяц', `у PO-1016 уровень по своей фразе, примерный — рядом: ${n16.guess}`)
+  check(n16.label === 'Спрос высокий' && n13.label === 'Спрос средний' && n18.label === 'Спрос низкий', `уровень по своей фразе и по примерному запросу — без «по теме»: ${n16.label}, ${n13.label}, ${n18.label}`)
   if (SHOTS)
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1018' }).screenshot({ path: `${SHOTS}/offer-type.png` })
   await page.locator('[data-testid=offers-demand-high]').click()
