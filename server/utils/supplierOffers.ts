@@ -10,7 +10,7 @@ import type { PreviewPost } from '~/utils/telegramPreview'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { savedOfferTexts } from '~/utils/aiWriter'
-import { guessesOf } from '~/utils/offerGuess'
+import { GUESS_DUE_FILTER, guessesOf } from '~/utils/offerGuess'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
 import { pgrstTableNotFound } from './pgrstErrors'
 import { loadVisionReader, offerItemsReader, readFailure, visionModel } from './supplierVision'
@@ -118,7 +118,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     .gte('posted_at', since)
     .order('posted_at', { ascending: false })
     .limit(LIST_LIMIT)
-  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary] = await Promise.all([
+  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue] = await Promise.all([
     db.from('supplier_channels').select('id, title, invite_hash, collected_at, suppliers(name)').order('created_at'),
     listOffers(`${OFFER_COLUMNS}, ${READ_COLUMNS}, ${QUERY_COLUMNS}, ${GUESS_COLUMNS}`),
     db.rpc('supplier_offers_summary'),
@@ -128,6 +128,13 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     db.rpc('ai_keys_status'),
     db.rpc('market_demand_summary'),
     db.rpc('supplier_offer_demand'),
+    // «Не разобрано ИИ» — и разобранные по прежнему правилу (1.12.2026): их ИИ разберёт заново.
+    // without_guess из supplier_offer_demand() считает только товары без разбора
+    db.from('supplier_offers').select('id', { count: 'exact', head: true })
+      .eq('status', 'new')
+      .gte('posted_at', since)
+      .not('read_items->0', 'is', null)
+      .or(GUESS_DUE_FILTER),
   ])
   // Миграции разбора ИИ ещё нет — без него; точного спроса — без запросов; чтения ИИ — и без прочитанного, как до 5.11
   const guessInstalled = withGuess.error?.code !== '42703'
@@ -178,7 +185,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     unchecked: n.unchecked,
     withoutQueries: n.without_queries,
     guessVolumes: n.guess_volumes ?? {},
-    withoutGuess: guessInstalled ? n.without_guess ?? null : null,
+    withoutGuess: guessInstalled ? (guessDue.error ? null : guessDue.count) ?? n.without_guess ?? null : null,
     pending: n.pending,
     last: n.last && { status: n.last.status, error: n.last.error, items: n.last.items, sent: n.last.sent, finishedAt: n.last.finished_at },
   }

@@ -1222,6 +1222,28 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     await topicRow.screenshot({ path: `${SHOTS}/offer-topic-row-390.png` })
   }
   await topicPhone.context().close()
+
+  // 1.12.2026: запрос — в два слова; разобранное по прежнему правилу (без пометки v) ИИ разбирает заново, один раз.
+  // Ключи jsonb идут по длине — «v» первым
+  const offer13 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1013';`, { c: openId })
+  const offer19 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1019';`, { c: openId })
+  psql(`UPDATE public.supplier_offers SET demand_guess = '[{"query": "похожие игрушки 1013 с лифтом", "topic": null}]' WHERE id = :'o';`, { o: offer13 })
+  const guess19 = () => psql(`SELECT coalesce(demand_guess::text, 'null') || ' ' || coalesce(guessed_at::text, '-') FROM public.supplier_offers WHERE id = :'o';`, { o: offer19 })
+  const g19Before = guess19()
+  await reload(page)
+  const oldRuleLeft = sp(await page.locator('[data-testid=offers-guess-state]').textContent())
+  const oldRuleBefore = ai.guesses.length
+  await noToasts(page)
+  const oldRuleListed = listed(page)
+  await page.locator('[data-testid=offers-queries]').click()
+  const oldRuleToast = toastWith(page, 'ИИ разобрал').last()
+  await oldRuleToast.waitFor({ timeout: 60000 })
+  await oldRuleListed
+  await painted(page)
+  const g13 = JSON.parse(psql(`SELECT demand_guess::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer13 }))
+  check(oldRuleLeft === 'Не разобрано ИИ: 1 товар.' && sp(await oldRuleToast.textContent()) === 'ИИ разобрал: 1 товар' && ai.guesses.length === oldRuleBefore + 1 && ai.guesses.at(-1).items === 1 && JSON.stringify(g13) === JSON.stringify([{ v: 2, query: 'похожие игрушки 1013', topic: null }]), `разобранное по прежнему правилу — заново, один раз и с пометкой: «${oldRuleLeft}» → ${JSON.stringify(g13)}, запросов к модели ${ai.guesses.length - oldRuleBefore}`)
+  // Пост без товаров (PO-1019) разбирать нечего: не считается и не берётся — иначе вставал бы в каждый проход
+  check(guess19() === g19Before && g19Before.startsWith('null') && await page.locator('[data-testid=offers-guess-state]').count() === 0, `после — «Не разобрано ИИ» нет, пост без товаров не тронут: ${g19Before}`)
   await page.locator('[data-testid=offers-demand-none]').click()
   await painted(page)
   const noneNames = await cards(page).locator('[data-testid=offer-name]').evaluateAll(ns => ns.map(n => n.textContent.trim()))
@@ -1241,7 +1263,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   const ownGuess = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.demand_guess IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.demand_guess FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const g0 = ownGuess()
   check(g0.read > 0 && g0.with >= g0.read && ai.guesses.length > 0 && ai.guesses.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40 && r.topics > 0), `разбор ИИ у прочитанных: ${g0.with} из ${g0.read}, запросов к модели ${ai.guesses.length}, без фото, по схеме, со списком тем`)
-  check(JSON.stringify(g0.sample) === JSON.stringify(['1023', '2', '3', '4'].map(n => ({ query: `похожие игрушки ${n}`, topic: null }))), `разбор по товарам поста, в их порядке, строчными: ${JSON.stringify(g0.sample)}`)
+  check(JSON.stringify(g0.sample) === JSON.stringify(['1023', '2', '3', '4'].map(n => ({ v: 2, query: `похожие игрушки ${n}`, topic: null }))), `разбор по товарам поста, в их порядке, строчными: ${JSON.stringify(g0.sample)}`)
   const narrowLine = async () => sp(await page.locator('[data-testid=offers-narrow]').innerText())
   const before = await narrowLine()
   check(/Не проверено: \d+ запрос/.test(before) && await page.locator('[data-testid=offers-check-demand]').count() === 1 && sp(await page.locator('[data-testid=offers-check-demand]').innerText()).startsWith('Узнать спрос · ≈ $'), `до проверки — «${before}», кнопка «Узнать спрос» с ценой`)
