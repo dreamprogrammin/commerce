@@ -864,6 +864,10 @@ async function downloadOrder() {
                         ·
                       </template>{{ it.priceNote }}
                     </p>
+                    <!-- Один товар в нескольких цветах (1.12.2026): «На сайт» заведёт по товару на вариант -->
+                    <p v-if="it.variants?.length" class="break-words text-xs" data-testid="offer-variants">
+                      <span class="font-medium">Варианты:</span> {{ it.variants.join(' · ') }}
+                    </p>
                     <KaspiLine v-if="page.kaspi" :summary="kaspiOf(o, i)" :to="kaspiTo(o, i)" :hit="kaspiHit(o, i)" />
                     <p v-if="it.imagePrice != null" class="text-xs text-amber-700" data-testid="offer-price-conflict">
                       На фото другая: {{ formatPrice(it.imagePrice) }}&nbsp;₸

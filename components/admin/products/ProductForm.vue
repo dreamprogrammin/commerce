@@ -73,6 +73,10 @@ const props = defineProps<{
    * иначе «Оприходовать» прибавит пришедшее к вписанному
    */
   stockFromReceipt?: number | null
+  /** Варианты из поста (1.12.2026): «Завести 3 варианта» вместо «Создать товар» */
+  createLabel?: string | null
+  /** Своя подсказка под закрытым остатком — у вариантов количество у каждого своё */
+  stockNote?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -2131,8 +2135,13 @@ const seoKeywordsString = computed({
               :disabled="stockLocked"
             />
             <p v-if="stockLocked" class="text-xs text-muted-foreground mt-1" data-testid="stock-from-receipt">
-              Остаток придёт с приёмкой: в заказ поставщику — {{ stockFromReceipt }} шт.
-              Товар уже на руках — поставьте «В заказ поставщику» 0.
+              <template v-if="stockNote">
+                {{ stockNote }}
+              </template>
+              <template v-else>
+                Остаток придёт с приёмкой: в заказ поставщику — {{ stockFromReceipt }} шт.
+                Товар уже на руках — поставьте «В заказ поставщику» 0.
+              </template>
             </p>
           </div>
 
@@ -2502,7 +2511,7 @@ const seoKeywordsString = computed({
             :name="props.initialData ? 'lucide:save' : 'lucide:plus'"
             class="w-5 h-5 mr-2"
           />
-          {{ props.initialData ? "Сохранить изменения" : "Создать товар" }}
+          {{ props.initialData ? "Сохранить изменения" : (createLabel || "Создать товар") }}
         </Button>
       </div>
     </div>

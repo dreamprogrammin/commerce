@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import type { AttributeValuePayload, Database, ProductInsert } from '@/types'
 import type { AiProductFill, SavedOfferProduct, WrittenOfferProduct } from '@/utils/aiWriter'
+import type { VariantRow } from '@/utils/offerVariants'
 import type { OfferDraftSource } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
 import { LoaderCircle, Plus, RefreshCw, Sparkles } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import OfferVariantsCard from '@/components/admin/products/OfferVariantsCard.vue'
 import ProductForm from '@/components/admin/products/ProductForm.vue'
 import { useAdminProductsStore } from '@/stores/adminStore/adminProductsStore'
 import { adminFetch } from '@/utils/adminFetch'
 import { aiBudgetLines, aiUsageLines } from '@/utils/aiCost'
-import { pluralPositions } from '@/utils/restockOrder'
+import { filledVariantRows, variantAttributeValues, variantProducts, variantRows, variantTotal } from '@/utils/offerVariants'
+import { plural, pluralPositions } from '@/utils/restockOrder'
 import { modelLabel, productDraft } from '@/utils/supplierOfferList'
 import { newProductOrderPlan } from '@/utils/supplierOrders'
 
@@ -51,6 +54,26 @@ const picks = useLocalStorage<Record<string, { quantity?: number }>>('admin-supp
 // Ключ отметки — как на «Товарах поставщиков»: пост без разобранных товаров — «-»
 const pickKeys = offerId ? [`${offerId}:${offerItem}`, ...(offerItem === 0 ? [`${offerId}:-`] : [])] : []
 
+/*
+ * Варианты из поста (1.12.2026, utils/offerVariants.ts): ИИ увидел на фото
+ * несколько цветов или видов — по товару на вариант в одной группе
+ * вариаций. Количество в заказ тогда у каждого варианта своё — в списке
+ * вариантов, а не в «В заказ поставщику».
+ */
+const offerVariants = computed(() => offer.value?.items?.[offerItem]?.variants ?? [])
+const variantList = ref<VariantRow[]>([])
+const variantsOn = ref(false)
+const variantCount = computed(() => filledVariantRows(variantList.value).length)
+const asVariants = computed(() => variantsOn.value && variantCount.value >= 2)
+const variantsTotal = computed(() => variantTotal(variantList.value))
+const variantsWord = (n: number) => plural(n, 'вариант', 'варианта', 'вариантов')
+const variantDefaultQty = computed(() => pickedQuantity.value ?? DEFAULT_ORDER_QUANTITY)
+// ИИ вариантов не нашёл, а галочку поставили — две пустые строки: варианты впишут сами
+watch(variantsOn, (on) => {
+  if (on && !variantList.value.length)
+    variantList.value = variantRows(['', ''], variantDefaultQty.value)
+})
+
 onMounted(async () => {
   if (!offerId)
     return
@@ -64,6 +87,10 @@ onMounted(async () => {
   catch (e: any) {
     toast.error(e?.data?.message || 'Товар поставщика не загрузился')
     return
+  }
+  if (offerVariants.value.length >= 2) {
+    variantList.value = variantRows(offerVariants.value, variantDefaultQty.value)
+    variantsOn.value = true
   }
   // ИИ — только кнопкой «Сгенерировать» (26.11.2026); уже написанное — сразу
   const saved = offer.value.written?.[String(offerItem)]
@@ -268,11 +295,14 @@ async function searchProductByBarcode() {
  */
 const isCreating = ref(false)
 
-async function handleCreate(payload: {
+/** Что отдаёт форма по «Создать»: фото — с размытой заглушкой, в том виде, в каком их ждёт стор */
+interface CreatePayload {
   data: ProductInsert
-  newImageFiles: File[]
+  newImageFiles: Parameters<typeof adminProductsStore.createProduct>[1]
   attributeValues: AttributeValuePayload[]
-}) {
+}
+
+async function handleCreate(payload: CreatePayload) {
   // Второй клик, пока создаётся товар, — не второй товар
   if (isCreating.value)
     return
@@ -285,15 +315,13 @@ async function handleCreate(payload: {
   }
 }
 
-async function createFromForm(payload: {
-  data: ProductInsert
-  newImageFiles: File[]
-  attributeValues: AttributeValuePayload[]
-}) {
+async function createFromForm(payload: CreatePayload) {
   const sku = initialSku.value.trim()
   if (sku && !payload.data.sku) {
     payload.data.sku = sku
   }
+  if (asVariants.value)
+    return createVariants(payload)
 
   // Ляжет в заказ поставщику — остаток 0 и скрыт до первой приёмки: остаток
   // приходит только с «Оприходовать», иначе вписанное и пришедшее сложатся (30.11.2026)
@@ -354,6 +382,133 @@ async function createFromForm(payload: {
 
     router.push('/admin/products')
   }
+}
+
+/**
+ * Варианты из поста — по товару на вариант (1.12.2026): общие поля формы, а
+ * название, адрес, артикул, color_name и «Цвет» — свои; группа вариаций одна.
+ * Каждый ложится в заказ поставщику своим количеством и до приёмки скрыт —
+ * как одиночный товар (newProductOrderPlan). Уведомление — одно на всех.
+ */
+async function createVariants(payload: CreatePayload) {
+  const { products, problems } = variantProducts({ name: payload.data.name, sku: payload.data.sku ?? null }, variantList.value)
+  if (problems.length) {
+    toast.error('Варианты не заведены', { description: problems.join('. ') })
+    return
+  }
+  const supplierId = payload.data.supplier_id
+  if (!supplierId) {
+    toast.error('Выберите поставщика', { description: 'Варианты ложатся в заказ поставщику — без поставщика заказ не собрать.' })
+    return
+  }
+  // Адрес или артикул уже занят — не заводим ни одного: половина группы хуже, чем ничего
+  const skus = products.flatMap(p => p.sku ? [p.sku] : [])
+  const [bySlug, bySku] = await Promise.all([
+    supabase.from('products').select('name').in('slug', products.map(p => p.slug)),
+    skus.length ? supabase.from('products').select('name').in('sku', skus) : Promise.resolve({ data: [] as { name: string }[], error: null }),
+  ])
+  const checkError = bySlug.error ?? bySku.error
+  if (checkError) {
+    toast.error('Не удалось проверить, нет ли таких товаров на сайте', { description: checkError.message })
+    return
+  }
+  const taken = [...new Set([...(bySlug.data ?? []), ...(bySku.data ?? [])].map(r => r.name))]
+  if (taken.length) {
+    toast.error('Такие товары уже есть на сайте', { description: `${taken.join('; ')}. Уберите эти варианты из списка или переименуйте.` })
+    return
+  }
+  const { data: colorAttribute } = await supabase.from('attributes').select('id, attribute_options(id, value)').eq('slug', 'color').maybeSingle()
+  // Группа, вписанная в форме вручную, — остаётся: варианты лягут к уже заведённым
+  const groupId = (payload.data as { model_group_id?: string | null }).model_group_id || crypto.randomUUID()
+
+  const made: { product: { id: string, slug: string | null }, variant: (typeof products)[number], showOnReceipt: boolean, hidden: boolean }[] = []
+  for (const variant of products) {
+    const plan = newProductOrderPlan({ fromOffer: true, orderQuantity: variant.quantity, supplierId, isActive: payload.data.is_active, stock: 0 })
+    const data = {
+      ...payload.data,
+      name: variant.name,
+      slug: variant.slug,
+      sku: variant.sku,
+      model_group_id: groupId,
+      color_name: variant.colorName,
+      stock_quantity: plan.stock,
+      is_active: plan.hideUntilReceipt ? false : payload.data.is_active,
+    } as ProductInsert
+    const product = await adminProductsStore.createProduct(data, payload.newImageFiles, { quiet: true })
+    if (!product)
+      break
+    const values = variantAttributeValues(payload.attributeValues, colorAttribute, variant.color)
+    await adminProductsStore.saveProductAttributeValues(product.id, values.map(value => ({ ...value, product_id: product.id })))
+    made.push({ product, variant, showOnReceipt: plan.hideUntilReceipt, hidden: data.is_active === false })
+  }
+  // Не заведён ни один — ошибку уже показал стор; остаёмся в форме
+  if (!made.length)
+    return
+
+  if (offerId) {
+    await adminFetch('/api/admin/supplier-offers/status', { method: 'POST', body: { ids: [offerId], status: 'added' } })
+      .catch(() => toast.warning('Варианты заведены, но у поставщика не отмечены «Добавлен» — отметьте вручную'))
+  }
+
+  const ordered: string[] = []
+  const notOrdered: string[] = []
+  let orderNumber: number | null = null
+  for (const m of made) {
+    try {
+      const res = await adminFetch<{ number: number }>('/api/admin/deliveries/add', {
+        method: 'POST',
+        body: { productId: m.product.id, quantity: m.variant.quantity, showOnReceipt: m.showOnReceipt },
+      })
+      orderNumber = res.number
+      ordered.push(`${m.variant.variant} — ${m.variant.quantity}`)
+    }
+    catch {
+      notOrdered.push(m.variant.variant)
+      // Не в заказе — не появится и с приёмкой: скрытым не оставляем
+      if (m.showOnReceipt) {
+        const { error } = await supabase.from('products').update({ is_active: true }).eq('id', m.product.id)
+        m.hidden = Boolean(error)
+      }
+    }
+  }
+  if (ordered.length)
+    forgetPick()
+
+  const names = made.map(m => m.variant.variant).join(', ')
+  const rest = products.slice(made.length).map(p => p.variant).join(', ')
+  const description = [
+    ordered.length ? `В заказ №${orderNumber} поставщику: ${ordered.join(', ')} шт. До приёмки варианты скрыты с сайта.` : '',
+    rest ? `Не заведены: ${rest} — добавьте в карточке любого варианта кнопкой «Дублировать товар», копия ляжет в ту же группу.` : '',
+  ].filter(Boolean).join(' ')
+  const summary = {
+    description: description || undefined,
+    action: ordered.length ? { label: 'Поставки', onClick: () => router.push('/admin/deliveries') } : undefined,
+    duration: rest ? 20000 : 10000,
+  }
+  if (rest)
+    toast.warning(`Заведено ${made.length} из ${products.length}: ${names}`, summary)
+  else
+    toast.success(`Заведено ${made.length} ${variantsWord(made.length)}: ${names}`, summary)
+  if (notOrdered.length) {
+    toast.warning(`В заказ поставщику не попали: ${notOrdered.join(', ')}`, {
+      description: 'Они на сайте; заказать их можно в «К закупке».',
+      duration: 15000,
+    })
+  }
+
+  adminProductsStore.products = []
+  // Скрытые скажут о себе поисковикам при приёмке
+  for (const m of made) {
+    if (m.hidden || !m.product.slug)
+      continue
+    try {
+      await notifyProduct(m.product.slug)
+    }
+    catch (error) {
+      console.error('SEO notification error:', error)
+    }
+  }
+  router.push('/admin/products')
 }
 </script>
 
@@ -570,7 +725,16 @@ async function createFromForm(payload: {
         </CardContent>
       </Card>
 
-      <Card v-if="offer" class="mb-8" data-testid="supplier-order">
+      <OfferVariantsCard
+        v-if="offer"
+        v-model:rows="variantList"
+        v-model:enabled="variantsOn"
+        :seen="offerVariants.length"
+        :picked="Boolean(pickedQuantity)"
+        :default-quantity="variantDefaultQty"
+      />
+
+      <Card v-if="offer && !asVariants" class="mb-8" data-testid="supplier-order">
         <CardContent class="space-y-2 text-sm">
           <div class="flex flex-wrap items-center gap-2">
             <Label for="supplier-order-qty" class="mb-0 font-medium">В заказ поставщику</Label>
@@ -605,7 +769,9 @@ async function createFromForm(payload: {
         ref="productForm"
         :draft="draft"
         :ai-fill="aiFill"
-        :stock-from-receipt="offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
+        :stock-from-receipt="asVariants ? Math.max(variantsTotal, 1) : offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
+        :stock-note="asVariants ? `Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего ${variantsTotal}\u00A0шт.` : null"
+        :create-label="asVariants ? `Завести ${variantCount} ${variantsWord(variantCount)}` : null"
         @create="handleCreate"
         @ai-filled="onAiFilled"
         @brand-created="createdBrand = $event"
