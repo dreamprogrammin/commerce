@@ -2,13 +2,15 @@
 import type { KaspiSummary } from '@/utils/kaspiSnapshot'
 import type { OfferDemandFilter, OfferDemandTopic } from '@/utils/offerDemand'
 import type { OfferNarrow, OfferNarrowSummary } from '@/utils/offerQueries'
+import type { StockMatch } from '@/utils/offerStock'
 import type { OrderSheetLine } from '@/utils/orderSheet'
 import type { Offer, OfferChannel, OfferGrouping, OfferReading, OfferStatus } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
-import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, RefreshCw, ShoppingCart, Undo2, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, PackagePlus, RefreshCw, ShoppingCart, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import KaspiLine from '@/components/admin/purchasing/KaspiLine.vue'
 import OfferGuessLine from '@/components/admin/purchasing/OfferGuessLine.vue'
+import OfferStockLine from '@/components/admin/purchasing/OfferStockLine.vue'
 import SupplierChannels from '@/components/admin/purchasing/SupplierChannels.vue'
 import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { formatPrice } from '@/utils/formatPrice'
@@ -18,7 +20,7 @@ import { formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
 import { compareByDemand, demandBounds, demandLevelLabel, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
-import { plural } from '@/utils/restockOrder'
+import { plural, pluralPositions } from '@/utils/restockOrder'
 import { dayTitle, groupOffers, offerOrderLine, timeOf } from '@/utils/supplierOfferList'
 
 /*
@@ -520,6 +522,54 @@ function setPickQty(key: string, value: string | number) {
     picks.value = { ...picks.value, [key]: { ...pick, quantity: n } }
 }
 
+// --- Есть у нас (2.12.2026) ---
+/*
+ * Владелец 2.12: «бывает такое что такой товар уже есть на складе основном —
+ * как он будет добавляться». Товар с тем же артикулом у нас уже есть — вместо
+ * «На сайт» «Дозаказать»: в формирующийся заказ поставщику ложится наш товар,
+ * второй карточки нет. У нашего товара другой поставщик — «Открыть товар»:
+ * заказ ушёл бы не тому поставщику.
+ */
+const router = useRouter()
+/** Наш товар с тем же артикулом у товара поста */
+const sameOf = (o: Offer, i: number): StockMatch | null => o.items?.[i]?.ours?.find(m => m.kind === 'same') ?? null
+/** Дозаказать можно: тот же артикул и поставщик поста (или у товара не указан) */
+const reorderable = (o: Offer, i: number) => !!sameOf(o, i) && sameOf(o, i)!.supplier !== 'other'
+/** Сколько дозаказать: отмечено «В заказ» — столько, иначе «Дозаказать (шт)» товара или 5 */
+const reorderQty = (o: Offer, i: number) => picks.value[pickKey(o, i)]?.quantity ?? sameOf(o, i)?.reorder ?? 0
+const reordering = ref(new Set<string>())
+
+async function reorder(o: Offer, i: number) {
+  const ours = sameOf(o, i)
+  if (!ours || reordering.value.has(o.id))
+    return
+  const quantity = reorderQty(o, i)
+  reordering.value = new Set([...reordering.value, o.id])
+  try {
+    const res = await adminFetch<{ number: number, positions: number, created: boolean, quantity: number, name: string, supplierSet: boolean, supplierName: string | null, marked: boolean }>('/api/admin/supplier-offers/reorder', {
+      method: 'POST',
+      body: { offerId: o.id, item: i, productId: ours.id, quantity },
+    })
+    removePick(pickKey(o, i))
+    // Имена — в заголовок: описание тоста режется до двух строк (assets/css/toast.css)
+    const to = res.supplierSet && res.supplierName ? ` поставщику «${res.supplierName}»` : ''
+    toast.success(`Дозаказано: «${res.name}» — ${res.quantity} шт. в заказ №${res.number}${to}`, {
+      description: `${res.created ? 'Новый заказ' : 'Заказ формируется'}: ${res.positions} ${pluralPositions(res.positions)}.${res.supplierSet ? ' Поставщик указан и в товаре.' : ''}`,
+      action: { label: 'Поставки', onClick: () => router.push('/admin/deliveries') },
+      duration: 10000,
+    })
+    if (!res.marked)
+      toast.warning('Дозаказано, но пост не отмечен «Добавлен» — отметьте вручную')
+    await refresh()
+  }
+  catch (e) {
+    toast.error(errorText(e, 'Не удалось дозаказать'))
+  }
+  finally {
+    reordering.value = new Set([...reordering.value].filter(id => id !== o.id))
+  }
+}
+
 const downloading = ref(false)
 async function downloadOrder() {
   if (downloading.value || !pickGroups.value.length)
@@ -783,6 +833,8 @@ async function downloadOrder() {
                     <p v-if="it.variants?.length" class="break-words text-xs" data-testid="offer-variants">
                       <span class="font-medium">Варианты:</span> {{ it.variants.join(' · ') }}
                     </p>
+                    <!-- Есть у нас (2.12.2026): наш товар с тем же или похожим артикулом -->
+                    <OfferStockLine v-if="it.ours?.length" :ours="it.ours" />
                     <KaspiLine v-if="page.kaspi" :summary="kaspiOf(o, i)" :to="kaspiTo(o, i)" :hit="kaspiHit(o, i)" />
                     <p v-if="it.imagePrice != null" class="text-xs text-amber-700" data-testid="offer-price-conflict">
                       На фото другая: {{ formatPrice(it.imagePrice) }}&nbsp;₸
@@ -795,11 +847,21 @@ async function downloadOrder() {
                     </p>
                     <!-- У второго и третьего товара поста — свои «На сайт» и «В заказ» -->
                     <div v-if="i" class="flex flex-wrap items-center gap-2 pt-0.5">
-                      <Button v-if="o.status === 'new'" as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-to-site">
-                        <NuxtLink :to="{ path: '/admin/products/new', query: { offer: o.id, item: i } }">
-                          На сайт
-                        </NuxtLink>
-                      </Button>
+                      <template v-if="o.status === 'new'">
+                        <Button v-if="reorderable(o, i)" size="sm" class="max-w-full" :disabled="reordering.has(o.id)" data-testid="offer-reorder" @click="reorder(o, i)">
+                          <PackagePlus class="h-4 w-4" /> {{ reordering.has(o.id) ? 'Дозаказываю…' : `Дозаказать ${reorderQty(o, i)} шт.` }}
+                        </Button>
+                        <Button v-else-if="sameOf(o, i)" as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-open-ours">
+                          <NuxtLink :to="`/admin/products/${sameOf(o, i)!.id}`">
+                            Открыть товар
+                          </NuxtLink>
+                        </Button>
+                        <Button v-else as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-to-site">
+                          <NuxtLink :to="{ path: '/admin/products/new', query: { offer: o.id, item: i } }">
+                            На сайт
+                          </NuxtLink>
+                        </Button>
+                      </template>
                       <Button v-if="picks[pickKey(o, i)]" size="sm" data-testid="offer-order-remove" @click="removePick(pickKey(o, i))">
                         <Check class="h-4 w-4" /> В заказе
                       </Button>
@@ -878,16 +940,26 @@ async function downloadOrder() {
 
                 <!-- Разбор: «На сайт» и «В заказ» — первого товара или всего поста, если не прочитан -->
                 <div v-if="o.status === 'new'" class="flex flex-col gap-2">
-                  <div class="flex gap-2" :data-testid="o.items?.length ? undefined : 'offer-order-post'">
-                    <Button as-child class="min-w-0 flex-1" data-testid="offer-to-site">
+                  <!-- «Дозаказать N шт.» и «Открыть товар» длиннее «На сайт»: в узкой карточке (1366 — ~254 px)
+                       не сжимаются, а уводят «В заказ» строкой ниже (2.12.2026) -->
+                  <div class="flex flex-wrap gap-2" :data-testid="o.items?.length ? undefined : 'offer-order-post'">
+                    <Button v-if="reorderable(o, 0)" class="flex-[1_0_auto]" :disabled="reordering.has(o.id)" data-testid="offer-reorder" @click="reorder(o, 0)">
+                      <PackagePlus class="h-4 w-4" /> {{ reordering.has(o.id) ? 'Дозаказываю…' : `Дозаказать ${reorderQty(o, 0)} шт.` }}
+                    </Button>
+                    <Button v-else-if="sameOf(o, 0)" as-child variant="outline" class="flex-[1_0_auto]" data-testid="offer-open-ours">
+                      <NuxtLink :to="`/admin/products/${sameOf(o, 0)!.id}`">
+                        Открыть товар
+                      </NuxtLink>
+                    </Button>
+                    <Button v-else as-child class="min-w-0 flex-1" data-testid="offer-to-site">
                       <NuxtLink :to="{ path: '/admin/products/new', query: o.items && o.items.length > 1 ? { offer: o.id, item: 0 } : { offer: o.id } }">
                         На сайт
                       </NuxtLink>
                     </Button>
-                    <Button v-if="picks[pickKey(o, o.items?.length ? 0 : null)]" data-testid="offer-order-remove" @click="removePick(pickKey(o, o.items?.length ? 0 : null))">
+                    <Button v-if="picks[pickKey(o, o.items?.length ? 0 : null)]" :class="{ 'flex-[1_0_auto]': sameOf(o, 0) }" data-testid="offer-order-remove" @click="removePick(pickKey(o, o.items?.length ? 0 : null))">
                       <Check class="h-4 w-4" /> В заказе
                     </Button>
-                    <Button v-else variant="outline" data-testid="offer-order-add" @click="addPick(o, o.items?.length ? 0 : null)">
+                    <Button v-else variant="outline" :class="{ 'flex-[1_0_auto]': sameOf(o, 0) }" data-testid="offer-order-add" @click="addPick(o, o.items?.length ? 0 : null)">
                       <ShoppingCart class="h-4 w-4" /> В заказ
                     </Button>
                   </div>
@@ -927,6 +999,7 @@ async function downloadOrder() {
                     <a :href="o.postUrl" target="_blank" rel="noopener" class="text-primary hover:underline">пост</a>
                   </span>
                   <KaspiLine v-if="page.kaspi" :summary="kaspiOf(o, 0)" :to="kaspiTo(o, 0)" :hit="kaspiHit(o, 0)" />
+                  <OfferStockLine v-if="o.items?.[0]?.ours?.length" :ours="o.items[0].ours" compact />
                 </div>
                 <div class="flex w-24 shrink-0 flex-col gap-0.5">
                   <template v-if="o.items?.[0]?.price != null">
