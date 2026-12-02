@@ -379,7 +379,7 @@ const aiServer = http.createServer((req, res) => {
     if (typeof body.system === 'string' && body.system.startsWith('Ты помогаешь закупщику')) {
       const text = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
       const list = JSON.parse(text.slice(text.indexOf('[')))
-      ai.queries.push({ model: body.model, format: body.output_config?.format?.type, items: list.length, images: JSON.stringify(body.messages).includes('"image"') })
+      ai.queries.push({ model: body.model, format: body.output_config?.format?.type, items: list.length, images: JSON.stringify(body.messages).includes('"image"'), typeFirst: body.system.includes('Первый запрос — как такой товар называют в магазине') })
       const items = list.map(it => ({ id: it.id, queries: [`${it.name} точно`, `${it.name} купить`, 'кукла'] }))
       return send(200, { id: `msg_q_${ai.queries.length}`, type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify({ items }) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 800, output_tokens: 400 } })
     }
@@ -863,7 +863,8 @@ try {
   // Доли спроса «Спрос в Google» — на странице и расчётом в базе, независимо от сервера
   const coverOnPage = page => page.locator('[data-testid=offers-narrow]').evaluate(el => Object.fromEntries(['exact', 'approx', 'none', 'waiting'].map(k => [k, Number((el.querySelector(`[data-cover=${k}]`)?.textContent ?? '').replace(/\D/g, '') || Number.NaN)])))
   const coverInDb = () => JSON.parse(psql(`WITH items AS (
-    SELECT CASE WHEN jsonb_typeof(o.search_queries -> i.n) = 'array' THEN o.search_queries -> i.n ELSE '[]' END AS exact,
+    SELECT CASE WHEN jsonb_typeof(o.search_queries -> i.n) = 'array'
+                THEN (SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(o.search_queries -> i.n) x WHERE jsonb_typeof(x) = 'string') ELSE '[]' END AS exact,
            CASE WHEN o.demand_guess -> 0 ->> 'v' = '2' THEN o.demand_guess -> i.n ->> 'query' END AS guess,
            o.search_queries IS NULL OR coalesce(o.demand_guess -> 0 ->> 'v', '') <> '2' AS undone
     FROM public.supplier_offers o
@@ -1350,8 +1351,8 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // Запросы подобраны сами после сбора и «Прочитать»: текстом, без фото, пачками
   const ownQueries = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.search_queries IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.search_queries FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const q0 = ownQueries()
-  check(q0.with > 0 && q0.with >= q0.read && ai.queries.length > 0 && ai.queries.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40), `запросы подобраны у прочитанных: ${q0.with} из ${q0.read}, запросов к модели ${ai.queries.length}, без фото, по схеме`)
-  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']]), `фразы по товарам поста, в их порядке, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
+  check(q0.with > 0 && q0.with >= q0.read && ai.queries.length > 0 && ai.queries.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40 && r.typeFirst), `запросы подобраны у прочитанных: ${q0.with} из ${q0.read}, запросов к модели ${ai.queries.length}, без фото, по схеме, первая фраза — сам товар`)
+  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']].map(l => [{ v: 2 }, ...l])), `фразы по товарам поста, в их порядке, с пометкой правила первой, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
   // Разбор ИИ (22.11.2026) — тоже сам после сбора: текстом, со списком тем, пачками
   const ownGuess = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.demand_guess IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.demand_guess FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const g0 = ownGuess()
@@ -1489,6 +1490,53 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '400 /api/admin/supplier-offers/demand'))
   psql(`DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   check(resend.status === 400 && resend.json?.message?.startsWith('Проверять нечего') && sent.length === dfs.requests.filter(r => r.url.endsWith('/live')).length, `повторно — «проверять нечего», в DataForSEO не ходили: ${resend.status}`)
+
+  console.log('\n== запросы по новому правилу (2.12.2026): первым — сам товар, подобранное прежде — заново, один раз')
+  // Владелец: «он слишком узко ищет и поэтому цифр нет». Подобранное прежним правилом — без пометки
+  // {"v": 2}: на бою так у всех постов до выкатки и у подобранного старой вкладкой после неё.
+  // Прежние фразы остаются как есть (DataForSEO их уже проверял), впереди — новая первая: сам товар
+  const offer23 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1023';`, { c: openId })
+  const q23 = () => JSON.parse(psql(`SELECT search_queries::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 }))
+  const q23Saved = psql(`SELECT search_queries::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 })
+  const q23At = psql(`SELECT queries_at::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 })
+  psql(`UPDATE public.supplier_offers SET search_queries = :'q'::jsonb WHERE id = :'o';`, { o: offer23, q: JSON.stringify([['игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'], ['набор b 2 узко'], [], ['набор b 4 точно']]) })
+  psql(`INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('игрушка po 1023 узко с проекцией', 40), ('набор b 2 узко', NULL);`)
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  await reload(page)
+  const dueText = sp(await page.locator('[data-testid=offers-narrow-state]').textContent())
+  const dueButton = await page.locator('[data-testid=offers-queries]').count()
+  if (SHOTS)
+    await page.locator('[data-testid=offers-narrow]').screenshot({ path: `${SHOTS}/channels-repick-1366.png` })
+  const askedBefore = ai.queries.length
+  await noToasts(page)
+  const repickListed = listed(page)
+  await page.locator('[data-testid=offers-queries]').click()
+  const repickToast = toastWith(page, 'Запросы покупателей подобраны').last()
+  await repickToast.waitFor({ timeout: 60000 })
+  await repickListed
+  await painted(page)
+  const repickText = sp(await repickToast.textContent())
+  const repickAsked = ai.queries.slice(askedBefore)
+  check(dueText === 'Ждут подбора запросов: 1 товар.' && dueButton === 1 && repickText === 'Запросы покупателей подобраны: 1 товар' && repickAsked.length === 1 && repickAsked[0].items === 4 && repickAsked[0].typeFirst, `подобранное прежним правилом — «${dueText}», кнопка ${dueButton}; одним запросом к модели по новому правилу: ${JSON.stringify(repickAsked)}; «${repickText}»`)
+  const q23After = q23()
+  check(JSON.stringify(q23After) === JSON.stringify([
+    [{ v: 2 }, 'игрушка po 1023 точно', 'игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'],
+    [{ v: 2 }, 'набор b 2 точно', 'набор b 2 узко'],
+    [{ v: 2 }, 'набор b 3 точно', 'набор b 3 купить'],
+    [{ v: 2 }, 'набор b 4 точно'],
+  ]), `пометка первой, впереди прежних — новая первая фраза, прежние как были; у товара без прежних фраз — все новые; повторов нет: ${JSON.stringify(q23After)}`)
+  const card23 = sp(await page.locator('[data-testid=offer-card]', { hasText: 'PO-1023' }).locator('[data-testid=offer-narrow]').innerText())
+  const coverRepick = await coverOnPage(page)
+  const coverRepickDb = coverInDb()
+  check(card23.includes('игрушка po 1023 узко с проекцией') && card23.includes('игрушка po 1023 точно') && !/object|\{|\bv\b/.test(card23) && JSON.stringify(coverRepick) === JSON.stringify(coverRepickDb), `на карточке — новая и прежняя фразы, пометки не видно: «${card23}»; доли как в базе: ${JSON.stringify(coverRepick)} (в базе ${JSON.stringify(coverRepickDb)})`)
+  // Один раз: подобранное по новому правилу второй раз не берётся — ни кнопкой, ни сервером
+  const again = await api('/api/admin/supplier-offers/queries', adminToken, {})
+  check(await page.locator('[data-testid=offers-narrow-state]').count() === 0 && await page.locator('[data-testid=offers-queries]').count() === 0 && again.status === 200 && again.json?.done === 0 && again.json?.left === 0 && ai.queries.length === askedBefore + 1, `второй раз не подбирается: «Ждут подбора» и кнопки нет, сервер — ${JSON.stringify(again.json)}, к модели не ходили`)
+  psql(`UPDATE public.supplier_offers SET search_queries = :'q'::jsonb, queries_at = :'t'::timestamptz WHERE id = :'o';`, { o: offer23, q: q23Saved, t: q23At })
+  psql(`DELETE FROM public.market_demand_keywords WHERE keyword IN ('игрушка po 1023 узко с проекцией', 'набор b 2 узко');`)
+  await reload(page)
+  // Дальше «На сайт» сразу уходит со страницы — недогруженный запрос профиля оборвался бы: «Failed to fetch» в консоли
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
 
   console.log('\n== «На сайт»')
   const offerIdOf = m => psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND message_id = ${m};`, { c: openId })

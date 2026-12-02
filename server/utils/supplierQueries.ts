@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { parseQueriesReply } from '~/utils/offerQueries'
+import { markedQueries, parseQueriesReply, QUERIES_DUE_FILTER, queryLists } from '~/utils/offerQueries'
 import { aiStubBase } from './aiProviders'
 import { readFailure, visionModel } from './supplierVision'
 
@@ -14,6 +14,11 @@ import { readFailure, visionModel } from './supplierVision'
  * цен проверено стендом 5.11, его промпт не трогаем; заодно подбор работает
  * и для уже прочитанных товаров. Без фото — дёшево: на Claude Haiku 5.5
  * ≈ $0,002 за пачку из 40 товаров.
+ *
+ * 2 декабря 2026 — первая фраза теперь сам товар, как его называют в магазине
+ * («модель солнечной системы», а не «модель солнечной системы с проекцией»):
+ * владелец — «он слишком узко ищет и поэтому цифр нет». Подобранное прежде
+ * подбирается заново, один раз (QUERIES_RULE в utils/offerQueries.ts).
  */
 
 const loadCore = () => import('../../supabase/functions/_shared/supplierVisionCore')
@@ -45,11 +50,13 @@ const QUERIES_SCHEMA = {
 } as const
 
 export const QUERIES_PROMPT = `Ты помогаешь закупщику магазина детских игрушек в Казахстане понять, ищут ли покупатели конкретный товар.
-Для каждого товара из списка напиши 2–3 поисковых запроса в Google на русском, которыми покупатель ищет именно этот товар.
+Для каждого товара из списка напиши 2–3 поисковых запроса в Google на русском, которыми покупатель ищет этот товар.
+
+Первый запрос — как такой товар называют в магазине: что это за вещь, обычно 2 слова строчными, предлоги не в счёт («машинка трансформер», «тесто для лепки», «детский ночник», «набор доктора»). Особенности — цвет, размер, число деталей, что товар умеет — в первый запрос не пиши: с ними почти не ищут, и Google не даёт цифр. «Модель солнечной системы с проекцией» и «модель солнечной системы вращается» — это «модель солнечной системы». Но и не шире самой вещи: не «солнечная система», не «кукла», не «игрушка», не «детская машинка» — так ищут не этот товар. Третье слово — только если без него это другая вещь, как «модель» у солнечной системы. Известный бренд или персонаж товара — тоже в первый запрос: «кукла барби», «фигурка человек паук».
+
+Второй и третий запросы — уже: тип товара и то, что его выделяет: бренд, персонаж, серия, профессия куклы, главная особенность, 3–4 слова («кукла барби ветеринар», «машинка на пульте перевертыш», «щенячий патруль набор машинок»).
 
 Правила:
-- Запрос — 2–5 слов строчными: тип товара + то, что его выделяет: бренд, персонаж, серия, профессия куклы, размер, главная особенность («кукла барби ветеринар», «машинка на пульте перевертыш», «щенячий патруль набор машинок»).
-- Не пиши общих запросов из одного-двух слов, которые подходят к любому товару своего типа: «кукла», «игрушка», «детская машинка».
 - Известные бренды и персонажей пиши так, как их ищут по-русски: «барби», «хот вилс», «щенячий патруль», «лабубу», «человек паук».
 - Малоизвестную марку поставщика («Q.joele», «Bilina», «Fashion Girl», «Amra Toys») в запрос не ставь — опиши суть товара: «кукла с гардеробом», «кукла доктор с набором».
 - Без цен, артикулов, количества штук, кавычек и знаков препинания.
@@ -60,6 +67,8 @@ interface Job {
   /** Товаров в посте; фразы ложатся в том же порядке */
   count: number
   items: { id: string, name: string, brand: string | null, age: string | null }[]
+  /** Фразы, подобранные по прежнему правилу (без пометки); null — не подбирались */
+  old: string[][] | null
 }
 
 type Ask = (user: string) => Promise<{ raw: string, input: number, output: number }>
@@ -165,19 +174,22 @@ export interface QueriesOutcome {
 }
 
 /**
- * Подобрать запросы новым прочитанным товарам, у которых их ещё нет: до
- * OFFERS_PER_PASS постов за раз, по ITEMS_PER_CALL товаров в запросе к модели.
- * Модель не ответила на товар — у него пустой список: второй раз его не берём
- * (иначе вставал бы первым в каждом проходе).
+ * Подобрать запросы новым прочитанным товарам, у которых их ещё нет или они
+ * подобраны по прежнему правилу (QUERIES_DUE_FILTER): до OFFERS_PER_PASS
+ * постов за раз, по ITEMS_PER_CALL товаров в запросе к модели. Модель не
+ * ответила на товар — у него список с одной пометкой: второй раз его не берём
+ * (иначе вставал бы первым в каждом проходе). Пост без товаров не берём
+ * вовсе — подбирать нечего. У подобранного прежде прежние фразы остаются,
+ * впереди встаёт новая первая (markedQueries).
  */
 export async function fillOfferQueries(db: SupabaseClient): Promise<QueriesOutcome> {
   const since = new Date(Date.now() - OFFER_DAYS * 86_400_000).toISOString()
   const { data, error } = await db.from('supplier_offers')
-    .select('id, read_items')
+    .select('id, read_items, search_queries')
     .eq('status', 'new')
     .gte('posted_at', since)
-    .not('read_items', 'is', null)
-    .is('search_queries', null)
+    .not('read_items->0', 'is', null)
+    .or(QUERIES_DUE_FILTER)
     .order('posted_at', { ascending: false })
     .limit(OFFERS_PER_PASS + 1)
   if (error) {
@@ -200,6 +212,7 @@ export async function fillOfferQueries(db: SupabaseClient): Promise<QueriesOutco
       offerId: r.id,
       count: items.length,
       items: items.map((it, i) => ({ id: `${n}.${i}`, name: str(it.name) ?? '', brand: str(it.brand), age: str(it.age) })).filter(it => it.name),
+      old: queryLists(r.search_queries),
     }
   })
   const found = new Map<string, string[]>()
@@ -227,7 +240,7 @@ export async function fillOfferQueries(db: SupabaseClient): Promise<QueriesOutco
     const answered = job.items.length === 0 || job.items.some(it => found.has(it.id))
     if (!answered)
       continue
-    const queries = Array.from({ length: job.count }, (_, i) => found.get(`${n}.${i}`) ?? [])
+    const queries = Array.from({ length: job.count }, (_, i) => markedQueries(found.get(`${n}.${i}`) ?? [], job.old?.[i] ?? null))
     const { error: saveError } = await db.from('supplier_offers').update({ search_queries: queries, queries_at: now }).eq('id', job.offerId)
     if (saveError)
       console.error('[supplier-queries] запросы не записались', job.offerId, saveError.message)

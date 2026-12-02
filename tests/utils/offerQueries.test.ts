@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { filterByDemand } from '@/utils/offerDemand'
-import { demandCoverage, narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
+import { demandCoverage, markedQueries, narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply, QUERIES_MARK, queryLists } from '@/utils/offerQueries'
 
 /** Точный спрос у товаров поставщиков (18.11.2026): «работает слишком широко, типа по запросу «куклы»». */
 
@@ -123,5 +123,42 @@ describe('demandCoverage', () => {
     const c = demandCoverage(posts, volumes, guessVolumes, true)
     expect(c).toEqual({ exact: 1, approx: 0, none: 2, waiting: 0 })
     expect(c.exact + c.approx + c.none + c.waiting).toBe(3)
+  })
+})
+
+/**
+ * Правило подбора 2.12.2026 — первая фраза сам товар («модель солнечной
+ * системы»): владелец — «он слишком узко ищет и поэтому цифр нет». Пометка
+ * правила лежит первой в списке фраз товара и фразой не считается.
+ */
+describe('пометка правила в списке фраз', () => {
+  it('queryLists: по товару только строки — пометка мимо; не список — null', () => {
+    expect(queryLists([[{ v: 2 }, 'модель солнечной системы', 'модель солнечной системы вращается'], ['кукла барби'], 'не список', [5, null]]))
+      .toEqual([['модель солнечной системы', 'модель солнечной системы вращается'], ['кукла барби'], [], []])
+    expect(queryLists(null)).toBeNull()
+    expect(queryLists({ v: 2 })).toBeNull()
+  })
+
+  it('markedQueries: пометка первой; подобранное прежде — новая первая фраза впереди прежних, без повторов', () => {
+    const fresh = ['модель солнечной системы', 'модель солнечной системы с проекцией', 'проектор звездного неба планеты']
+    expect(markedQueries(fresh)).toEqual([QUERIES_MARK, ...fresh])
+    // Прежние фразы DataForSEO уже проверял — новые уточнённые на проверку второй раз не идут
+    expect(markedQueries(fresh, ['модель солнечной системы с проекцией', 'солнечная система проектор для детей']))
+      .toEqual([QUERIES_MARK, 'модель солнечной системы', 'модель солнечной системы с проекцией', 'солнечная система проектор для детей'])
+    expect(markedQueries(fresh, ['модель солнечной системы'])).toEqual([QUERIES_MARK, 'модель солнечной системы'])
+    // Прежде модель на товар не ответила — фраз не было: берутся все новые
+    expect(markedQueries(fresh, [])).toEqual([QUERIES_MARK, ...fresh])
+    // Модель не ответила и сейчас — одна пометка: второй раз товар не берём
+    expect(markedQueries([])).toEqual([{ v: 2 }])
+    expect(markedQueries([], ['кукла барби доктор'])).toEqual([{ v: 2 }, 'кукла барби доктор'])
+    expect(JSON.stringify(markedQueries(['кукла барби']))).toBe('[{"v":2},"кукла барби"]')
+  })
+
+  it('пометка не мешает точному спросу и долям', () => {
+    const lists = queryLists(JSON.parse('[[{"v": 2}, "модель солнечной системы", "модель солнечной системы с проекцией"]]'))
+    const volumes = { 'модель солнечной системы': 90, 'модель солнечной системы с проекцией': null }
+    expect(offerNarrow(lists, volumes)).toMatchObject({ phrase: 'модель солнечной системы', volume: 90, checked: true })
+    expect(offerNarrow(lists, volumes)?.phrases.map(p => p.phrase)).toEqual(['модель солнечной системы', 'модель солнечной системы с проекцией'])
+    expect(demandCoverage([{ items: 1, queries: lists, guess: null }], volumes, {}, false)).toEqual({ exact: 1, approx: 0, none: 0, waiting: 0 })
   })
 })

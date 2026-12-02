@@ -305,7 +305,7 @@ const demandBusy = computed(() => props.querying !== null || asking.value)
         <!-- Пробелы между соседними фразами Vue выкидывает при сборке — отступ стилем -->
         <p v-if="!demandBusy && (narrow.withoutQueries || narrow.withoutGuess || narrow.unchecked || narrow.last?.status === 'failed')" class="text-xs text-muted-foreground">
           <span class="[&>span+span]:ml-1">
-            <span v-if="narrow.withoutQueries" data-testid="offers-narrow-state">Без запросов: {{ count(narrow.withoutQueries, 'товар', 'товара', 'товаров') }}.</span>
+            <span v-if="narrow.withoutQueries" data-testid="offers-narrow-state">Ждут подбора запросов: {{ count(narrow.withoutQueries, 'товар', 'товара', 'товаров') }}.</span>
             <span v-if="narrow.withoutGuess" data-testid="offers-guess-state">Не разобрано ИИ: {{ count(narrow.withoutGuess, 'товар', 'товара', 'товаров') }}.</span>
             <span v-if="narrow.unchecked" data-testid="offers-narrow-unchecked">Не проверено: {{ count(narrow.unchecked, 'запрос', 'запроса', 'запросов') }}.</span>
             <span v-if="narrow.last?.status === 'failed'" class="text-destructive" data-testid="offers-narrow-error">Последняя проверка: {{ narrow.last.error }}</span>

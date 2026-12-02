@@ -12,7 +12,7 @@ import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { savedOfferTexts } from '~/utils/aiWriter'
 import { GUESS_DUE_FILTER, guessesOf, guessIsCurrent } from '~/utils/offerGuess'
-import { demandCoverage } from '~/utils/offerQueries'
+import { demandCoverage, QUERIES_DUE_FILTER, queryLists } from '~/utils/offerQueries'
 import { stockIndex, stockMatchesFor } from '~/utils/offerStock'
 import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
@@ -156,19 +156,12 @@ async function coverageOf(db: SupabaseClient, since: string, main: { rows: Cover
     return null
   }
   const posts = main.rows.map((r): CoveragePost => {
-    const queries = queriesOf(r.search_queries)
+    const queries = queryLists(r.search_queries)
     // Разбор по прежнему правилу — ждёт нового (GUESS_DUE_FILTER), его запрос не в счёт
     const guess = guessOn && guessIsCurrent(r.demand_guess) ? (guessesOf(r.demand_guess) ?? []).map(g => g?.query ?? null) : null
     return { items: queries?.length ?? guess?.length ?? bare.get(r.id) ?? 0, queries, guess }
   })
   return demandCoverage(posts, volumes, guessVolumes, guessOn)
-}
-
-/** Фразы товаров поста из базы: массив массивов строк, иначе null */
-function queriesOf(raw: unknown): string[][] | null {
-  if (!Array.isArray(raw))
-    return null
-  return raw.map(list => Array.isArray(list) ? list.filter((q): q is string => typeof q === 'string') : [])
 }
 
 /** Миграции 20261104160000 (или 20261105120000 — чтения ИИ) ещё нет: таблицы, функции или колонки. Запись на PostgREST 12 — пустая ошибка (pgrstErrors.ts) */
@@ -251,7 +244,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     .order('posted_at', { ascending: false })
     .limit(LIST_LIMIT)
   const postsSince = new Date(Date.now() - POSTS_DAYS * DAY_MS).toISOString()
-  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, readTotal, recent, covered, stock] = await Promise.all([
+  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, queriesDue, readTotal, recent, covered, stock] = await Promise.all([
     db.from('supplier_channels').select('id, title, invite_hash, collected_at, supplier_id, suppliers(name)').order('created_at'),
     listOffers(`${OFFER_COLUMNS}, ${READ_COLUMNS}, ${QUERY_COLUMNS}, ${GUESS_COLUMNS}`),
     db.rpc('supplier_offers_summary'),
@@ -269,6 +262,14 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       .gte('posted_at', since)
       .not('read_items->0', 'is', null)
       .or(GUESS_DUE_FILTER),
+    // «Ждут подбора запросов» — и подобранные по прежнему правилу (2.12.2026): их ИИ подберёт заново.
+    // without_queries из supplier_offer_demand() считает только товары без запросов
+    db.from('supplier_offers')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'new')
+      .gte('posted_at', since)
+      .not('read_items->0', 'is', null)
+      .or(QUERIES_DUE_FILTER),
     // «N из M распознано»: новые с фото, как в supplier_offers_read_summary()
     db.from('supplier_offers')
       .select('id', { count: 'exact', head: true })
@@ -336,7 +337,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     coverage,
     volumes: n.volumes ?? {},
     unchecked: n.unchecked,
-    withoutQueries: n.without_queries,
+    withoutQueries: (queriesDue.error ? null : queriesDue.count) ?? n.without_queries,
     guessVolumes: n.guess_volumes ?? {},
     withoutGuess: guessInstalled ? (guessDue.error ? null : guessDue.count) ?? n.without_guess ?? null : null,
     pending: n.pending,
@@ -383,7 +384,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       statusAt: o.status_at,
       items: withOurs(items(o.read_items), stock, supplierOf.get(o.channel_id) ?? null),
       readError: o.read_error ?? null,
-      queries: queriesOf(o.search_queries),
+      queries: queryLists(o.search_queries),
       guess: guessesOf(o.demand_guess),
     })),
   }
