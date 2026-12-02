@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { KaspiCandidate, KaspiFields, KaspiSnapshot, KaspiSnapshotInput, KaspiSource, KaspiSummary } from '~/utils/kaspiSnapshot'
 import { matchCandidate, rankTop } from '~/utils/kaspiMatch'
 import { kaspiSummaries, offerKaspiKey, parseKaspiReadReply } from '~/utils/kaspiSnapshot'
-import { offerNarrow } from '~/utils/offerQueries'
+import { offerNarrow, queryLists } from '~/utils/offerQueries'
 import { aiStubBase } from './aiProviders'
 import { pgrstTableNotFound } from './pgrstErrors'
 import { supplierOfferPhoto } from './supplierOffers'
@@ -257,7 +257,7 @@ export async function kaspiBoard(db: SupabaseClient): Promise<{ queue: KaspiBoar
 
   const items = rows.flatMap((r) => {
     const read = Array.isArray(r.read_items) ? r.read_items as Record<string, unknown>[] : []
-    const queries = Array.isArray(r.search_queries) ? r.search_queries as string[][] : null
+    const queries = queryLists(r.search_queries)
     return read.map((it, i) => {
       const narrow = queries ? offerNarrow(queries, volumes, i) : null
       const key = offerKaspiKey(r.id, i)
