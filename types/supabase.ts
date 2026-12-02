@@ -4356,6 +4356,19 @@ export interface Database {
         Args: { p_limit?: number, p_query: string }
         Returns: Json
       }
+      search_console_key_delete: { Args: never, Returns: undefined }
+      search_console_key_get: { Args: never, Returns: Json }
+      search_console_key_set: {
+        Args: { p_admin: string, p_email: string, p_private_key: string }
+        Returns: undefined
+      }
+      search_console_key_status: {
+        Args: never
+        Returns: {
+          client_email: string
+          updated_at: string
+        }[]
+      }
       search_brands: {
         Args: { p_limit?: number, p_query: string }
         Returns: {
