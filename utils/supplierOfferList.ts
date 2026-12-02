@@ -1,5 +1,6 @@
 import type { SavedOfferProduct } from './aiWriter'
 import type { OfferGuess } from './offerGuess'
+import type { StockMatch } from './offerStock'
 import type { OrderSheetLine } from './orderSheet'
 
 /**
@@ -54,6 +55,12 @@ export interface OfferItem {
    * сервер старой сборки.
    */
   variants?: string[]
+  /**
+   * Наши товары с тем же или похожим артикулом (2.12.2026, utils/offerStock.ts):
+   * «Есть у нас» на карточке и в форме «На сайт». Нет поля — совпадений нет
+   * или сервер старой сборки.
+   */
+  ours?: StockMatch[]
 }
 
 export interface Offer {

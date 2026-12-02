@@ -539,8 +539,8 @@ COMMIT;
 `, { admin: adminId })
 }
 
-// Товары сайта, созданные «На сайт», и их фото в product-images
-const PROBE_PRODUCTS = `((sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')) OR (sku LIKE 'PO-1025-%' AND name LIKE 'Игрушка PO-1025, %'))`
+// Товары сайта, созданные «На сайт», и их фото в product-images; «Есть у нас» (2.12.2026) — наши товары с артикулами постов
+const PROBE_PRODUCTS = `((sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')) OR (sku LIKE 'PO-1025-%' AND name LIKE 'Игрушка PO-1025, %') OR (name LIKE 'Проверка есть у нас PO-10__' OR name = 'Проверка похожий PO-1018/B'))`
 async function removeProbeProducts() {
   const ids = psql(`SELECT coalesce(string_agg(id::text, ','), '') FROM public.products WHERE ${PROBE_PRODUCTS};`).split(',').filter(Boolean)
   for (const id of ids) {
@@ -1505,7 +1505,8 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   ai.hold = new Promise(r => ai.release = r)
   const form = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1014)}`, false)
   await form.locator('[data-testid=draft-duplicate]').waitFor({ timeout: 30000 })
-  check(sp(await form.locator('[data-testid=draft-duplicate]').textContent()).startsWith('Артикул PO-1014 уже есть на сайте: «Проверка дубля».') && await form.locator(`[data-testid=draft-duplicate] a[href="/admin/products/${dupId}"]`).count() === 1, 'артикул уже на сайте — предупреждение и ссылка на товар')
+  // С 2.12.2026 — та же сверка, что «Есть у нас» на карточке поставщика, с остатком
+  check(sp(await form.locator('[data-testid=draft-duplicate]').textContent()) === 'Этот товар уже есть у нас: «Проверка дубля», арт. PO-1014, на складе нет. Второй карточкой его заводить не нужно. Открыть товар' && await form.locator(`[data-testid=draft-duplicate] a[href="/admin/products/${dupId}"]`).count() === 1, 'артикул уже на сайте — предупреждение с остатком и ссылка на товар')
   check(await form.locator('#cost_price').inputValue() === '2500', `цена с фото — тоже в закупочную: ${await form.locator('#cost_price').inputValue()}`)
   // ИИ — только по кнопке (26.11.2026): «будут ситуации, когда я не захочу добавлять такой товар, а токены были уже потрачены»
   const start14 = form.locator('[data-testid=ai-writer-start]')
@@ -1793,6 +1794,10 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   // Второй раз те же варианты — ни одного: адрес и артикул «красного» уже заняты
   const again25 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1025)}`, false)
   await again25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  // «Есть у нас» (2.12.2026): заведённые варианты — «похожие» на артикул поста: PO-1025 ↔ PO-1025-жёлтый
+  const similar25 = await textOf(again25.locator('[data-testid=draft-similar]'))
+  const similar25Id = (await again25.locator('[data-testid=draft-similar] a').getAttribute('href').catch(() => ''))?.split('/').pop() ?? ''
+  check(similar25.startsWith('Похожий товар у нас: «Игрушка PO-1025, жёлтый», арт. PO-1025-жёлтый, на складе нет.') && /^[0-9a-f-]{36}$/.test(similar25Id) && psql(`SELECT sku FROM public.products WHERE id = :'p';`, { p: similar25Id }) === 'PO-1025-жёлтый', `повтор поста с вариантами — «Похожий товар у нас» со ссылкой на вариант: ${similar25}`)
   await again25.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
   await again25.locator('#price').fill('2490')
   await again25.getByRole('button', { name: 'Завести 3 варианта' }).click()
@@ -1802,6 +1807,173 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   await again25.context().close()
 
   await page.unroute('**/api/seo/notify-indexing')
+
+  // «Есть у нас» (2.12.2026). Владелец: «бывает такое что такой товар уже есть на складе основном — как он будет
+  // добавляться, и почему в товарах от поставщиков нет прописи, что на складе такой товар есть». Тот же артикул —
+  // «Дозаказать»: в заказ поставщику ложится наш товар, второй карточки нет
+  console.log('\n== «Есть у нас»: товар поставщика уже на складе — «Дозаказать»')
+  const supplierClosedId = psql(`SELECT id FROM public.suppliers WHERE name = '${SUPPLIER_CLOSED}';`)
+  const insertOurs = (name, sku, stock, supplier) => psql(`INSERT INTO public.products (name, slug, price, sku, stock_quantity, restock_quantity, supplier_id) VALUES (:'n', :'s', 100, :'k', ${stock}, 4, ${supplier ? `'${supplier}'` : 'NULL'}) RETURNING id;`, { n: name, s: `probe-offer-ours-${stock}-${stamp}`, k: sku }).split('\n')[0]
+  const ours16 = insertOurs('Проверка есть у нас PO-1016', 'PO-1016', 7, supplierOpenId)
+  // Артикул записан иначе — тот же товар; поставщик у него другой: дозаказ ушёл бы не тому
+  const ours21 = insertOurs('Проверка есть у нас PO-1021', 'po 1021', 2, supplierClosedId)
+  // Хвост варианта — «похожий»: «На сайт» остаётся, решает человек
+  const ours18 = insertOurs('Проверка похожий PO-1018/B', 'PO-1018/B', 3, supplierOpenId)
+  const openDraft = () => JSON.parse(psql(`SELECT coalesce((SELECT json_build_object('number', o.number, 'positions', (SELECT count(*) FROM public.supplier_order_items i WHERE i.order_id = o.id)) FROM public.supplier_orders o WHERE o.supplier_id = :'s' AND o.status = 'draft'), 'null');`, { s: supplierOpenId }))
+  const itemOf = id => JSON.parse(psql(`SELECT coalesce((SELECT json_build_object('qty', i.quantity, 'number', o.number, 'show', i.show_on_receipt) FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = :'p' AND o.status = 'draft'), 'null');`, { p: id }))
+  const offerStatus = m => psql(`SELECT status FROM public.supplier_offers WHERE id = :'o';`, { o: offerIdOf(m) })
+  // Описание тоста режется до двух строк (toast.css): hasText видит и срезанное — мерить высоту
+  const clamped = toastLocator => toastLocator.locator('[data-description]').evaluate(d => d.scrollHeight > d.clientHeight + 1).catch(() => true)
+  // Заголовок и описание — по отдельности: textContent тоста склеивает их без пробела
+  const toastParts = async toastLocator => ({ title: await textOf(toastLocator.locator('[data-title]')), desc: await textOf(toastLocator.locator('[data-description]')) })
+
+  const ourPage = await newPage({ width: 1366, height: 900 })
+  const ourCard = article => ourPage.locator('[data-testid=offer-card]', { hasText: article })
+  const oursOf = article => ourCard(article).evaluate((el) => {
+    const t = s => el.querySelector(`[data-testid=${s}]`)?.textContent.replace(/\s+/g, ' ').trim() ?? null
+    return {
+      kind: el.querySelector('[data-testid=offer-ours]')?.dataset.kind ?? null,
+      title: t('offer-ours-title'),
+      link: t('offer-ours-link'),
+      href: el.querySelector('[data-testid=offer-ours-link]')?.getAttribute('href') ?? null,
+      supplier: t('offer-ours-supplier'),
+      ordered: t('offer-ours-ordered'),
+      reorder: t('offer-reorder'),
+      open: el.querySelector('[data-testid=offer-open-ours]')?.getAttribute('href') ?? null,
+      toSite: el.querySelectorAll('[data-testid=offer-to-site]').length,
+    }
+  })
+  const o16 = await oursOf('PO-1016')
+  check(o16.kind === 'same' && o16.title === 'Есть у нас · на складе 7 шт.' && o16.link === '«Проверка есть у нас PO-1016»' && o16.href === `/admin/products/${ours16}` && !o16.supplier && !o16.ordered, `тот же артикул — «Есть у нас», остаток и ссылка на наш товар: ${JSON.stringify(o16)}`)
+  check(o16.reorder === 'Дозаказать 4 шт.' && !o16.toSite, `вместо «На сайт» — «Дозаказать» по «Дозаказать (шт)» товара: «${o16.reorder}», «На сайт» — ${o16.toSite}`)
+  const o14 = await oursOf('PO-1014')
+  check(o14.kind === 'same' && o14.title === 'Есть у нас · на складе нет' && o14.link === '«Проверка дубля»' && o14.reorder === 'Дозаказать 5 шт.' && !o14.toSite && !o14.supplier, `у нашего товара поставщик не указан — тоже «Дозаказать»; остатка нет: ${JSON.stringify(o14)}`)
+  const o21 = await oursOf('PO-1021')
+  check(o21.kind === 'same' && o21.title === 'Есть у нас · на складе 2 шт.' && o21.supplier === `Поставщик у нас — «${SUPPLIER_CLOSED}»` && o21.open === `/admin/products/${ours21}` && !o21.reorder && !o21.toSite, `артикул записан иначе («po 1021») — тот же товар; поставщик другой — «Открыть товар», не «Дозаказать»: ${JSON.stringify(o21)}`)
+  const o18 = await oursOf('PO-1018')
+  check(o18.kind === 'similar' && o18.title === 'Похожий у нас · на складе 3 шт.' && o18.link === '«Проверка похожий PO-1018/B», арт. PO-1018/B' && o18.toSite === 1 && !o18.reorder && !o18.open, `хвост варианта — «Похожий у нас», «На сайт» остаётся: ${JSON.stringify(o18)}`)
+  const o24 = await oursOf('PO-1024')
+  check(!o24.kind && !o24.reorder && o24.toSite === 1, 'нашего товара нет — пометки нет, «На сайт» как было')
+  // Карточка на 1366 узкая (~254 px): «Дозаказать 4 шт.» рядом с «В заказ» срезалась до «Дозаказать 4 ш»
+  const deskFits = await ourPage.locator('[data-testid=offer-reorder], [data-testid=offer-open-ours]').evaluateAll(els => els.map((e) => {
+    const card = e.closest('[data-testid=offer-card]').getBoundingClientRect()
+    const r = e.getBoundingClientRect()
+    return e.scrollWidth <= e.clientWidth + 1 && r.left >= card.left - 0.5 && r.right <= card.right + 0.5
+  }))
+  check(deskFits.length >= 3 && deskFits.every(Boolean), `1366 px — «Дозаказать» и «Открыть товар» целиком, в карточке: ${deskFits.length} шт., срезано ${deskFits.filter(f => !f).length}`)
+  if (SHOTS) {
+    await ourCard('PO-1016').screenshot({ path: `${SHOTS}/offer-ours-1366.png` })
+    await ourCard('PO-1021').screenshot({ path: `${SHOTS}/offer-ours-other-1366.png` })
+    await ourCard('PO-1018').screenshot({ path: `${SHOTS}/offer-ours-similar-1366.png` })
+  }
+  await ourPage.locator('[data-testid=offers-view-list]').click()
+  const row16 = await textOf(ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1016' }).locator('[data-testid=offer-row-ours]'))
+  const row18 = await ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1018' }).locator('[data-testid=offer-row-ours]').getAttribute('data-kind').catch(() => null)
+  check(row16 === 'Есть у нас · на складе 7 шт. · «Проверка есть у нас PO-1016»' && row18 === 'similar', `«Список» — та же пометка строкой: ${row16} · ${row18}`)
+  if (SHOTS)
+    await ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1016' }).screenshot({ path: `${SHOTS}/offer-ours-row-1366.png` })
+  await ourPage.locator('[data-testid=offers-view-grid]').click()
+  await ourCard('PO-1016').waitFor({ timeout: 15000 })
+
+  // Телефон: пометка и кнопки — в ширину карточки
+  const ourPhone = await newPage({ width: 390, height: 844 })
+  const phoneFits = await ourPhone.locator('[data-testid=offer-ours], [data-testid=offer-reorder], [data-testid=offer-open-ours]').evaluateAll(els => els.map(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= window.innerWidth + 0.5))
+  check(phoneFits.length >= 7 && phoneFits.every(Boolean) && await noScroll(ourPhone), `телефон 390 px — пометка, «Дозаказать» и «Открыть товар» в ширину, без прокрутки вбок: ${phoneFits.length} шт., ${phoneFits.filter(f => !f).length} не влезли`)
+  if (SHOTS) {
+    const phone16 = ourPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1016' })
+    await phone16.scrollIntoViewIfNeeded()
+    await phone16.screenshot({ path: `${SHOTS}/offer-ours-390.png` })
+    await ourPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1021' }).screenshot({ path: `${SHOTS}/offer-ours-other-390.png` })
+  }
+  await ourPhone.context().close()
+
+  // «Дозаказать» — сколько отмечено «В заказ»
+  const [nNewOurs, nAddedOurs] = [await statusCount(ourPage, 'new'), await statusCount(ourPage, 'added')]
+  await ourCard('PO-1016').locator('[data-testid=offer-order-add]').click()
+  await ourCard('PO-1016').locator('[data-testid=offer-order-qty]').fill('6')
+  await painted(ourPage)
+  const byPick = await textOf(ourCard('PO-1016').locator('[data-testid=offer-reorder]'))
+  check(byPick === 'Дозаказать 6 шт.', `отмечено «В заказ» 6 шт. — «Дозаказать 6 шт.»: ${byPick}`)
+  const draftBefore = openDraft()
+  const reread16 = listed(ourPage)
+  await ourCard('PO-1016').locator('[data-testid=offer-reorder]').click()
+  const toast16 = toastWith(ourPage, 'Дозаказано: «Проверка есть у нас PO-1016»')
+  const toast16Text = await appeared(toast16, 15000) ? await toastParts(toast16) : {}
+  await reread16
+  await painted(ourPage)
+  const draft16 = openDraft()
+  const i16 = itemOf(ours16)
+  const ourRow16 = JSON.parse(psql(`SELECT json_build_object('active', is_active, 'stock', stock_quantity, 'supplier', supplier_id::text) FROM public.products WHERE id = :'p';`, { p: ours16 }))
+  check(i16?.qty === 6 && i16.number === draft16?.number && i16.show === false && ourRow16.active === true && ourRow16.stock === 7 && ourRow16.supplier === supplierOpenId, `наш товар — в формирующемся заказе поставщику, 6 шт.; на сайте остаётся, остаток прежний: ${JSON.stringify({ i16, ourRow16 })}`)
+  check(toast16Text.title === `Дозаказано: «Проверка есть у нас PO-1016» — 6 шт. в заказ №${draft16?.number}` && new RegExp(`^${draftBefore ? 'Заказ формируется' : 'Новый заказ'}: ${draft16?.positions} позици[яий]\\.$`).test(toast16Text.desc ?? '') && await toast16.getByRole('button', { name: 'Поставки' }).count() === 1 && !(await clamped(toast16)), `уведомление — что, сколько, в какой заказ, «Поставки»; описание не срезано: ${JSON.stringify(toast16Text)}`)
+  check(offerStatus(1016) === 'added' && await ourCard('PO-1016').count() === 0 && await statusCount(ourPage, 'new') === nNewOurs - 1 && await statusCount(ourPage, 'added') === nAddedOurs + 1, 'пост — «Добавлен», карточка ушла из «Новых», счётчики сдвинулись')
+  const picksLeft = await ourPage.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('admin-supplier-order') || '{}')))
+  check(!picksLeft.some(k => k.startsWith(`${offerIdOf(1016)}:`)), `отметка «В заказ» снята — товар уже в заказе: осталось ${picksLeft.length}`)
+  if (SHOTS)
+    await toast16.screenshot({ path: `${SHOTS}/offer-reorder-toast-1366.png` }).catch(() => {})
+
+  // Поставщик у нашего товара не указан — записывается поставщик поста
+  const reread14 = listed(ourPage)
+  await ourCard('PO-1014').locator('[data-testid=offer-reorder]').click()
+  const toast14 = toastWith(ourPage, 'Дозаказано: «Проверка дубля»')
+  const toast14Text = await appeared(toast14, 15000) ? await toastParts(toast14) : {}
+  await reread14
+  await painted(ourPage)
+  const dup14 = JSON.parse(psql(`SELECT json_build_object('supplier', supplier_id::text, 'active', is_active) FROM public.products WHERE id = :'p';`, { p: dupId }))
+  const i14 = itemOf(dupId)
+  check(dup14.supplier === supplierOpenId && dup14.active === true && i14?.qty === 5 && i14.number === draft16?.number && offerStatus(1014) === 'added', `поставщика у товара не было — записан поставщик поста, товар в его заказе, 5 шт.: ${JSON.stringify({ dup14, i14 })}`)
+  check(toast14Text.title === `Дозаказано: «Проверка дубля» — 5 шт. в заказ №${draft16?.number} поставщику «${SUPPLIER_OPEN}»` && toast14Text.desc?.endsWith(' Поставщик указан и в товаре.') && !(await clamped(toast14)), `уведомление — и про поставщика; описание не срезано: ${JSON.stringify(toast14Text)}`)
+
+  // «Добавленные» — «Уже в заказе»
+  const addedOurs = listed(ourPage)
+  await ourPage.locator('[data-testid=offers-status-added]').click()
+  await addedOurs
+  await painted(ourPage)
+  const a16 = await oursOf('PO-1016')
+  const a14 = await oursOf('PO-1014')
+  check(a16.ordered === `Уже в заказе №${draft16?.number} — 6 шт.` && a14.ordered === `Уже в заказе №${draft16?.number} — 5 шт.` && !a16.reorder && !a14.reorder, `во «Добавленных» — «Уже в заказе»: ${a16.ordered} · ${a14.ordered}`)
+  if (SHOTS)
+    await ourCard('PO-1016').screenshot({ path: `${SHOTS}/offer-ours-ordered-1366.png` })
+  await ourPage.context().close()
+
+  // Сервер дозаказывает только тот же артикул у поставщика поста
+  const api21 = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1021), item: 0, productId: ours21, quantity: 3 })
+  check(api21.status === 409 && api21.json?.message === `У товара «Проверка есть у нас PO-1021» записан поставщик «${SUPPLIER_CLOSED}» — дозаказать его можно в «К закупке»` && !itemOf(ours21), `другой поставщик — 409, в заказ не легло: ${api21.status} «${api21.json?.message}»`)
+  const api18 = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1018), item: 0, productId: ours18, quantity: 3 })
+  check(api18.status === 409 && api18.json?.message === 'Артикул товара поставщика больше не совпадает с нашим — обновите страницу' && !itemOf(ours18), `похожий артикул — не дозаказ, 409: ${api18.status} «${api18.json?.message}»`)
+  const apiZero = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1021), item: 0, productId: ours21, quantity: 0 })
+  const apiAnon = await api('/api/admin/supplier-offers/reorder', null, { offerId: offerIdOf(1016), item: 0, productId: ours16, quantity: 1 })
+  check(apiZero.status === 400 && apiAnon.status === 401 && itemOf(ours16)?.qty === 6 && offerStatus(1021) === 'new' && offerStatus(1018) === 'new', `0 шт. — 400, без входа — 401; заказ и посты не тронуты: ${apiZero.status} · ${apiAnon.status}`)
+
+  // Форма «На сайт»: похожий — предупреждение; тот же — сохранить нельзя, и отказ по-русски
+  const f18 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1018)}`, false)
+  const similar18 = await appeared(f18.locator('[data-testid=draft-similar]'))
+  check(similar18 && await textOf(f18.locator('[data-testid=draft-similar]')) === 'Похожий товар у нас: «Проверка похожий PO-1018/B», арт. PO-1018/B, на складе 3 шт. Если это тот же товар — откройте его, а не заводите второй. Открыть товар' && await f18.locator(`[data-testid=draft-similar] a[href="/admin/products/${ours18}"]`).count() === 1 && await f18.locator('[data-testid=draft-duplicate]').count() === 0, 'форма «На сайт» — «Похожий товар у нас» со ссылкой')
+  if (SHOTS)
+    await f18.locator('[data-testid=draft-similar]').screenshot({ path: `${SHOTS}/draft-similar-1366.png` })
+  await f18.context().close()
+  const f16 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1016)}`, false)
+  const dup16 = await appeared(f16.locator('[data-testid=draft-duplicate]'))
+  check(dup16 && await textOf(f16.locator('[data-testid=draft-duplicate]')) === 'Этот товар уже есть у нас: «Проверка есть у нас PO-1016», арт. PO-1016, на складе 7 шт. Второй карточкой его заводить не нужно. Открыть товар', 'форма «На сайт» — «Этот товар уже есть у нас» с остатком')
+  await f16.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  if (!(await f16.locator('#slug').inputValue()))
+    await f16.locator('#slug').fill(`probe-offer-ours-dup-${stamp}`)
+  await f16.locator('#price').fill('1990')
+  await f16.getByRole('button', { name: 'Создать товар' }).click()
+  const dupToast = toastWith(f16, 'Ошибка создания товара')
+  const dupToastText = await appeared(dupToast, 15000) ? await toastParts(dupToast) : {}
+  check(dupToastText.title === 'Ошибка создания товара' && dupToastText.desc === 'Артикул «PO-1016» занят другим товаром — поменяйте его' && !(await clamped(dupToast)) && new URL(f16.url()).pathname === '/admin/products/new' && psql(`SELECT count(*) FROM public.products WHERE sku = 'PO-1016';`) === '1', `сохранить второй товар с тем же артикулом — отказ по-русски, второй карточки нет: ${JSON.stringify(dupToastText)}`)
+  if (SHOTS)
+    await dupToast.screenshot({ path: `${SHOTS}/draft-duplicate-toast-1366.png` }).catch(() => {})
+  await f16.context().close()
+  // Отказ базы на вставку выше — ожидаемый, не сбой страницы
+  failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => !/^409 \S*\/rest\/v1\/products\?/.test(r)))
+
+  // Как было до раздела: посты — в «Новых», у «Проверки дубля» нет поставщика, заказ без дозаказанного
+  psql(`DELETE FROM public.supplier_order_items WHERE product_id IN (:'a', :'d');
+UPDATE public.supplier_offers SET status = 'new', status_at = NULL, status_by = NULL WHERE id IN (:'o16', :'o14');
+UPDATE public.products SET supplier_id = NULL WHERE id = :'d';
+DELETE FROM public.products WHERE id IN (:'a', :'b', :'c');`, { a: ours16, b: ours21, c: ours18, d: dupId, o16: offerIdOf(1016), o14: offerIdOf(1014) })
 
   console.log('\n== «Тексты для сайта»: отказ модели и «Написать заново»')
   const f24 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1024)}`)

@@ -22,6 +22,7 @@ import { IMAGE_OPTIMIZATION_ENABLED, IMAGE_VARIANTS } from '@/config/images'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { useAdminRevalidateStore } from '@/stores/adminStore/adminRevalidateStore'
 import { formatFileSize, generateBlurPlaceholder, generateImageVariants, optimizeImageBeforeUpload, shouldOptimizeImage } from '@/utils/imageOptimizer'
+import { productSaveErrorText } from '@/utils/productErrors'
 import { cleanProductName } from '@/utils/productName'
 
 // 🆕 Интерфейс для изображения с blur
@@ -324,7 +325,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       return newProduct
     }
     catch (error: any) {
-      toast.error('Ошибка создания товара', { description: error.message })
+      toast.error('Ошибка создания товара', { description: productSaveErrorText(error, { sku: productData.sku }) })
       return null
     }
     finally {
@@ -384,7 +385,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       return updatedProduct
     }
     catch (error: any) {
-      toast.error('Ошибка обновления товара', { description: error.message })
+      toast.error('Ошибка обновления товара', { description: productSaveErrorText(error, { sku: productData.sku }) })
       return null
     }
     finally {

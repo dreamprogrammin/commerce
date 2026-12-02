@@ -11,6 +11,7 @@ import ProductForm from '@/components/admin/products/ProductForm.vue'
 import { useAdminProductsStore } from '@/stores/adminStore/adminProductsStore'
 import { adminFetch } from '@/utils/adminFetch'
 import { aiBudgetLines, aiUsageLines } from '@/utils/aiCost'
+import { stockSentence } from '@/utils/offerStock'
 import { filledVariantRows, variantAttributeValues, variantProducts, variantRows, variantTotal } from '@/utils/offerVariants'
 import { plural, pluralPositions } from '@/utils/restockOrder'
 import { modelLabel, productDraft } from '@/utils/supplierOfferList'
@@ -35,8 +36,15 @@ const offerId = typeof route.query.offer === 'string' ? route.query.offer : null
 const offerItem = Number(route.query.item) || 0
 const offer = ref<OfferDraftSource | null>(null)
 const draft = computed(() => offer.value && { ...productDraft(offer.value, offerItem), photoUrl: offer.value.photoUrl })
-/** Такой артикул уже есть на сайте — товар, скорее всего, выложен */
-const existingBySku = ref<{ id: string, name: string } | null>(null)
+/*
+ * Наш товар с тем же или похожим артикулом (2.12.2026, utils/offerStock.ts) —
+ * сверка сервера, та же, что «Есть у нас» на карточке поставщика. Прежде
+ * форма сравнивала артикул буква в букву, и «HW31» у поставщика при «HW31/B»
+ * у нас заводился второй карточкой.
+ */
+const ours = computed(() => offer.value?.items?.[offerItem]?.ours ?? [])
+const sameOurs = computed(() => ours.value.find(m => m.kind === 'same') ?? null)
+const similarOurs = computed(() => sameOurs.value ? null : ours.value[0] ?? null)
 
 /*
  * «На сайт» → заказ поставщику (26.11.2026). Владелец: «товар, который
@@ -98,12 +106,6 @@ onMounted(async () => {
     // Черновик ложится в форму раньше: ответ ИИ заменяет прочитанное с фото, а не наоборот
     await nextTick()
     restoreTexts(saved)
-  }
-  // Своим запросом, не fetchProductBySku: тот на «не найдено» отвечает 406 и тянет весь товар
-  const sku = draft.value?.sku
-  if (sku) {
-    const { data } = await supabase.from('products').select('id, name').eq('sku', sku).limit(1)
-    existingBySku.value = data?.[0] ?? null
   }
 })
 
@@ -581,9 +583,15 @@ async function createVariants(payload: CreatePayload) {
           </CardDescription>
         </CardHeader>
         <CardContent class="space-y-3">
-          <p v-if="existingBySku" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="draft-duplicate">
-            Артикул {{ draft?.sku }} уже есть на сайте: «{{ existingBySku.name }}».
-            <NuxtLink :to="`/admin/products/${existingBySku.id}`" class="font-medium underline">
+          <p v-if="sameOurs" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="draft-duplicate">
+            Этот товар уже есть у нас: «{{ sameOurs.name }}», арт. {{ sameOurs.sku }}, {{ stockSentence(sameOurs.stock) }} Второй карточкой его заводить не нужно.
+            <NuxtLink :to="`/admin/products/${sameOurs.id}`" class="font-medium underline">
+              Открыть товар
+            </NuxtLink>
+          </p>
+          <p v-else-if="similarOurs" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="draft-similar">
+            Похожий товар у нас: «{{ similarOurs.name }}», арт. {{ similarOurs.sku }}, {{ stockSentence(similarOurs.stock) }} Если это тот же товар — откройте его, а не заводите второй.
+            <NuxtLink :to="`/admin/products/${similarOurs.id}`" class="font-medium underline">
               Открыть товар
             </NuxtLink>
           </p>

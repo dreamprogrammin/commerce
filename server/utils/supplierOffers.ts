@@ -5,13 +5,15 @@ import type { ChannelPost, ReadOptions } from './telegramAccount'
 import type { DemandTopic } from '~/utils/marketDemand'
 import type { OfferDemandTopic } from '~/utils/offerDemand'
 import type { CoveragePost, DemandCoverage, OfferNarrowSummary } from '~/utils/offerQueries'
-import type { Offer, OfferChannel, OfferReading, OfferStatus } from '~/utils/supplierOfferList'
+import type { StockContext, StockProduct } from '~/utils/offerStock'
+import type { Offer, OfferChannel, OfferItem, OfferReading, OfferStatus } from '~/utils/supplierOfferList'
 import type { PreviewPost } from '~/utils/telegramPreview'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { savedOfferTexts } from '~/utils/aiWriter'
 import { GUESS_DUE_FILTER, guessesOf, guessIsCurrent } from '~/utils/offerGuess'
 import { demandCoverage } from '~/utils/offerQueries'
+import { stockIndex, stockMatchesFor } from '~/utils/offerStock'
 import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
 import { pgrstTableNotFound } from './pgrstErrors'
@@ -180,6 +182,63 @@ function dbError(error: { code?: string, message: string }) {
     : createError({ statusCode: 500, message: error.message })
 }
 
+// ---------- есть у нас ----------
+
+/**
+ * Наши товары для «Есть у нас» (2.12.2026, utils/offerStock.ts): товары с
+ * артикулом, имена поставщиков и строки формирующихся заказов. Товары не
+ * прочлись — null: карточки без пометки, а не сбой страницы; заказы не
+ * прочлись — без «Уже в заказе».
+ */
+async function loadStockContext(db: SupabaseClient): Promise<StockContext | null> {
+  const [products, suppliers, drafts] = await Promise.all([
+    allRows<{ id: string, name: string, sku: string, stock_quantity: number | null, supplier_id: string | null, restock_quantity: number | null }>((from, to) => db.from('products')
+      .select('id, name, sku, stock_quantity, supplier_id, restock_quantity')
+      .not('sku', 'is', null)
+      .order('id')
+      .range(from, to)),
+    db.from('suppliers').select('id, name'),
+    db.from('supplier_order_items')
+      .select('product_id, quantity, supplier_orders!inner(number, status)')
+      .eq('supplier_orders.status', 'draft')
+      .not('product_id', 'is', null),
+  ])
+  const failed = products.error ?? suppliers.error
+  if (failed) {
+    console.error('[supplier-offers] наши товары для сверки не прочлись:', failed.message)
+    return null
+  }
+  if (drafts.error)
+    console.error('[supplier-offers] формирующиеся заказы не прочлись:', drafts.error.message)
+  const ordered = new Map<string, { number: number, quantity: number }>()
+  for (const r of (drafts.error ? [] : drafts.data ?? []) as unknown as { product_id: string, quantity: number, supplier_orders: { number: number } }[]) {
+    if (!ordered.has(r.product_id))
+      ordered.set(r.product_id, { number: r.supplier_orders.number, quantity: r.quantity })
+  }
+  return {
+    index: stockIndex(products.rows.map((p): StockProduct => ({
+      id: p.id,
+      name: p.name,
+      sku: p.sku,
+      stock: p.stock_quantity ?? 0,
+      supplierId: p.supplier_id,
+      restock: p.restock_quantity ?? 0,
+    }))),
+    supplierNames: new Map(((suppliers.data ?? []) as { id: string, name: string }[]).map(s => [s.id, s.name])),
+    ordered,
+  }
+}
+
+/** Товары поста с нашими товарами того же или похожего артикула */
+function withOurs(list: OfferItem[] | null, stock: StockContext | null, postSupplierId: string | null): OfferItem[] | null {
+  if (!list || !stock)
+    return list
+  return list.map((it) => {
+    const ours = stockMatchesFor(it.article, stock, postSupplierId)
+    return ours.length ? { ...it, ours } : it
+  })
+}
+
 // ---------- список ----------
 
 /** Что видит страница: товары одного статуса за OFFER_DAYS, каналы и счётчики */
@@ -192,8 +251,8 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     .order('posted_at', { ascending: false })
     .limit(LIST_LIMIT)
   const postsSince = new Date(Date.now() - POSTS_DAYS * DAY_MS).toISOString()
-  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, readTotal, recent, covered] = await Promise.all([
-    db.from('supplier_channels').select('id, title, invite_hash, collected_at, suppliers(name)').order('created_at'),
+  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, readTotal, recent, covered, stock] = await Promise.all([
+    db.from('supplier_channels').select('id, title, invite_hash, collected_at, supplier_id, suppliers(name)').order('created_at'),
     listOffers(`${OFFER_COLUMNS}, ${READ_COLUMNS}, ${QUERY_COLUMNS}, ${GUESS_COLUMNS}`),
     db.rpc('supplier_offers_summary'),
     db.rpc('telegram_secrets_status'),
@@ -224,6 +283,8 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       .range(from, to)),
     // Доли спроса — с разбором ИИ; нет его колонки — ниже ещё раз без неё
     coverageRows(db, since, true),
+    // «Есть у нас» — товары с тем же артикулом (2.12.2026)
+    loadStockContext(db),
   ])
   // Миграции разбора ИИ ещё нет — без него; точного спроса — без запросов; чтения ИИ — и без прочитанного, как до 5.11
   const guessInstalled = withGuess.error?.code !== '42703'
@@ -239,7 +300,8 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     throw dbError(failed)
 
   const counts = summary.data as { fresh: number, added: number, skipped: number }
-  const rows = (channels.data ?? []) as unknown as { id: string, title: string, invite_hash: string | null, collected_at: string | null, suppliers: { name?: string } | null }[]
+  const rows = (channels.data ?? []) as unknown as { id: string, title: string, invite_hash: string | null, collected_at: string | null, supplier_id: string | null, suppliers: { name?: string } | null }[]
+  const supplierOf = new Map(rows.map(c => [c.id, c.supplier_id]))
   const read = readSummary.data as { unread: number, failed: number } | null
   const items = readInstalled ? await offerItemsReader() : () => null
   // Ключи — только «задан или нет»: ни самих ключей, ни их последних знаков страница не видит
@@ -319,7 +381,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
       photoCount: o.photo_count,
       status: o.status as OfferStatus,
       statusAt: o.status_at,
-      items: items(o.read_items),
+      items: withOurs(items(o.read_items), stock, supplierOf.get(o.channel_id) ?? null),
       readError: o.read_error ?? null,
       queries: queriesOf(o.search_queries),
       guess: guessesOf(o.demand_guess),
@@ -350,7 +412,7 @@ export async function supplierOfferDraft(db: SupabaseClient, id: string) {
   if (!res.data)
     throw createError({ statusCode: 404, message: 'Товар поставщика не найден — возможно, он старше 30 дней' })
   const row = res.data as unknown as OfferRow & { supplier_channels: { supplier_id: string, suppliers: { name: string } | null } | null }
-  const items = await offerItemsReader()
+  const [items, stock] = await Promise.all([offerItemsReader(), loadStockContext(db)])
   return {
     id: row.id,
     caption: row.caption,
@@ -358,7 +420,7 @@ export async function supplierOfferDraft(db: SupabaseClient, id: string) {
     photoUrl: row.photo_url,
     supplierId: row.supplier_channels?.supplier_id ?? null,
     supplierName: row.supplier_channels?.suppliers?.name ?? null,
-    items: items(row.read_items),
+    items: withOurs(items(row.read_items), stock, row.supplier_channels?.supplier_id ?? null),
     /** Ответы ИИ по номерам товаров поста (26.11.2026) */
     written: savedOfferTexts(row.written_texts),
   }
@@ -374,6 +436,66 @@ export async function setSupplierOffersStatus(db: SupabaseClient, adminId: strin
   if (error)
     throw dbError(error)
   return { updated: data.length }
+}
+
+/**
+ * «Дозаказать» (2.12.2026): товар поставщика уже есть у нас — в формирующийся
+ * заказ ложится наш товар, а не новый. Только тот же артикул и только у
+ * поставщика поста: у нашего товара он тот же или не указан — тогда товару
+ * записывается поставщик поста. Другой — отказ: заказ ушёл бы не тому
+ * поставщику. Пост — «Добавлен», как после «На сайт».
+ */
+export async function reorderFromOffer(db: SupabaseClient, adminId: string, offerId: string, item: number, productId: string, quantity: number) {
+  const { data, error } = await db.from('supplier_offers')
+    .select(`id, ${READ_COLUMNS}, supplier_channels(supplier_id)`)
+    .eq('id', offerId)
+    .maybeSingle()
+  if (error)
+    throw dbError(error)
+  if (!data)
+    throw createError({ statusCode: 404, message: 'Товар поставщика не найден — возможно, он старше 30 дней' })
+  const row = data as unknown as { read_items: unknown, supplier_channels: { supplier_id: string | null } | null }
+  const [items, stock] = await Promise.all([offerItemsReader(), loadStockContext(db)])
+  if (!stock)
+    throw createError({ statusCode: 500, message: 'Наши товары не прочитались — попробуйте ещё раз' })
+  const postSupplierId = row.supplier_channels?.supplier_id ?? null
+  const match = stockMatchesFor(items(row.read_items)?.[item]?.article, stock, postSupplierId).find(m => m.id === productId && m.kind === 'same')
+  if (!match)
+    throw createError({ statusCode: 409, message: 'Артикул товара поставщика больше не совпадает с нашим — обновите страницу' })
+  if (match.supplier === 'other')
+    throw createError({ statusCode: 409, message: `У товара «${match.name}» записан поставщик «${match.supplierName ?? 'другой'}» — дозаказать его можно в «К закупке»` })
+  let supplierSet = false
+  if (match.supplier === 'none') {
+    if (!postSupplierId)
+      throw createError({ statusCode: 409, message: 'У канала не указан поставщик — выберите его на странице «Поставщики»' })
+    const set = await db.from('products').update({ supplier_id: postSupplierId }).eq('id', productId).is('supplier_id', null).select('id')
+    if (set.error)
+      throw createError({ statusCode: 500, message: set.error.message })
+    if (!set.data?.length)
+      throw createError({ statusCode: 409, message: 'Поставщика у товара только что записали — обновите страницу' })
+    supplierSet = true
+  }
+  const added = await db.rpc('admin_add_to_supplier_draft', {
+    p_product_id: productId,
+    p_quantity: quantity,
+    p_admin_id: adminId,
+    p_show_on_receipt: false,
+  })
+  if (added.error) {
+    // В заказ не легло — поставщика, записанного сейчас, у товара не оставляем
+    if (supplierSet)
+      await db.from('products').update({ supplier_id: null }).eq('id', productId).eq('supplier_id', postSupplierId!)
+    throwDeliveryRpcError(added.error)
+  }
+  const marked = await setSupplierOffersStatus(db, adminId, [offerId], 'added').then(() => true, () => false)
+  return {
+    ...(added.data as { id: string, number: number, positions: number, created: boolean }),
+    quantity,
+    name: match.name,
+    supplierSet,
+    supplierName: supplierSet ? stock.supplierNames.get(postSupplierId!) ?? null : null,
+    marked,
+  }
 }
 
 // ---------- сбор ----------
