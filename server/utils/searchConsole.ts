@@ -149,6 +149,24 @@ async function query(key: ScKeyFile, site: string, body: Record<string, unknown>
   return res.rows ?? []
 }
 
+/** Строк за один запрос — столько Google отдаёт максимум */
+const ROWS_PER_QUERY = 25_000
+
+/**
+ * Запросы по страницам за окно (измерения query и page) — для хранилища
+ * знаний ИИ (server/utils/aiKnowledge.ts). Строк больше 25 000 — страницами.
+ */
+export async function searchConsoleQueryPages(key: ScKeyFile, site: string, start: string, end: string): Promise<ScApiRow[]> {
+  const out: ScApiRow[] = []
+  for (let startRow = 0; startRow < ROWS_PER_QUERY * 4; startRow += ROWS_PER_QUERY) {
+    const rows = await query(key, site, { startDate: start, endDate: end, dimensions: ['query', 'page'], rowLimit: ROWS_PER_QUERY, startRow })
+    out.push(...rows)
+    if (rows.length < ROWS_PER_QUERY)
+      break
+  }
+  return out
+}
+
 export interface SearchConsoleData {
   site: string
   period: ScPeriod

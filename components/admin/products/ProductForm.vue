@@ -1319,7 +1319,7 @@ const seoKeywordsString = computed({
       <Card>
         <CardHeader class="flex flex-row items-center justify-between gap-3 space-y-0">
           <CardTitle>Основная информация</CardTitle>
-          <AdminAiPromptButton kind="product" :data="promptData" />
+          <AdminAiPromptButton kind="product" :data="promptData" :knowledge="{ id: props.initialData?.id, category: formData?.category_id }" />
         </CardHeader>
         <CardContent class="space-y-4">
           <div>

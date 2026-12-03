@@ -412,6 +412,9 @@ const aiServer = http.createServer((req, res) => {
         rules: systemText.startsWith('Ты пишешь тексты'),
         clipboardAnswer: systemText.includes('Отвечай строго по полям из задания'),
         demandRule: systemText.includes('СПРОС: если в сообщении есть блок СПРОС'),
+        // «Прокачать ИИ» (3.12.2026): как читать ПОИСК ПО САЙТУ и правила владельца
+        siteRule: systemText.includes('ПОИСК ПО САЙТУ: если в сообщении есть этот блок'),
+        ownerRules: /ПРАВИЛА ВЛАДЕЛЬЦА МАГАЗИНА[^\n]*\n((?:- [^\n]*\n?)*)/.exec(systemText)?.[1]?.trim() ?? null,
         demandSpecific: systemText.includes('Общее слово раздела («куклы», «машинки», «настольные игры», «игрушки») типом не ставь') && systemText.includes('числа поисков — только для выбора, в текст их не пиши'),
         listed: numberIn(systemText, 'РАЗДЕЛЫ КАТАЛОГА', CATEGORY_PATH) > 0 && numberIn(systemText, 'БРЕНДЫ НА САЙТЕ', PROBE_BRAND) > 0,
         images: parts.filter(b => b.type === 'image').map(b => `${b.source?.type} ${b.source?.media_type}${b.source?.data === PNG_B64 ? ' как отдано' : ''}`),
@@ -569,6 +572,8 @@ DELETE FROM public.suppliers WHERE name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOS
     psql(`DELETE FROM public.market_demand_runs WHERE kind = 'offers'; DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   if (started)
     psql(`DELETE FROM public.ai_usage_daily; DELETE FROM public.service_meters; DELETE FROM public.ai_settings WHERE key = 'ai_budget';`)
+  if (started && psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't')
+    psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
   if (started)
     psql(`DELETE FROM vault.secrets WHERE name LIKE 'telegram\\_%' OR name LIKE 'ai\\_key\\_%'; DELETE FROM public.telegram_account;`)
 }
@@ -664,6 +669,8 @@ try {
     throw new Error('На локальной базе выбрана модель «Текстов для сайта» — страж ждёт модель по умолчанию и чужой выбор не трогает')
   if (psql(`SELECT count(*) FROM vault.secrets WHERE name = 'dataforseo_credentials';`) !== '0')
     throw new Error('На локальной базе уже есть ключ DataForSEO — страж его не трогает')
+  if (psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't' && psql(`SELECT (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules);`) !== '0')
+    throw new Error('На локальной базе уже есть знания «Прокачать ИИ» — страж их не трогает')
   if (psql(`SELECT to_regproc('public.market_demand_request_offers') IS NOT NULL;`) === 't' && psql(`SELECT count(*) FROM public.market_demand_runs WHERE kind = 'offers';`) !== '0')
     throw new Error('На локальной базе уже есть проверки фраз товаров — страж их не трогает')
   started = true
@@ -1621,6 +1628,26 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // чем у темы «низкий» (100), — иначе по признакам первой выбралась бы она сама
   psql(`INSERT INTO public.market_demand_topics (name, kind, keywords, match_terms) VALUES ('Проверка спроса персонаж', 'franchise', '{"проверка персонажа po-1013"}', '{"po-1013"}');
 INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('проверка персонажа po-1013', 50) ON CONFLICT (keyword) DO UPDATE SET search_volume = 50;`)
+  // «Прокачать ИИ» (3.12.2026): запросы, по которым Google показывает сайт, — по теме товара, только последнего
+  // обновления, без «не использовать», без уже ушедших в СПРОС, без слов чужой темы («Проверка спроса средний» —
+  // po-1014 — к PO-1013 не подходит) и без запросов с одним показом; правило владельца — в системном промпте
+  const knowledge = psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't'
+  if (knowledge) {
+    psql(`
+INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 95, current_date - 6, 1, 1) RETURNING id AS old \\gset
+INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 92, current_date - 3, 5, 3) RETURNING id AS cur \\gset
+INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, impressions, clicks, position, refresh_id) VALUES
+  ('search_console', 'po-1013 прошлое обновление', '/catalog/a', 'category', 900, 0, 5, :old),
+  ('search_console', 'проверка спроса po-1013', '/catalog/a', 'category', 500, 9, 3, :cur),
+  ('search_console', 'po-1013 купить', '/catalog/a', 'category', 140, 2, 7.5, :cur),
+  ('search_console', 'po-1013 купить', '/catalog/products/b', 'product', 10, 0, 12, :cur),
+  ('search_console', 'po-1013 алматы', '/catalog/a', 'category', 60, 0, 25, :cur),
+  ('search_console', 'po-1013 и po-1014 вместе', '/catalog/a', 'category', 300, 0, 4, :cur),
+  ('search_console', 'po-1013 один показ', '/catalog/a', 'category', 1, 0, 2, :cur),
+  ('search_console', 'po-1013 каспи', '/catalog/a', 'category', 90, 0, 9, :cur),
+  ('search_console', 'совсем другое', '/catalog/z', 'category', 999, 0, 5, :cur);
+INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Проверка правила: пиши «машинка», а не «авто»'), ('stop', 'po-1013 каспи'), ('stop', 'кукла');`)
+  }
   await page.locator('[data-testid=offer-card]', { hasText: 'PO-1013' }).locator('[data-testid=offer-to-site]').click()
   await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1013), { timeout: 30000 })
   const t13 = TEXTS['PO-1013']
@@ -1650,13 +1677,27 @@ INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('пр
   check(w13?.rules && !w13.clipboardAnswer && w13.listed, 'в промпте — правила и задание кнопки «Скопировать промпт», без строк «Имя поля:», со списками разделов и брендов сайта')
   check(JSON.stringify(w13?.images) === '["base64 image/png как отдано"]' && w13.data.includes('- Код модели (артикул с коробки): PO-1013') && !/₸|Цена \d/.test(w13.data), `модели — фото поста из бакета и подпись без цены: ${JSON.stringify(w13?.images)}`)
   // Тексты по спросу (27.11.2026): фразы товара и его темы с поисками в месяц — в сообщении модели и строкой в карточке
-  const demand13 = /СПРОС \(что покупатели ищут в Google по Казахстану, запросов в месяц\):\n([\s\S]*)$/.exec(w13?.data ?? '')?.[1] ?? ''
+  const demand13 = /СПРОС \(что покупатели ищут в Google по Казахстану, запросов в месяц\):\n([\s\S]*?)(?:\n\nПОИСК ПО САЙТУ|$)/.exec(w13?.data ?? '')?.[1] ?? ''
   check(w13?.demandRule && /^Запросы про этот товар:\n(?:- [^\n]+\n)*- игрушка po 1013 [^\n]+ — 30\n/.test(demand13) && demand13.includes('Частые запросы темы «Проверка спроса низкий»:\n- проверка спроса po-1013 — 100'), `модели — правило про спрос и блок СПРОС: фразы товара (30) и темы (100): ${JSON.stringify(demand13)}`)
   check(w13?.demandSpecific, 'правило про спрос: тип в названии — точный запрос, а не общее слово раздела; числа поисков — не в текст')
   check(demand13.endsWith('Частые запросы темы «Проверка спроса низкий»:\n- проверка спроса po-1013 — 100\nЧастые запросы темы «Проверка спроса персонаж»:\n- проверка персонажа po-1013 — 50'), `персонаж из названия товара — второй темой после темы товара: ${JSON.stringify(demand13)}`)
   const demandLine13 = await textOf(page.locator('[data-testid=ai-writer-demand]'))
   check(demandLine13.startsWith('Написано под запросы покупателей: «') && demandLine13.includes('«проверка спроса po-1013» — 100 в мес.') && /po 1013[^»]*» — 30 в мес\./.test(demandLine13), `в карточке — под какие запросы написано: ${demandLine13}`)
   check(demandLine13.endsWith('«проверка персонажа po-1013» — 50 в мес.'), `в карточке — и запрос персонажа: ${demandLine13}`)
+  if (knowledge) {
+    const site13 = /ПОИСК ПО САЙТУ \(запросы, по которым Google уже показывает uhti\.kz: показов за 3 месяца и среднее место сайта\):\n([\s\S]*)$/.exec(w13?.data ?? '')?.[1] ?? ''
+    check(site13 === 'Тема «Проверка спроса низкий»:\n- po-1013 купить — 150 показов, место 8\n- po-1013 алматы — 60 показов, место 25', `модели — ПОИСК ПО САЙТУ: запросы темы последнего обновления, без «не использовать», ушедших в СПРОС, чужой темы и одного показа: ${JSON.stringify(site13)}`)
+    check(w13?.siteRule && w13.ownerRules === '- Проверка правила: пиши «машинка», а не «авто»', `в системном промпте — как читать ПОИСК ПО САЙТУ и правило владельца: ${JSON.stringify(w13?.ownerRules)}`)
+    check(!/^- кукла —/m.test(demand13), `«не использовать» — и в СПРОС, «кукла» модели не ушла: ${JSON.stringify(demand13)}`)
+    const siteHead13 = await textOf(page.locator('[data-testid=ai-writer-site] p'))
+    const siteLines13 = (await page.locator('[data-testid=ai-writer-site] li').allTextContents()).map(sp)
+    check(siteHead13 === 'По этим запросам Google уже показывает сайт:' && siteLines13.join(' | ') === '«po-1013 купить» — 150 показов за 3 мес. | «po-1013 алматы» — 60 показов за 3 мес.', `в карточке — запросы сайта: ${siteHead13} ${siteLines13.join(' | ')}`)
+    check(await textOf(page.locator('[data-testid=ai-writer-rules]')) === 'Правил из «Прокачать ИИ» учтено: 1', 'в карточке — сколько правил учтено')
+    psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
+  }
+  else {
+    check(!(w13?.data ?? '').includes('ПОИСК ПО САЙТУ') && !w13?.ownerRules, 'без миграции «Прокачать ИИ» — тексты пишутся как прежде, без знаний')
+  }
   psql(`DELETE FROM public.market_demand_topics WHERE name = 'Проверка спроса персонаж'; DELETE FROM public.market_demand_keywords WHERE keyword = 'проверка персонажа po-1013';`)
   check(ai.writerRetrieved <= 1, `справка о модели текстов — не больше одной на сервер: ${ai.writerRetrieved}`)
   const lines13 = await usageLines(page)

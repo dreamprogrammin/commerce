@@ -38,6 +38,18 @@ describe('что сохраняется из ответа ИИ', () => {
     expect(back['0']).toEqual(saved)
   })
 
+  it('запросы сайта и число правил из «Прокачать ИИ» (3.12.2026) — сохраняются и читаются обратно; битые фразы — мимо', () => {
+    const withSite = { ...answer, site: [{ phrase: 'толокар машинка', impressions: 147 }], rules: 2 }
+    const saved = toSavedOfferProduct(withSite, '2026-12-03T09:00:00.000Z')
+    expect(saved.site).toEqual([{ phrase: 'толокар машинка', impressions: 147 }])
+    expect(saved.rules).toBe(2)
+    expect(savedOfferTexts(JSON.parse(JSON.stringify({ 0: saved })))['0']).toEqual(saved)
+    const broken = savedOfferTexts({ 1: { ...saved, site: [{ phrase: 'ок', impressions: 3 }, { phrase: 'нет числа' }, 'строка'], rules: -1 } })
+    expect(broken['1']!.site).toEqual([{ phrase: 'ок', impressions: 3 }])
+    expect(broken['1']).not.toHaveProperty('rules')
+    expect(toSavedOfferProduct(answer, '2026-12-03T09:00:00.000Z')).not.toHaveProperty('site')
+  })
+
   it('ответ сервера старой сборки без расхода — без строки расхода', () => {
     const { usage: _usage, ...old } = answer
     const back = savedOfferTexts({ 2: toSavedOfferProduct(old, '2026-11-26T09:00:00.000Z') })

@@ -121,6 +121,21 @@ describe('запрос к модели', () => {
     expect(system).toContain('5. Мальчикам › Машинки › Радиоуправляемые машинки')
     expect(system).toContain('1. L.O.L. Surprise!')
   })
+
+  it('«Прокачать ИИ» (3.12.2026): правила владельца — в системном промпте, до данных; нет правил — нет и блока', () => {
+    const system = productSystem(categories, brands, ['Пиши «толокар», а не «каталка»'])
+    expect(system).toContain('ПРАВИЛА ВЛАДЕЛЬЦА МАГАЗИНА (выполняй их; если правило спорит с правдой о товаре — правда важнее):\n- Пиши «толокар», а не «каталка»')
+    expect(system.indexOf('ПРАВИЛА ВЛАДЕЛЬЦА')).toBeLessThan(system.indexOf('ОТКУДА ДАННЫЕ'))
+    expect(productSystem(categories, brands)).not.toContain('ПРАВИЛА ВЛАДЕЛЬЦА')
+    expect(productSystem(categories, brands)).not.toMatch(/\n{3}/)
+    expect(system).not.toMatch(/\n{3}/)
+  })
+
+  it('блок ПОИСК ПО САЙТУ — модель знает, что это и как с ним быть', () => {
+    const system = productSystem(categories, brands)
+    expect(system).toContain('ПОИСК ПО САЙТУ: если в сообщении есть этот блок')
+    expect(system).toContain('Опечатку или запрос латиницей в текст не переноси')
+  })
 })
 
 describe('ответ модели о товаре', () => {

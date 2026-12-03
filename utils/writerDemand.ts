@@ -85,10 +85,14 @@ function withVolume(phrases: string[], volumes: Map<string, number | null>, skip
   return out.sort((a, b) => b.volume - a.volume).slice(0, limit)
 }
 
-export function writerDemand(own: string[], topics: Pick<OfferDemandTopic, 'name' | 'keywords'>[], volumes: Map<string, number | null>): WriterDemand | null {
+/**
+ * stops — «Не использовать» из «Прокачать ИИ» (3.12.2026): эти фразы модель
+ * не видит, их место занимают следующие по частоте.
+ */
+export function writerDemand(own: string[], topics: Pick<OfferDemandTopic, 'name' | 'keywords'>[], volumes: Map<string, number | null>, stops: ReadonlySet<string> = new Set()): WriterDemand | null {
   // Одна фраза — один раз: у товара, иначе у первой темы, где она есть. Занятыми
   // считаются только показанные — отрезанная лимитом фраза может уйти в тему
-  const used = new Set<string>()
+  const used = new Set<string>(stops)
   const ownPhrases = withVolume(own, volumes, used, OWN_PHRASES)
   ownPhrases.forEach(p => used.add(p.phrase))
   const blocks: WriterDemand['topics'] = []
