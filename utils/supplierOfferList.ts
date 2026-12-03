@@ -1,5 +1,6 @@
 import type { SavedOfferProduct } from './aiWriter'
 import type { OfferGuess } from './offerGuess'
+import type { StockMatch } from './offerStock'
 import type { OrderSheetLine } from './orderSheet'
 
 /**
@@ -24,6 +25,8 @@ export interface OfferChannel {
   /** По приглашению — читается аккаунтом Telegram */
   closed: boolean
   collectedAt: string | null
+  /** Постов за POSTS_DAYS дней по дням Алматы, от старых к сегодняшнему (postsByDay) */
+  posts: number[]
 }
 
 /**
@@ -46,6 +49,18 @@ export interface OfferItem {
   /** high — прочитано чётко; иначе в doubt — что под сомнением */
   confidence: 'high' | 'medium' | 'low'
   doubt: string | null
+  /**
+   * Варианты одного товара с фото (1.12.2026): цвета или виды серии — «На
+   * сайт» заводит по товару на вариант. Пусто — вариантов нет; нет поля —
+   * сервер старой сборки.
+   */
+  variants?: string[]
+  /**
+   * Наши товары с тем же или похожим артикулом (2.12.2026, utils/offerStock.ts):
+   * «Есть у нас» на карточке и в форме «На сайт». Нет поля — совпадений нет
+   * или сервер старой сборки.
+   */
+  ours?: StockMatch[]
 }
 
 export interface Offer {
@@ -85,6 +100,8 @@ export interface OfferReading {
   unread: number
   /** Из них не прочлись — причина на карточке */
   failed: number
+  /** Всего новых товаров с фото — «N из M распознано» (макет SupplierChannels, 1.12.2026) */
+  total: number
 }
 
 /** «anthropic/claude-haiku-5-5» → «Claude Haiku 5.5»; незнакомая модель — как есть, без провайдера */
@@ -135,6 +152,25 @@ export interface OfferGroup {
 
 const TZ = 'Asia/Almaty'
 const dayKey = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
+
+/** Дней в графике постов у канала (макет «SupplierChannels.dc.html», 1.12.2026) */
+export const POSTS_DAYS = 14
+
+/**
+ * Постов по дням Алматы за `days` дней, от старых к сегодняшнему: столбики
+ * у канала. Что раньше окна или позже «сейчас» — мимо.
+ */
+export function postsByDay(postedAt: string[], days = POSTS_DAYS, now = new Date()): number[] {
+  const keys = Array.from({ length: days }, (_, i) => dayKey(new Date(now.getTime() - (days - 1 - i) * 86_400_000).toISOString()))
+  const index = new Map(keys.map((k, i) => [k, i]))
+  const out = Array.from({ length: days }, () => 0)
+  for (const iso of postedAt) {
+    const i = index.get(dayKey(iso))
+    if (i != null)
+      out[i]!++
+  }
+  return out
+}
 
 /** «Сегодня», «Вчера» или «3 ноября» — по времени Алматы */
 export function dayTitle(iso: string, now = new Date()): string {

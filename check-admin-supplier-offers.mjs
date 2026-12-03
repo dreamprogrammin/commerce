@@ -14,7 +14,7 @@
  * фото 1030 — не с CDN Telegram. Подделка — закрытый канал из 80 сообщений по
  * часу (там же описан); приглашение на Member… — аккаунт в канале, на
  * Expired… — устарело. Заглушка ИИ «читает» подпись — артикул и цену из неё;
- * у постов 1013–1024 свои ответы, каждый — на свою ветку карточки (aiAnswer).
+ * у постов 1013–1025 свои ответы, каждый — на свою ветку карточки (aiAnswer).
  *
  * Проверяет:
  *  1) маршруты: гость — 401, не-администратор — 403; негодные канал, товары и
@@ -77,7 +77,14 @@
  *     (без остатка бюджета), после перезагрузки он в форме без нового
  *     запроса, расход — «тогда»; бренд, созданный кнопкой «Создать бренд»,
  *     после перезагрузки уже не «новый» и уходит в товар; без миграции
- *     20261126120000 «Сгенерировать» работает, просто ответ не сохраняется.
+ *     20261126120000 «Сгенерировать» работает, просто ответ не сохраняется;
+ * 18) варианты в посте (1.12.2026): один товар в трёх цветах — на карточке
+ *     строка «Варианты: …»; «На сайт» — список вариантов по 5 шт., его можно
+ *     поправить; галочка снята — один товар, как раньше; ИИ вариантов не
+ *     нашёл — галочка, и варианты вписывают сами; «Завести 3 варианта» — три
+ *     товара в одной группе вариаций с вариантом в названии, артикуле,
+ *     color_name и «Цвете», каждый в заказе своим количеством и скрыт до
+ *     приёмки, уведомление одно; повтор — «уже есть», новых нет.
  *
  * Данные заводит сам — администратор, покупатель, два поставщика с каналами,
  * вход подделки Telegram, ключ ИИ для заглушки, раздел и бренд для «Текстов
@@ -314,7 +321,7 @@ function textSpend(usage) {
 }
 function aiAnswer(article, caption) {
   const price = Number(/Цена (\d+)/.exec(caption)?.[1]) || null
-  const item = patch => ({ name: `Игрушка ${article}`, article, brand: null, price_text: price, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, ...patch })
+  const item = patch => ({ name: `Игрушка ${article}`, article, brand: null, price_text: price, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, variants: [], ...patch })
   const tries = (ai.tries.get(article) ?? 0) + 1
   ai.tries.set(article, tries)
   switch (article) {
@@ -329,6 +336,8 @@ function aiAnswer(article, caption) {
     case 'PO-1022': return 'garbage'
     case 'PO-1023': return { items: [item(), ...['B-2', 'B-3', 'B-4'].map(a => item({ name: `Набор ${a}`, article: a }))] }
     case 'PO-1024': return { items: [item({ price_note: 'от 3 шт' })] }
+    // Один товар в трёх цветах (1.12.2026) — одна строка со списком вариантов
+    case 'PO-1025': return { items: [item({ variants: ['красный', 'синий', 'зелёный'] })] }
     default: return { items: [item()] }
   }
 }
@@ -370,7 +379,7 @@ const aiServer = http.createServer((req, res) => {
     if (typeof body.system === 'string' && body.system.startsWith('Ты помогаешь закупщику')) {
       const text = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
       const list = JSON.parse(text.slice(text.indexOf('[')))
-      ai.queries.push({ model: body.model, format: body.output_config?.format?.type, items: list.length, images: JSON.stringify(body.messages).includes('"image"') })
+      ai.queries.push({ model: body.model, format: body.output_config?.format?.type, items: list.length, images: JSON.stringify(body.messages).includes('"image"'), typeFirst: body.system.includes('Первый запрос — как такой товар называют в магазине') })
       const items = list.map(it => ({ id: it.id, queries: [`${it.name} точно`, `${it.name} купить`, 'кукла'] }))
       return send(200, { id: `msg_q_${ai.queries.length}`, type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify({ items }) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 800, output_tokens: 400 } })
     }
@@ -402,6 +411,11 @@ const aiServer = http.createServer((req, res) => {
         cache: Array.isArray(body.system) ? body.system.at(-1)?.cache_control?.type ?? null : null,
         rules: systemText.startsWith('Ты пишешь тексты'),
         clipboardAnswer: systemText.includes('Отвечай строго по полям из задания'),
+        demandRule: systemText.includes('СПРОС: если в сообщении есть блок СПРОС'),
+        // «Прокачать ИИ» (3.12.2026): как читать ПОИСК ПО САЙТУ и правила владельца
+        siteRule: systemText.includes('ПОИСК ПО САЙТУ: если в сообщении есть этот блок'),
+        ownerRules: /ПРАВИЛА ВЛАДЕЛЬЦА МАГАЗИНА[^\n]*\n((?:- [^\n]*\n?)*)/.exec(systemText)?.[1]?.trim() ?? null,
+        demandSpecific: systemText.includes('Общее слово раздела («куклы», «машинки», «настольные игры», «игрушки») типом не ставь') && systemText.includes('числа поисков — только для выбора, в текст их не пиши'),
         listed: numberIn(systemText, 'РАЗДЕЛЫ КАТАЛОГА', CATEGORY_PATH) > 0 && numberIn(systemText, 'БРЕНДЫ НА САЙТЕ', PROBE_BRAND) > 0,
         images: parts.filter(b => b.type === 'image').map(b => `${b.source?.type} ${b.source?.media_type}${b.source?.data === PNG_B64 ? ' как отдано' : ''}`),
         data,
@@ -463,17 +477,19 @@ await new Promise(r => aiServer.listen(AI_PORT, '127.0.0.1', r))
 // ---------- заглушка DataForSEO ----------
 
 /*
- * Спрос по номеру из фразы: «игрушка po 1016 точно» — 5 000 (верхняя треть),
- * po 1013 — 30, po 1018 — «данных нет» (null), остальные — номер × 10.
- * Примерные «похожие игрушки N» (22.11.2026): 1018 — 40 (нижняя треть своих),
- * 1020 — «данных нет», от 1000 — (N − 1000) × 30, прочие — 100.
+ * Спрос по номеру из фразы: «игрушка po 1016 точно» — 5 000 (высокий),
+ * po 1013 — 30 (ровно с границы «среднего»), po 1018 — «данных нет» (null),
+ * остальные — номер × 10. Примерные «похожие игрушки N» (22.11.2026): 1018 —
+ * 20 (низкий: по названию не ищут, примерный — 20 в месяц, как «Мусоровоз» на
+ * бою 30.11.2026), 1020 — «данных нет», от 1000 — (N − 1000) × 30, прочие — 100.
+ * Уровень фразы — по числу поисков: от 30 — средний, от 100 — высокий.
  */
 const dfs = { requests: [] }
 function dfsVolume(keyword) {
   const like = /^похожие игрушки (\d+)$/.exec(keyword)
   if (like) {
     const n = Number(like[1])
-    return n === 1018 ? 40 : n === 1020 ? null : n >= 1000 ? (n - 1000) * 30 : 100
+    return n === 1018 ? 20 : n === 1020 ? null : n >= 1000 ? (n - 1000) * 30 : 100
   }
   const n = Number(/po (\d+)/.exec(keyword)?.[1])
   if (n === 1016)
@@ -526,8 +542,8 @@ COMMIT;
 `, { admin: adminId })
 }
 
-// Товары сайта, созданные «На сайт», и их фото в product-images
-const PROBE_PRODUCTS = `sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')`
+// Товары сайта, созданные «На сайт», и их фото в product-images; «Есть у нас» (2.12.2026) — наши товары с артикулами постов
+const PROBE_PRODUCTS = `((sku IN ('PO-1013', 'PO-1014') AND name IN ('Игрушка PO-1013', 'Проверка дубля', '${TEXTS['PO-1013'].name}')) OR (sku LIKE 'PO-1025-%' AND name LIKE 'Игрушка PO-1025, %') OR (name LIKE 'Проверка есть у нас PO-10__' OR name = 'Проверка похожий PO-1018/B'))`
 async function removeProbeProducts() {
   const ids = psql(`SELECT coalesce(string_agg(id::text, ','), '') FROM public.products WHERE ${PROBE_PRODUCTS};`).split(',').filter(Boolean)
   for (const id of ids) {
@@ -543,7 +559,7 @@ async function cleanup() {
   await removeProbeProducts()
   // Раздел и бренды «Текстов для сайта» — после товаров: товары держат бренд
   psql(`DELETE FROM public.product_lines WHERE name = :'l'; DELETE FROM public.brands WHERE name IN (:'b1', :'b2', :'b3'); DELETE FROM public.categories WHERE slug LIKE 'probe-ai-texts-%';`, { b1: PROBE_BRAND, b2: NEW_BRAND, b3: TYPED_BRAND, l: TYPED_LINE })
-  psql(`DELETE FROM public.market_demand_topics WHERE name LIKE 'Проверка спроса%'; DELETE FROM public.market_demand_keywords WHERE keyword IN ('проверка спроса po-1016', 'проверка спроса po-1013', 'проверка спроса po-1014');`)
+  psql(`DELETE FROM public.market_demand_topics WHERE name LIKE 'Проверка спроса%'; DELETE FROM public.market_demand_keywords WHERE keyword IN ('проверка спроса po-1016', 'проверка спроса po-1013', 'проверка спроса po-1014', 'проверка персонажа po-1013');`)
   const ids = psql(`SELECT coalesce(string_agg(c.id::text, ','), '') FROM public.supplier_channels c JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}');`)
   for (const id of new Set([...channelIds, ...ids.split(',').filter(Boolean), ORPHAN]))
     await removeFiles(await bucketFiles(id))
@@ -556,6 +572,8 @@ DELETE FROM public.suppliers WHERE name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOS
     psql(`DELETE FROM public.market_demand_runs WHERE kind = 'offers'; DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   if (started)
     psql(`DELETE FROM public.ai_usage_daily; DELETE FROM public.service_meters; DELETE FROM public.ai_settings WHERE key = 'ai_budget';`)
+  if (started && psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't')
+    psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
   if (started)
     psql(`DELETE FROM vault.secrets WHERE name LIKE 'telegram\\_%' OR name LIKE 'ai\\_key\\_%'; DELETE FROM public.telegram_account;`)
 }
@@ -651,6 +669,8 @@ try {
     throw new Error('На локальной базе выбрана модель «Текстов для сайта» — страж ждёт модель по умолчанию и чужой выбор не трогает')
   if (psql(`SELECT count(*) FROM vault.secrets WHERE name = 'dataforseo_credentials';`) !== '0')
     throw new Error('На локальной базе уже есть ключ DataForSEO — страж его не трогает')
+  if (psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't' && psql(`SELECT (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules);`) !== '0')
+    throw new Error('На локальной базе уже есть знания «Прокачать ИИ» — страж их не трогает')
   if (psql(`SELECT to_regproc('public.market_demand_request_offers') IS NOT NULL;`) === 't' && psql(`SELECT count(*) FROM public.market_demand_runs WHERE kind = 'offers';`) !== '0')
     throw new Error('На локальной базе уже есть проверки фраз товаров — страж их не трогает')
   started = true
@@ -763,7 +783,7 @@ try {
   const statusCount = async (page, id) => Number((await page.locator(`[data-testid=offers-status-${id}] span`).textContent()).trim())
   // Заголовок группы — «Поставщик · 12»: название и счётчик (макет 18.11 — счётчик пилюлей рядом)
   const groupTitles = page => page.locator('[data-testid=offers-group-title]').evaluateAll(hs => hs.map(h => `${h.textContent.trim()} · ${h.parentElement.querySelector('[data-testid=offers-group-count]').textContent.trim()}`))
-  // Соседние фразы строки «Точный спрос» не слипаются («62 товара.Не проверено»): между ними — зазор
+  // Соседние фразы строки состояния спроса не слипаются («62 товара.Не проверено»): между ними — зазор
   const narrowGaps = page => page.locator('[data-testid=offers-narrow] p > span').evaluate((box) => {
     const spans = [...box.querySelectorAll(':scope > span')]
     const out = []
@@ -776,7 +796,7 @@ try {
       if (Math.abs(end.top - b[0].top) < 2)
         out.push(Math.round(b[0].left - end.right))
     }
-    return out
+    return { spans: spans.length, gaps: out }
   })
   const noScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   // Список перечитывается после сбора, смены отбора и перезагрузки — ждать сам ответ:
@@ -796,6 +816,81 @@ try {
     await painted(page)
     return text
   }
+  // Кнопка у канала (макет «SupplierChannels.dc.html», 1.12.2026): каналы в запросах сбора и
+  // что было видно во время него — сбор короткий, ловит наблюдатель, поставленный до нажатия
+  async function collectChannel(page, channelId, toastText) {
+    await noToasts(page)
+    const channels = []
+    const onRequest = (r) => {
+      if (new URL(r.url()).pathname === '/api/admin/supplier-offers/collect')
+        channels.push(r.postDataJSON()?.channelId)
+    }
+    page.on('request', onRequest)
+    await page.evaluate(() => {
+      window.__collectSeen = { busy: false, row: false }
+      const look = () => {
+        if (document.querySelector('[data-testid=offers-live][data-state=busy]'))
+          window.__collectSeen.busy = true
+        if ([...document.querySelectorAll('[data-testid=offers-channel]')].some(l => l.textContent.includes('Собираю… новых:')))
+          window.__collectSeen.row = true
+      }
+      window.__collectWatch = new MutationObserver(look)
+      window.__collectWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    })
+    const reread = listed(page)
+    await page.locator(`[data-testid=offers-channel][data-channel="${channelId}"] [data-testid=offers-channel-collect]`).click()
+    // Кадр «во время сбора» — для глаз; сбор бывает быстрее снимка
+    if (SHOTS)
+      await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-busy-1366.png` }).catch(() => {})
+    const toast = toastWith(page, toastText).last()
+    await toast.waitFor({ timeout: 180000 })
+    const text = sp(await toast.textContent())
+    await reread
+    await painted(page)
+    page.off('request', onRequest)
+    const seen = await page.evaluate(() => {
+      window.__collectWatch.disconnect()
+      return window.__collectSeen
+    })
+    return { text, channels, seen }
+  }
+  // Столбики у канала — постов за 14 дней; в базе — за 14 суток (посты стража — за последние 3 дня)
+  const channelPosts = page => page.locator('[data-testid=offers-channel]').evaluateAll(ls => ls.map((l) => {
+    const g = l.querySelector('[data-testid=offers-channel-posts]')
+    const heights = g ? [...g.children].map(b => Math.round(b.getBoundingClientRect().height)) : []
+    return { id: l.dataset.channel, total: g ? Number(g.dataset.total) : null, bars: heights.length, tallest: Math.max(0, ...heights) }
+  }))
+  const postsInDb = () => JSON.parse(psql(`SELECT coalesce(json_object_agg(channel_id, n), '{}') FROM (SELECT channel_id, count(*) AS n FROM public.supplier_offers WHERE posted_at >= now() - interval '14 days' GROUP BY channel_id) s;`))
+  async function postsMatch(page) {
+    const shown = await channelPosts(page)
+    const db = postsInDb()
+    const ok = shown.length > 0 && shown.every(c => c.bars === 14 && c.total === (db[c.id] ?? 0) && (c.total ? c.tallest === 28 : c.tallest === 3))
+    return { ok, detail: shown.map(c => `${c.total} (в базе ${db[c.id] ?? 0}), столбиков ${c.bars}, выше всех ${c.tallest} px`).join(' | ') }
+  }
+  // Доли спроса «Спрос в Google» — на странице и расчётом в базе, независимо от сервера
+  const coverOnPage = page => page.locator('[data-testid=offers-narrow]').evaluate(el => Object.fromEntries(['exact', 'approx', 'none', 'waiting'].map(k => [k, Number((el.querySelector(`[data-cover=${k}]`)?.textContent ?? '').replace(/\D/g, '') || Number.NaN)])))
+  const coverInDb = () => JSON.parse(psql(`WITH items AS (
+    SELECT CASE WHEN jsonb_typeof(o.search_queries -> i.n) = 'array'
+                THEN (SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(o.search_queries -> i.n) x WHERE jsonb_typeof(x) = 'string') ELSE '[]' END AS exact,
+           CASE WHEN o.demand_guess -> 0 ->> 'v' = '2' THEN o.demand_guess -> i.n ->> 'query' END AS guess,
+           o.search_queries IS NULL OR coalesce(o.demand_guess -> 0 ->> 'v', '') <> '2' AS undone
+    FROM public.supplier_offers o
+    CROSS JOIN LATERAL generate_series(0, jsonb_array_length(o.read_items) - 1) AS i(n)
+    WHERE o.status = 'new' AND o.posted_at >= now() - interval '30 days' AND o.read_items -> 0 IS NOT NULL
+  ), judged AS (
+    SELECT EXISTS (SELECT 1 FROM jsonb_array_elements_text(it.exact) p JOIN public.market_demand_keywords k ON k.keyword = p WHERE k.search_volume > 0) AS exact,
+           EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = it.guess AND k.search_volume > 0) AS approx,
+           it.undone
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(it.exact) p WHERE NOT EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = p))
+           OR (it.guess IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.market_demand_keywords k WHERE k.keyword = it.guess)) AS waiting
+    FROM items it
+  )
+  SELECT json_build_object(
+    'exact', count(*) FILTER (WHERE exact),
+    'approx', count(*) FILTER (WHERE NOT exact AND approx),
+    'none', count(*) FILTER (WHERE NOT exact AND NOT approx AND NOT waiting),
+    'waiting', count(*) FILTER (WHERE NOT exact AND NOT approx AND waiting))
+  FROM judged;`))
   // «Прочитать»: текст уведомления и сколько раз страница позвала сервер
   async function reread(page, toastText) {
     await noToasts(page)
@@ -864,6 +959,9 @@ try {
   check(offersOf(expiredId) === 0, 'устаревшее приглашение — ничего не собрано')
   const errorsUnder = await page.locator('[data-testid=offers-channel-error]').evaluateAll(ps => ps.map(p => p.textContent.trim()))
   check(errorsUnder.length === 1 && /Приглашение в канал устарело/.test(errorsUnder[0]), `причина — у канала: «${errorsUnder[0]}»`)
+  check(await page.locator('[data-testid=offers-live]').count() === 0, 'у канала ошибка — «На связи» нет')
+  const firstPosts = await postsMatch(page)
+  check(firstPosts.ok, `столбики постов за 14 дней — как в базе: ${firstPosts.detail}`)
   const total = openPosts.length + closedCount
   check(await statusCount(page, 'new') === total && await cards(page).count() === total, `«Новые» — ${total}, карточек столько же`)
 
@@ -890,8 +988,9 @@ try {
     check(await big.locator('[data-testid=offer-row]').count() === bigTotal, 'в «Списке» группа тоже раскрыта')
     await page.locator('[data-testid=offers-view-grid]').click()
   }
-  const gaps = await narrowGaps(page)
-  check(gaps.length > 0 && gaps.every(g => g >= 3), `«Точный спрос» — фразы не слипаются, зазоры ${JSON.stringify(gaps)} px`)
+  // С макета «SupplierChannels.dc.html» (1.12.2026) объяснение ушло в подсказки — в строке бывает одна фраза
+  const hint = await narrowGaps(page)
+  check(hint.spans > 0 && hint.gaps.every(g => g >= 3), `«Спрос в Google» — фразы строки состояния не слипаются: ${hint.spans} фраз, зазоры ${JSON.stringify(hint.gaps)} px`)
   await page.evaluate(() => sessionStorage.removeItem('manualMore'))
   await page.reload({ waitUntil: 'networkidle' })
   await cards(page).first().waitFor()
@@ -964,8 +1063,11 @@ try {
   check(zk.articles[0] === 'Арт. ЗК-50' && zk.prices[0] === '5 000 ₸', `закрытый канал — тоже прочитан: ${zk.articles[0]} · ${zk.prices[0]}`)
   const c30 = await cardOf(page, 'PO-1030')
   check(!c30.items && !c30.none.length && !c30.error.length, 'товар без фото — без чтения и без ошибки')
-  const line = await readLine(page)
-  check(line.startsWith('Артикул и цену с фото читает Claude Haiku 5.5 при «Собрать новые».') && line.includes('Не прочлось: 2 — причина на карточке.') && await page.locator('[data-testid=offers-reread]').isVisible(), `строка чтения — модель и непрочитанное: «${line}»`)
+  // Карточка «Артикул и цена с фото» (макет «SupplierChannels.dc.html»): «N из M распознано» — новые с фото, как в базе
+  const ocrTruth = JSON.parse(psql(`SELECT json_build_object('done', count(*) FILTER (WHERE read_items IS NOT NULL), 'total', count(*)) FROM public.supplier_offers WHERE status = 'new' AND posted_at >= now() - interval '30 days' AND photo_path IS NOT NULL;`))
+  const ocrLine = sp(await page.locator('[data-testid=offers-ocr-count]').innerText())
+  const unreadLine = sp(await page.locator('[data-testid=offers-unread]').textContent())
+  check(sp(await page.locator('[data-testid=offers-reading-model]').textContent()) === 'Claude Haiku 5.5' && ocrTruth.total > 0 && ocrLine === `${ocrTruth.done} из ${ocrTruth.total} распознано` && unreadLine === 'Не прочлось: 2 — причина на карточке.' && await page.locator('[data-testid=offers-reread]').isVisible(), `карточка чтения — модель, «${ocrLine}» (в базе ${ocrTruth.done} из ${ocrTruth.total}), «${unreadLine}», «Прочитать»`)
   if (SHOTS) {
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1016' }).scrollIntoViewIfNeeded()
     await page.screenshot({ path: `${SHOTS}/offers-1366-items.png` })
@@ -979,13 +1081,25 @@ try {
   await reload(page)
   await collect(page, 'Новых товаров нет')
   check(offersOf(openId) === openPosts.length && offersOf(memberId) === closedCount, 'второй сбор — ничего нового, ничего не задвоилось')
+  const liveOk = await page.locator('[data-testid=offers-live]').evaluateAll(ls => ls.map(l => `${l.dataset.state} ${l.textContent.trim()}`))
+  check(liveOk.length === 1 && liveOk[0] === 'ok На связи', `каналы собраны без ошибок — «На связи»: ${liveOk.join(' | ')}`)
   check(Number(psql(`SELECT count(*) FROM public.supplier_offers WHERE message_id = 999;`)) === 0, 'товар старше 30 дней — удалён')
   check(!(await bucketFiles(openId)).includes(`${openId}/999.png`), 'его фото — тоже')
   check(!(await bucketFiles(ORPHAN)).length, 'фото канала, которого больше нет, — удалены')
   addPost(1061, Date.now() - 5 * 60_000)
   addPost(1067, Date.now() - 4 * 60_000)
   addPost(1068, Date.now() - 3 * 60_000)
-  const twoToast = await collect(page, 'Новых товаров: 2')
+  const one = await collectChannel(page, openId, 'Новых товаров: 2')
+  const twoToast = one.text
+  const freshPills = await page.locator('[data-testid=offers-channel-fresh]').evaluateAll(ps => ps.map(p => ({ id: p.closest('[data-testid=offers-channel]').dataset.channel, text: p.textContent.trim() })))
+  check(one.channels.length > 0 && one.channels.every(id => id === openId) && one.seen.busy && one.seen.row, `кнопка у канала — собран только он (запросов сбора ${one.channels.length}, чужих ${one.channels.filter(id => id !== openId).length}), во время сбора — «Собираю…» у блока и у канала: ${JSON.stringify(one.seen)}`)
+  check(freshPills.length === 1 && freshPills[0].id === openId && freshPills[0].text === '+2 новых', `у канала — «+2 новых», у другого ничего: ${freshPills.map(f => f.text).join(' | ')}`)
+  if (SHOTS) {
+    await page.mouse.move(5, 5)
+    await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-fresh-1366.png` })
+  }
+  const twoPosts = await postsMatch(page)
+  check(twoPosts.ok, `столбики после сбора — как в базе: ${twoPosts.detail}`)
   check(offersOf(openId) === openPosts.length + 2, 'новые посты — только они: 2 с фото, текст мимо')
   check(twoToast.includes('ИИ прочёл 2') && ai.requests.filter(r => r.article === 'PO-1061' || r.article === 'PO-1068').length === 2, `новые прочитаны сразу, прежние второй раз — нет: «${twoToast}»`)
 
@@ -1106,12 +1220,13 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1016' }).screenshot({ path: `${SHOTS}/offer-demand.png` })
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1020' }).screenshot({ path: `${SHOTS}/offer-no-demand.png` })
   }
-  const levelOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).locator('[data-testid=offer-demand-level]').evaluate(e => ({ level: e.dataset.level, text: e.textContent.trim().replace(/\s+/g, ' ') }))
+  const levelOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).locator('[data-testid=offer-demand-level]').evaluate(e => ({ level: e.dataset.level, source: e.dataset.source, text: e.textContent.trim().replace(/\s+/g, ' ') }))
   const l16 = await levelOf('PO-1016')
   const l18 = await levelOf('PO-1018')
   const l20 = await levelOf('PO-1020')
   // Тем с цифрами одна — делить на трети не на что, уровень средний
-  check(l16.level === 'mid' && l16.text === 'Спрос средний', `уровень у темы с цифрами: ${JSON.stringify(l16)}`)
+  // 1.12.2026: уровень дала тема, а не цифры товара, — подписан «по теме»
+  check(l16.level === 'mid' && l16.source === 'topic' && l16.text === 'Спрос средний · по теме', `уровень у темы с цифрами — «по теме»: ${JSON.stringify(l16)}`)
   check(l18.level === 'unknown' && l20.level === 'unknown' && l20.text === 'Спрос: нет данных', `уровень без цифр и без темы — «нет данных»: ${l18.level}, ${JSON.stringify(l20)}`)
   check(await page.locator('[data-testid=offer-card]').count() === await page.locator('[data-testid=offer-demand-level]').count(), 'уровень — на каждой карточке')
   const d20 = await demandOf('PO-1020')
@@ -1153,7 +1268,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   psql(`UPDATE public.supplier_offers SET demand_guess = NULL, guessed_at = NULL WHERE id = :'o';`, { o: offer20 })
   await reload(page)
   const guessLeft = sp(await page.locator('[data-testid=offers-guess-state]').textContent())
-  check(guessLeft === 'Не разобрано ИИ: 1 товар.' && await page.locator('[data-testid=offers-queries]').count() === 1 && sp(await page.locator('[data-testid=offers-guess-about]').textContent()).startsWith('По названию не ищут — примерный'), `разбора нет у одного товара — «${guessLeft}», кнопка «Подобрать запросы»`)
+  check(guessLeft === 'Не разобрано ИИ: 1 товар.' && await page.locator('[data-testid=offers-queries]').count() === 1 && sp(await page.locator('[data-testid=offers-guess-about]').textContent()).startsWith('Примерный · ') && (await page.locator('[data-testid=offers-guess-about]').getAttribute('title')).startsWith('По названию не ищут — примерный'), `разбора нет у одного товара — «${guessLeft}», кнопка «Подобрать запросы», в легенде «Примерный»`)
   const guessedBefore = ai.guesses.length
   await noToasts(page)
   const reguessed = listed(page)
@@ -1169,6 +1284,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     return {
       level: el.querySelector('[data-testid=offer-demand-level]')?.dataset.level,
       source: el.querySelector('[data-testid=offer-demand-level]')?.dataset.source,
+      label: t('offer-demand-level'),
       meaning: el.querySelector('[data-testid=offer-topic]')?.dataset.meaning,
       topic: t('offer-topic-name'),
       topicVolume: t('offer-demand-volume'),
@@ -1180,8 +1296,55 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // Темы с цифрами 100, 900, 2 400 — 900 средний
   check(m20.meaning === 'true' && m20.topic === 'Проверка спроса средний (подобрал ИИ)' && m20.topicVolume === '900 поисков в месяц' && m20.level === 'mid' && m20.source === 'meaning', `PO-1020 без признаков темы — тема по смыслу, уровень по ней: ${JSON.stringify(m20)}`)
   check(m20.guess === '«похожие игрушки 1020»' && m20.guessVolume === 'спрос ещё не проверен', `и как такое ищут: ${m20.guess} — ${m20.guessVolume}`)
+  check(m20.label === 'Спрос средний · по теме', `тема по смыслу — тоже тема: «${m20.label}»`)
   const m16 = await meaningOf('PO-1016')
   check(!m16.meaning && m16.source === 'topic' && m16.topic === 'Проверка спроса' && m16.topicVolume === '2 400 поисков в месяц', `тема по признакам — как была, без «подобрал ИИ»: ${JSON.stringify(m16)}`)
+  // 1.12.2026: «Спрос высокий · по теме» длиннее прежней метки — на телефоне в углу фото и в строке
+  // «Списка» не шире своего места. Здесь, пока DataForSEO не ответил: дальше у товаров свои цифры и «по теме» нет
+  const topicPhone = await newPage({ width: 390, height: 844 })
+  const chipsFit = sel => topicPhone.locator(sel).evaluateAll(ls => ls.map(l => ({
+    byTopic: l.textContent.includes('по теме'),
+    fits: l.getBoundingClientRect().right <= l.parentElement.getBoundingClientRect().right + 0.5 && l.scrollWidth <= l.clientWidth + 1,
+  })))
+  const gridChips = await chipsFit('[data-testid=offer-demand-level]')
+  if (SHOTS) {
+    const topicCard = topicPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1016' })
+    await topicCard.scrollIntoViewIfNeeded()
+    await topicCard.screenshot({ path: `${SHOTS}/offer-topic-390.png` })
+  }
+  await topicPhone.locator('[data-testid=offers-view-list]').click()
+  await topicPhone.locator('[data-testid=offer-row]').first().waitFor({ timeout: 10000 })
+  const rowChips = await chipsFit('[data-testid=offer-row-level]')
+  const fitText = list => `${list.filter(c => c.fits).length} из ${list.length}, «по теме» — ${list.filter(c => c.byTopic).length}`
+  check(gridChips.some(c => c.byTopic) && gridChips.every(c => c.fits) && rowChips.some(c => c.byTopic) && rowChips.every(c => c.fits), `метка «по теме» на телефоне — в углу фото и в строке списка помещается: ${fitText(gridChips)}; ${fitText(rowChips)}`)
+  if (SHOTS) {
+    const topicRow = topicPhone.locator('[data-testid=offer-row]', { hasText: 'PO-1016' })
+    await topicRow.scrollIntoViewIfNeeded()
+    await topicRow.screenshot({ path: `${SHOTS}/offer-topic-row-390.png` })
+  }
+  await topicPhone.context().close()
+
+  // 1.12.2026: запрос — в два слова; разобранное по прежнему правилу (без пометки v) ИИ разбирает заново, один раз.
+  // Ключи jsonb идут по длине — «v» первым
+  const offer13 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1013';`, { c: openId })
+  const offer19 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1019';`, { c: openId })
+  psql(`UPDATE public.supplier_offers SET demand_guess = '[{"query": "похожие игрушки 1013 с лифтом", "topic": null}]' WHERE id = :'o';`, { o: offer13 })
+  const guess19 = () => psql(`SELECT coalesce(demand_guess::text, 'null') || ' ' || coalesce(guessed_at::text, '-') FROM public.supplier_offers WHERE id = :'o';`, { o: offer19 })
+  const g19Before = guess19()
+  await reload(page)
+  const oldRuleLeft = sp(await page.locator('[data-testid=offers-guess-state]').textContent())
+  const oldRuleBefore = ai.guesses.length
+  await noToasts(page)
+  const oldRuleListed = listed(page)
+  await page.locator('[data-testid=offers-queries]').click()
+  const oldRuleToast = toastWith(page, 'ИИ разобрал').last()
+  await oldRuleToast.waitFor({ timeout: 60000 })
+  await oldRuleListed
+  await painted(page)
+  const g13 = JSON.parse(psql(`SELECT demand_guess::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer13 }))
+  check(oldRuleLeft === 'Не разобрано ИИ: 1 товар.' && sp(await oldRuleToast.textContent()) === 'ИИ разобрал: 1 товар' && ai.guesses.length === oldRuleBefore + 1 && ai.guesses.at(-1).items === 1 && JSON.stringify(g13) === JSON.stringify([{ v: 2, query: 'похожие игрушки 1013', topic: null }]), `разобранное по прежнему правилу — заново, один раз и с пометкой: «${oldRuleLeft}» → ${JSON.stringify(g13)}, запросов к модели ${ai.guesses.length - oldRuleBefore}`)
+  // Пост без товаров (PO-1019) разбирать нечего: не считается и не берётся — иначе вставал бы в каждый проход
+  check(guess19() === g19Before && g19Before.startsWith('null') && await page.locator('[data-testid=offers-guess-state]').count() === 0, `после — «Не разобрано ИИ» нет, пост без товаров не тронут: ${g19Before}`)
   await page.locator('[data-testid=offers-demand-none]').click()
   await painted(page)
   const noneNames = await cards(page).locator('[data-testid=offer-name]').evaluateAll(ns => ns.map(n => n.textContent.trim()))
@@ -1195,15 +1358,19 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // Запросы подобраны сами после сбора и «Прочитать»: текстом, без фото, пачками
   const ownQueries = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.search_queries IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.search_queries FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const q0 = ownQueries()
-  check(q0.with > 0 && q0.with >= q0.read && ai.queries.length > 0 && ai.queries.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40), `запросы подобраны у прочитанных: ${q0.with} из ${q0.read}, запросов к модели ${ai.queries.length}, без фото, по схеме`)
-  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']]), `фразы по товарам поста, в их порядке, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
+  check(q0.with > 0 && q0.with >= q0.read && ai.queries.length > 0 && ai.queries.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40 && r.typeFirst), `запросы подобраны у прочитанных: ${q0.with} из ${q0.read}, запросов к модели ${ai.queries.length}, без фото, по схеме, первая фраза — сам товар`)
+  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']].map(l => [{ v: 2 }, ...l])), `фразы по товарам поста, в их порядке, с пометкой правила первой, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
   // Разбор ИИ (22.11.2026) — тоже сам после сбора: текстом, со списком тем, пачками
   const ownGuess = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.demand_guess IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.demand_guess FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const g0 = ownGuess()
   check(g0.read > 0 && g0.with >= g0.read && ai.guesses.length > 0 && ai.guesses.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40 && r.topics > 0), `разбор ИИ у прочитанных: ${g0.with} из ${g0.read}, запросов к модели ${ai.guesses.length}, без фото, по схеме, со списком тем`)
-  check(JSON.stringify(g0.sample) === JSON.stringify(['1023', '2', '3', '4'].map(n => ({ query: `похожие игрушки ${n}`, topic: null }))), `разбор по товарам поста, в их порядке, строчными: ${JSON.stringify(g0.sample)}`)
+  check(JSON.stringify(g0.sample) === JSON.stringify(['1023', '2', '3', '4'].map(n => ({ v: 2, query: `похожие игрушки ${n}`, topic: null }))), `разбор по товарам поста, в их порядке, строчными: ${JSON.stringify(g0.sample)}`)
   const narrowLine = async () => sp(await page.locator('[data-testid=offers-narrow]').innerText())
   const before = await narrowLine()
+  // Доли «Спрос в Google» (макет «SupplierChannels.dc.html», 1.12.2026) — как расчёт в базе; до проверки фразы ждут
+  const coverBefore = await coverOnPage(page)
+  const coverBeforeDb = coverInDb()
+  check(JSON.stringify(coverBefore) === JSON.stringify(coverBeforeDb) && coverBefore.waiting > 0 && coverBefore.exact + coverBefore.approx === 0, `доли до проверки — как в базе: ${JSON.stringify(coverBefore)} (в базе ${JSON.stringify(coverBeforeDb)})`)
   check(/Не проверено: \d+ запрос/.test(before) && await page.locator('[data-testid=offers-check-demand]').count() === 1 && sp(await page.locator('[data-testid=offers-check-demand]').innerText()).startsWith('Узнать спрос · ≈ $'), `до проверки — «${before}», кнопка «Узнать спрос» с ценой`)
   check(await page.locator('[data-testid=offer-narrow]').count() === 0 && await page.locator('[data-testid=offer-topic]').count() > 0, 'пока DataForSEO не ответил — спрос по темам, как прежде')
   // 21.11.2026, как на бою: цифра есть у одной фразы одного товара (пришла с «Новыми запросами»).
@@ -1256,7 +1423,37 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(likeSent > 0 && sentWords.slice(0, likeSent).every(k => k.startsWith('похожие игрушки ')), `примерные запросы — в той же задаче, первыми: ${likeSent} из ${sentWords.length}`)
   check(sp(await doneToast.textContent()) === `DataForSEO ответил: ${phrases} ${Number(phrases) % 10 === 1 && Number(phrases) % 100 !== 11 ? 'запрос' : [2, 3, 4].includes(Number(phrases) % 10) && ![12, 13, 14].includes(Number(phrases) % 100) ? 'запроса' : 'запросов'}`, `уведомление: «${sp(await doneToast.textContent())}»`)
   const after = await narrowLine()
-  check(after.includes('Все запросы проверены') && await page.locator('[data-testid=offers-check-demand]').count() === 0, `после ответа — «${after}», кнопки нет`)
+  const coverAfter = await coverOnPage(page)
+  const coverAfterDb = coverInDb()
+  const doneText = await page.locator('[data-testid=offers-narrow-done]').count() ? sp(await page.locator('[data-testid=offers-narrow-done]').textContent()) : ''
+  check(doneText === 'Спрос узнан для всех' && await page.locator('[data-testid=offers-check-demand]').count() === 0, `после ответа — «Спрос узнан для всех», кнопки нет: «${after}»`)
+  check(JSON.stringify(coverAfter) === JSON.stringify(coverAfterDb) && coverAfter.waiting === 0 && coverAfter.exact + coverAfter.approx > 0, `доли после ответа — как в базе, ждущих нет: ${JSON.stringify(coverAfter)} (в базе ${JSON.stringify(coverAfterDb)})`)
+  if (SHOTS) {
+    await page.mouse.move(5, 5)
+    await page.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-1366.png` })
+  }
+  // «Без цифр» (отступление от макета): проверено, а Google цифр не дал — у одного товара все его фразы без цифр
+  const silenced = psql(`WITH it AS (
+    SELECT o.search_queries -> 0 AS exact, o.demand_guess -> 0 ->> 'query' AS guess
+    FROM public.supplier_offers o
+    WHERE o.status = 'new' AND jsonb_typeof(o.search_queries -> 0) = 'array' AND o.demand_guess -> 0 ->> 'v' = '2'
+    ORDER BY o.posted_at DESC, o.id LIMIT 1
+  ), ph AS (
+    SELECT jsonb_array_elements_text(exact) AS p FROM it UNION SELECT guess FROM it WHERE guess IS NOT NULL
+  )
+  SELECT coalesce(json_agg(json_build_object('k', k.keyword, 'v', k.search_volume)), '[]') FROM public.market_demand_keywords k JOIN ph ON ph.p = k.keyword;`)
+  psql(`UPDATE public.market_demand_keywords SET search_volume = NULL WHERE keyword IN (SELECT s.k FROM json_to_recordset(:'s'::json) AS s(k text, v int));`, { s: silenced })
+  await reload(page)
+  const coverSilent = await coverOnPage(page)
+  const coverSilentDb = coverInDb()
+  if (SHOTS)
+    await page.locator('[data-testid=offers-narrow]').screenshot({ path: `${SHOTS}/channels-none-1366.png` })
+  psql(`UPDATE public.market_demand_keywords k SET search_volume = s.v FROM json_to_recordset(:'s'::json) AS s(k text, v int) WHERE k.keyword = s.k;`, { s: silenced })
+  check(JSON.parse(silenced).length > 0 && JSON.stringify(coverSilent) === JSON.stringify(coverSilentDb) && coverSilent.none > 0 && coverSilent.waiting === 0, `фразы товара без цифр — «Без цифр», как в базе: ${JSON.stringify(coverSilent)} (в базе ${JSON.stringify(coverSilentDb)}), фраз ${JSON.parse(silenced).length}`)
+  // Вторая перезагрузка подряд обрывала запрос профиля — «Failed to fetch» в консоли: сначала дождаться тишины
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  await reload(page)
+  check(JSON.stringify(await coverOnPage(page)) === JSON.stringify(coverAfter), 'цифры вернули — доли прежние')
   const narrowOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).evaluate(el => ({
     level: el.querySelector('[data-testid=offer-demand-level]')?.dataset.level,
     phrase: el.querySelector('[data-testid=offer-narrow-phrase]')?.textContent.trim(),
@@ -1265,6 +1462,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     more: el.querySelector('[data-testid=offer-narrow-more]')?.textContent.replace(/\s+/g, ' ').trim(),
     items: [...el.querySelectorAll('[data-testid=offer-item-narrow]')].map(e => e.textContent.replace(/\s+/g, ' ').trim()),
     source: el.querySelector('[data-testid=offer-demand-level]')?.dataset.source,
+    label: el.querySelector('[data-testid=offer-demand-level]')?.textContent.replace(/\s+/g, ' ').trim(),
     guess: ['offer-guess-phrase', 'offer-guess-volume'].map(s => el.querySelector(`[data-testid=${s}]`)?.textContent.replace(/\s+/g, ' ').trim()).join(' — '),
   }))
   const n16 = await narrowOf('PO-1016')
@@ -1274,10 +1472,12 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   const n23 = await narrowOf('PO-1023')
   check(n16.more === 'ещё: «игрушка po 1016 купить» 5 000', `у товара — и другие фразы с цифрами: «${n16.more}»`)
   check(JSON.stringify(n23.items) === JSON.stringify(['Ищут «набор b 2 точно» — 70 в месяц', 'Ищут «набор b 3 точно» — 70 в месяц']), `второй и третий товар поста — свой спрос: ${JSON.stringify(n23.items)}`)
-  check(n13.level === 'low' && n13.volume === '30 поисков в месяц', `PO-1013 — тема «средняя», а фраза — низкий: ${JSON.stringify(n13)}`)
-  // 22.11.2026: по названию не ищут (было — «спроса нет») — уровень по примерному запросу, 40 — нижняя треть своих
-  check(n18.level === 'low' && n18.source === 'type' && n18.volume === 'ищут слишком редко — цифр нет' && n18.guess === '«похожие игрушки 1018» — 40 поисков в месяц', `PO-1018 — по названию не ищут, уровень по примерному запросу: ${JSON.stringify(n18)}`)
+  // 30.11.2026: уровень фразы — по числу поисков, не третями; 30 — ровно с границы «среднего»
+  check(n13.level === 'mid' && n13.source === 'narrow' && n13.volume === '30 поисков в месяц', `PO-1013 — фраза 30 поисков в месяц: «средний», по фразе, а не по теме: ${JSON.stringify(n13)}`)
+  // 22.11.2026: по названию не ищут (было — «спроса нет») — уровень по примерному запросу; 20 в месяц — низкий
+  check(n18.level === 'low' && n18.source === 'type' && n18.volume === 'ищут слишком редко — цифр нет' && n18.guess === '«похожие игрушки 1018» — 20 поисков в месяц', `PO-1018 — по названию не ищут, уровень по примерному запросу: ${JSON.stringify(n18)}`)
   check(n16.source === 'narrow' && n16.guess === '«похожие игрушки 1016» — 480 поисков в месяц', `у PO-1016 уровень по своей фразе, примерный — рядом: ${n16.guess}`)
+  check(n16.label === 'Спрос высокий' && n13.label === 'Спрос средний' && n18.label === 'Спрос низкий', `уровень по своей фразе и по примерному запросу — без «по теме»: ${n16.label}, ${n13.label}, ${n18.label}`)
   if (SHOTS)
     await page.locator('[data-testid=offer-card]', { hasText: 'PO-1018' }).screenshot({ path: `${SHOTS}/offer-type.png` })
   await page.locator('[data-testid=offers-demand-high]').click()
@@ -1298,6 +1498,53 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   psql(`DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   check(resend.status === 400 && resend.json?.message?.startsWith('Проверять нечего') && sent.length === dfs.requests.filter(r => r.url.endsWith('/live')).length, `повторно — «проверять нечего», в DataForSEO не ходили: ${resend.status}`)
 
+  console.log('\n== запросы по новому правилу (2.12.2026): первым — сам товар, подобранное прежде — заново, один раз')
+  // Владелец: «он слишком узко ищет и поэтому цифр нет». Подобранное прежним правилом — без пометки
+  // {"v": 2}: на бою так у всех постов до выкатки и у подобранного старой вкладкой после неё.
+  // Прежние фразы остаются как есть (DataForSEO их уже проверял), впереди — новая первая: сам товар
+  const offer23 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1023';`, { c: openId })
+  const q23 = () => JSON.parse(psql(`SELECT search_queries::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 }))
+  const q23Saved = psql(`SELECT search_queries::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 })
+  const q23At = psql(`SELECT queries_at::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 })
+  psql(`UPDATE public.supplier_offers SET search_queries = :'q'::jsonb WHERE id = :'o';`, { o: offer23, q: JSON.stringify([['игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'], ['набор b 2 узко'], [], ['набор b 4 точно']]) })
+  psql(`INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('игрушка po 1023 узко с проекцией', 40), ('набор b 2 узко', NULL);`)
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  await reload(page)
+  const dueText = sp(await page.locator('[data-testid=offers-narrow-state]').textContent())
+  const dueButton = await page.locator('[data-testid=offers-queries]').count()
+  if (SHOTS)
+    await page.locator('[data-testid=offers-narrow]').screenshot({ path: `${SHOTS}/channels-repick-1366.png` })
+  const askedBefore = ai.queries.length
+  await noToasts(page)
+  const repickListed = listed(page)
+  await page.locator('[data-testid=offers-queries]').click()
+  const repickToast = toastWith(page, 'Запросы покупателей подобраны').last()
+  await repickToast.waitFor({ timeout: 60000 })
+  await repickListed
+  await painted(page)
+  const repickText = sp(await repickToast.textContent())
+  const repickAsked = ai.queries.slice(askedBefore)
+  check(dueText === 'Ждут подбора запросов: 1 товар.' && dueButton === 1 && repickText === 'Запросы покупателей подобраны: 1 товар' && repickAsked.length === 1 && repickAsked[0].items === 4 && repickAsked[0].typeFirst, `подобранное прежним правилом — «${dueText}», кнопка ${dueButton}; одним запросом к модели по новому правилу: ${JSON.stringify(repickAsked)}; «${repickText}»`)
+  const q23After = q23()
+  check(JSON.stringify(q23After) === JSON.stringify([
+    [{ v: 2 }, 'игрушка po 1023 точно', 'игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'],
+    [{ v: 2 }, 'набор b 2 точно', 'набор b 2 узко'],
+    [{ v: 2 }, 'набор b 3 точно', 'набор b 3 купить'],
+    [{ v: 2 }, 'набор b 4 точно'],
+  ]), `пометка первой, впереди прежних — новая первая фраза, прежние как были; у товара без прежних фраз — все новые; повторов нет: ${JSON.stringify(q23After)}`)
+  const card23 = sp(await page.locator('[data-testid=offer-card]', { hasText: 'PO-1023' }).locator('[data-testid=offer-narrow]').innerText())
+  const coverRepick = await coverOnPage(page)
+  const coverRepickDb = coverInDb()
+  check(card23.includes('игрушка po 1023 узко с проекцией') && card23.includes('игрушка po 1023 точно') && !/object|\{|\bv\b/.test(card23) && JSON.stringify(coverRepick) === JSON.stringify(coverRepickDb), `на карточке — новая и прежняя фразы, пометки не видно: «${card23}»; доли как в базе: ${JSON.stringify(coverRepick)} (в базе ${JSON.stringify(coverRepickDb)})`)
+  // Один раз: подобранное по новому правилу второй раз не берётся — ни кнопкой, ни сервером
+  const again = await api('/api/admin/supplier-offers/queries', adminToken, {})
+  check(await page.locator('[data-testid=offers-narrow-state]').count() === 0 && await page.locator('[data-testid=offers-queries]').count() === 0 && again.status === 200 && again.json?.done === 0 && again.json?.left === 0 && ai.queries.length === askedBefore + 1, `второй раз не подбирается: «Ждут подбора» и кнопки нет, сервер — ${JSON.stringify(again.json)}, к модели не ходили`)
+  psql(`UPDATE public.supplier_offers SET search_queries = :'q'::jsonb, queries_at = :'t'::timestamptz WHERE id = :'o';`, { o: offer23, q: q23Saved, t: q23At })
+  psql(`DELETE FROM public.market_demand_keywords WHERE keyword IN ('игрушка po 1023 узко с проекцией', 'набор b 2 узко');`)
+  await reload(page)
+  // Дальше «На сайт» сразу уходит со страницы — недогруженный запрос профиля оборвался бы: «Failed to fetch» в консоли
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+
   console.log('\n== «На сайт»')
   const offerIdOf = m => psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND message_id = ${m};`, { c: openId })
   // Не дождались — false, а не обрыв стража: на сборке без «Текстов для сайта» видно, какие проверки не прошли
@@ -1313,7 +1560,8 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   ai.hold = new Promise(r => ai.release = r)
   const form = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1014)}`, false)
   await form.locator('[data-testid=draft-duplicate]').waitFor({ timeout: 30000 })
-  check(sp(await form.locator('[data-testid=draft-duplicate]').textContent()).startsWith('Артикул PO-1014 уже есть на сайте: «Проверка дубля».') && await form.locator(`[data-testid=draft-duplicate] a[href="/admin/products/${dupId}"]`).count() === 1, 'артикул уже на сайте — предупреждение и ссылка на товар')
+  // С 2.12.2026 — та же сверка, что «Есть у нас» на карточке поставщика, с остатком
+  check(sp(await form.locator('[data-testid=draft-duplicate]').textContent()) === 'Этот товар уже есть у нас: «Проверка дубля», арт. PO-1014, на складе нет. Второй карточкой его заводить не нужно. Открыть товар' && await form.locator(`[data-testid=draft-duplicate] a[href="/admin/products/${dupId}"]`).count() === 1, 'артикул уже на сайте — предупреждение с остатком и ссылка на товар')
   check(await form.locator('#cost_price').inputValue() === '2500', `цена с фото — тоже в закупочную: ${await form.locator('#cost_price').inputValue()}`)
   // ИИ — только по кнопке (26.11.2026): «будут ситуации, когда я не захочу добавлять такой товар, а токены были уже потрачены»
   const start14 = form.locator('[data-testid=ai-writer-start]')
@@ -1376,6 +1624,30 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
 
   // Клик со страницы, а не переход по адресу: ссылка ведёт куда надо
   await page.route('**/api/seo/notify-indexing', r => r.fulfill({ json: { success: true, indexnow: { submitted: false, urls_count: 0 }, yandex_ping: { submitted: false }, bing_ping: { submitted: false } } }))
+  // Персонаж (27.11.2026): тема-франшиза по названию товара — второй темой в блоке СПРОС. Спрос у неё меньше,
+  // чем у темы «низкий» (100), — иначе по признакам первой выбралась бы она сама
+  psql(`INSERT INTO public.market_demand_topics (name, kind, keywords, match_terms) VALUES ('Проверка спроса персонаж', 'franchise', '{"проверка персонажа po-1013"}', '{"po-1013"}');
+INSERT INTO public.market_demand_keywords (keyword, search_volume) VALUES ('проверка персонажа po-1013', 50) ON CONFLICT (keyword) DO UPDATE SET search_volume = 50;`)
+  // «Прокачать ИИ» (3.12.2026): запросы, по которым Google показывает сайт, — по теме товара, только последнего
+  // обновления, без «не использовать», без уже ушедших в СПРОС, без слов чужой темы («Проверка спроса средний» —
+  // po-1014 — к PO-1013 не подходит) и без запросов с одним показом; правило владельца — в системном промпте
+  const knowledge = psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't'
+  if (knowledge) {
+    psql(`
+INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 95, current_date - 6, 1, 1) RETURNING id AS old \\gset
+INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 92, current_date - 3, 5, 3) RETURNING id AS cur \\gset
+INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, impressions, clicks, position, refresh_id) VALUES
+  ('search_console', 'po-1013 прошлое обновление', '/catalog/a', 'category', 900, 0, 5, :old),
+  ('search_console', 'проверка спроса po-1013', '/catalog/a', 'category', 500, 9, 3, :cur),
+  ('search_console', 'po-1013 купить', '/catalog/a', 'category', 140, 2, 7.5, :cur),
+  ('search_console', 'po-1013 купить', '/catalog/products/b', 'product', 10, 0, 12, :cur),
+  ('search_console', 'po-1013 алматы', '/catalog/a', 'category', 60, 0, 25, :cur),
+  ('search_console', 'po-1013 и po-1014 вместе', '/catalog/a', 'category', 300, 0, 4, :cur),
+  ('search_console', 'po-1013 один показ', '/catalog/a', 'category', 1, 0, 2, :cur),
+  ('search_console', 'po-1013 каспи', '/catalog/a', 'category', 90, 0, 9, :cur),
+  ('search_console', 'совсем другое', '/catalog/z', 'category', 999, 0, 5, :cur);
+INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Проверка правила: пиши «машинка», а не «авто»'), ('stop', 'po-1013 каспи'), ('stop', 'кукла');`)
+  }
   await page.locator('[data-testid=offer-card]', { hasText: 'PO-1013' }).locator('[data-testid=offer-to-site]').click()
   await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1013), { timeout: 30000 })
   const t13 = TEXTS['PO-1013']
@@ -1404,6 +1676,29 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(w13?.model === WRITER && w13.effort === 'low' && w13.format === 'json_schema' && w13.fields === 'name,description,seo_description,category,brand,new_brand' && w13.cache === 'ephemeral', `запрос — ${WRITER}, низкий уровень рассуждений, ответ по схеме, правила в кеше: ${JSON.stringify(w13 && { model: w13.model, effort: w13.effort, format: w13.format, cache: w13.cache })}`)
   check(w13?.rules && !w13.clipboardAnswer && w13.listed, 'в промпте — правила и задание кнопки «Скопировать промпт», без строк «Имя поля:», со списками разделов и брендов сайта')
   check(JSON.stringify(w13?.images) === '["base64 image/png как отдано"]' && w13.data.includes('- Код модели (артикул с коробки): PO-1013') && !/₸|Цена \d/.test(w13.data), `модели — фото поста из бакета и подпись без цены: ${JSON.stringify(w13?.images)}`)
+  // Тексты по спросу (27.11.2026): фразы товара и его темы с поисками в месяц — в сообщении модели и строкой в карточке
+  const demand13 = /СПРОС \(что покупатели ищут в Google по Казахстану, запросов в месяц\):\n([\s\S]*?)(?:\n\nПОИСК ПО САЙТУ|$)/.exec(w13?.data ?? '')?.[1] ?? ''
+  check(w13?.demandRule && /^Запросы про этот товар:\n(?:- [^\n]+\n)*- игрушка po 1013 [^\n]+ — 30\n/.test(demand13) && demand13.includes('Частые запросы темы «Проверка спроса низкий»:\n- проверка спроса po-1013 — 100'), `модели — правило про спрос и блок СПРОС: фразы товара (30) и темы (100): ${JSON.stringify(demand13)}`)
+  check(w13?.demandSpecific, 'правило про спрос: тип в названии — точный запрос, а не общее слово раздела; числа поисков — не в текст')
+  check(demand13.endsWith('Частые запросы темы «Проверка спроса низкий»:\n- проверка спроса po-1013 — 100\nЧастые запросы темы «Проверка спроса персонаж»:\n- проверка персонажа po-1013 — 50'), `персонаж из названия товара — второй темой после темы товара: ${JSON.stringify(demand13)}`)
+  const demandLine13 = await textOf(page.locator('[data-testid=ai-writer-demand]'))
+  check(demandLine13.startsWith('Написано под запросы покупателей: «') && demandLine13.includes('«проверка спроса po-1013» — 100 в мес.') && /po 1013[^»]*» — 30 в мес\./.test(demandLine13), `в карточке — под какие запросы написано: ${demandLine13}`)
+  check(demandLine13.endsWith('«проверка персонажа po-1013» — 50 в мес.'), `в карточке — и запрос персонажа: ${demandLine13}`)
+  if (knowledge) {
+    const site13 = /ПОИСК ПО САЙТУ \(запросы, по которым Google уже показывает uhti\.kz: показов за 3 месяца и среднее место сайта\):\n([\s\S]*)$/.exec(w13?.data ?? '')?.[1] ?? ''
+    check(site13 === 'Тема «Проверка спроса низкий»:\n- po-1013 купить — 150 показов, место 8\n- po-1013 алматы — 60 показов, место 25', `модели — ПОИСК ПО САЙТУ: запросы темы последнего обновления, без «не использовать», ушедших в СПРОС, чужой темы и одного показа: ${JSON.stringify(site13)}`)
+    check(w13?.siteRule && w13.ownerRules === '- Проверка правила: пиши «машинка», а не «авто»', `в системном промпте — как читать ПОИСК ПО САЙТУ и правило владельца: ${JSON.stringify(w13?.ownerRules)}`)
+    check(!/^- кукла —/m.test(demand13), `«не использовать» — и в СПРОС, «кукла» модели не ушла: ${JSON.stringify(demand13)}`)
+    const siteHead13 = await textOf(page.locator('[data-testid=ai-writer-site] p'))
+    const siteLines13 = (await page.locator('[data-testid=ai-writer-site] li').allTextContents()).map(sp)
+    check(siteHead13 === 'По этим запросам Google уже показывает сайт:' && siteLines13.join(' | ') === '«po-1013 купить» — 150 показов за 3 мес. | «po-1013 алматы» — 60 показов за 3 мес.', `в карточке — запросы сайта: ${siteHead13} ${siteLines13.join(' | ')}`)
+    check(await textOf(page.locator('[data-testid=ai-writer-rules]')) === 'Правил из «Прокачать ИИ» учтено: 1', 'в карточке — сколько правил учтено')
+    psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
+  }
+  else {
+    check(!(w13?.data ?? '').includes('ПОИСК ПО САЙТУ') && !w13?.ownerRules, 'без миграции «Прокачать ИИ» — тексты пишутся как прежде, без знаний')
+  }
+  psql(`DELETE FROM public.market_demand_topics WHERE name = 'Проверка спроса персонаж'; DELETE FROM public.market_demand_keywords WHERE keyword = 'проверка персонажа po-1013';`)
   check(ai.writerRetrieved <= 1, `справка о модели текстов — не больше одной на сервер: ${ai.writerRetrieved}`)
   const lines13 = await usageLines(page)
   check(ai.rates <= 1 && lines13[0] === SPENT_LINE && lines13.at(-1) === RATE_LINE, `курс — не больше одного запроса за день на сервер (${ai.rates}), расход второго описания — той же строкой`)
@@ -1459,6 +1754,21 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   await page.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
   const brandBack = await textOf(page.locator('[data-testid=ai-writer-brand]'))
   check(back13 && brandBack === `Бренд: ${NEW_BRAND}` && await page.locator('[data-testid=ai-brand]').count() === 0 && await page.locator('button[role=combobox]').filter({ hasText: NEW_BRAND }).count() === 1 && await page.locator('#name').inputValue() === t13.name && ai.writes.filter(w => w.article === 'PO-1013').length === writes13, `после перезагрузки бренд, созданный кнопкой, — уже не «новый» и выбран, тексты на месте, к модели не ходили: «${brandBack}»`)
+  // Остаток — только с приёмкой (30.11.2026): владелец вписывал остаток, и «Оприходовать»
+  // прибавляла пришедшее сверху — на бою 6 + 5 = 11. Товар ляжет в заказ — поле закрыто и стоит 0
+  const stockInput = page.locator('#stock')
+  const orderQty = page.locator('[data-testid=supplier-order-qty]')
+  const stockNote = page.locator('[data-testid=stock-from-receipt]')
+  check(await stockInput.isDisabled() && await stockInput.inputValue() === '0' && await textOf(stockNote) === 'Остаток придёт с приёмкой: в заказ поставщику — 5 шт. Товар уже на руках — поставьте «В заказ поставщику» 0.', `остаток закрыт — придёт с приёмкой: ${await stockInput.isDisabled() ? 'закрыт' : 'открыт'}, «${await stockInput.inputValue()}», «${await textOf(stockNote)}»`)
+  if (SHOTS)
+    await stockInput.locator('xpath=..').screenshot({ path: `${SHOTS}/stock-from-receipt-1366.png` })
+  // Товар на руках — «В заказ поставщику» 0: остаток вписывается; снова 5 — поле закрыто, вписанное обнулено
+  await orderQty.fill('0')
+  const openWhenZero = await stockInput.isEnabled() && !(await stockNote.count())
+  await stockInput.fill('6')
+  await orderQty.fill('5')
+  await sleep(300)
+  check(openWhenZero && await stockInput.isDisabled() && await stockInput.inputValue() === '0', `«В заказ» 0 — остаток открыт (${openWhenZero}); снова 5 — вписанные 6 обнулены: «${await stockInput.inputValue()}»`)
   await page.locator('#price').fill('1990')
   await page.getByRole('button', { name: 'Создать товар' }).click()
   await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
@@ -1470,9 +1780,289 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(made.category === categoryId && Boolean(made.brand) && made.brand === brandRow?.id && made.description === t13.description && made.seo === t13.seo_description, `у товара — раздел, новый бренд и тексты ИИ: раздел ${made.category === categoryId ? 'свой' : made.category}, бренд ${made.brand && made.brand === brandRow?.id ? 'новый' : made.brand}`)
   check(psql(`SELECT status FROM public.supplier_offers WHERE id = '${offerIdOf(1013)}';`) === 'added', 'у поставщика товар отмечен «Добавлен»')
   // С 26.11.2026 созданный из «На сайт» ложится в формирующийся заказ своему поставщику и скрыт до приёмки («Поставки»)
-  const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
-  check(drafted.active === false && drafted.qty === 5, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.) и скрыт с сайта до приёмки`)
+  const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'stock', p.stock_quantity, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
+  check(drafted.active === false && drafted.qty === 5 && drafted.stock === 0, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.), скрыт с сайта до приёмки, остаток ${drafted.stock} — придёт с приёмкой`)
+
+  // Варианты в посте (1.12.2026). Владелец: «поставщики не упариваются с вариантами — выкладывают один пост,
+  // и в нём может быть несколько вариантов или цветов». ИИ выписывает их списком, «На сайт» заводит по товару на вариант
+  console.log('\n== варианты в посте: по товару на вариант')
+  // Ждём саму карточку, а не тишину сети: networkidle здесь однажды не наступил за 120 с, причина не найдена
+  await page.goto(`${BASE}/admin/supplier-offers`, { waitUntil: 'load', timeout: 120000 })
+  const card25 = page.locator('[data-testid=offer-card]', { hasText: 'PO-1025' })
+  await card25.waitFor({ timeout: 60000 })
+  await painted(page)
+  const variants25 = await textOf(card25.locator('[data-testid=offer-variants]'))
+  const variantLines = await page.locator('[data-testid=offer-variants]').count()
+  check(variants25 === 'Варианты: красный · синий · зелёный' && variantLines === 1, `на карточке — строка вариантов, у товаров без вариантов её нет: «${variants25}», строк ${variantLines}`)
+  if (SHOTS)
+    await card25.screenshot({ path: `${SHOTS}/offer-variants-1366.png` })
+  const phone25 = await newPage({ width: 390, height: 844 })
+  const phoneCard25 = phone25.locator('[data-testid=offer-card]', { hasText: 'PO-1025' })
+  await phoneCard25.scrollIntoViewIfNeeded()
+  check(await noScroll(phone25) && await phoneCard25.locator('[data-testid=offer-variants]').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'строка вариантов на телефоне — в ширину карточки')
+  if (SHOTS)
+    await phoneCard25.screenshot({ path: `${SHOTS}/offer-variants-390.png` })
+  await phone25.goto(`${BASE}/admin/products/new?offer=${offerIdOf(1025)}`, { waitUntil: 'load', timeout: 120000 })
+  await phone25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  const rowsFit = await phone25.locator('[data-testid=variant-row]').evaluateAll(rows => rows.map(r => r.scrollWidth <= r.clientWidth + 1 && r.getBoundingClientRect().right <= document.documentElement.clientWidth))
+  check(await noScroll(phone25) && rowsFit.length === 3 && rowsFit.every(Boolean), `список вариантов на телефоне — без прокрутки вбок, строки в ширину экрана: ${rowsFit.join(', ')}`)
+  if (SHOTS)
+    await phone25.locator('[data-testid=offer-variants-card]').screenshot({ path: `${SHOTS}/variants-card-390.png` })
+  await phone25.context().close()
+  // ИИ вариантов не нашёл (или пост прочитан до 1.12.2026) — та же галочка, а варианты вписывают сами
+  const manual = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1016)}`, false)
+  const manualCard = manual.locator('[data-testid=offer-variants-card]')
+  await manualCard.waitFor({ timeout: 30000 })
+  const manualOff = sp(await manualCard.textContent()).startsWith('Несколько цветов или видов — завести каждый отдельным товаром') && await manual.locator('[data-testid=variant-row]').count() === 0 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
+  await manual.locator('[data-testid=variants-enabled]').click()
+  await manual.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  const manualNames = await manual.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value))
+  const manualQty = await manual.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value))
+  await manual.locator('[data-testid=variant-name]').nth(0).fill('розовый')
+  await manual.locator('[data-testid=variant-name]').nth(1).fill('голубой')
+  // Галочка стоит — подсказки «поставьте галочку» уже нет
+  const manualOn = await manual.getByRole('button', { name: 'Завести 2 варианта' }).count() === 1 && await manual.locator('[data-testid=supplier-order]').count() === 0 && await manual.locator('[data-testid=variants-manual]').count() === 1 && !sp(await manualCard.textContent()).includes('поставьте галочку')
+  check(manualOff && JSON.stringify(manualNames) === '["",""]' && JSON.stringify(manualQty) === '["5","5"]' && manualOn, `ИИ вариантов не нашёл — галочка «Несколько цветов или видов…»; поставлена — две пустые строки по 5 шт.; вписаны — «Завести 2 варианта»: ${manualOff} · ${JSON.stringify(manualNames)} · ${JSON.stringify(manualQty)} · ${manualOn}`)
+  if (SHOTS)
+    await manualCard.screenshot({ path: `${SHOTS}/variants-manual-1366.png` })
+  await manual.context().close()
+
+  await card25.locator('[data-testid=offer-to-site]').first().click()
+  await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1025), { timeout: 30000 })
+  const variantsCard = page.locator('[data-testid=offer-variants-card]')
+  const variantsShown = await appeared(page.locator('[data-testid=variant-row]').first())
+  await page.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  const variantsState = async () => ({
+    names: await page.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value)),
+    qty: await page.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value)),
+    total: await textOf(page.locator('[data-testid=variants-total]')),
+  })
+  const vs0 = await variantsState()
+  check(variantsShown && JSON.stringify(vs0.names) === '["красный","синий","зелёный"]' && JSON.stringify(vs0.qty) === '["5","5","5"]' && vs0.total === 'В заказ поставщику — 3 варианта, всего 15 шт. До приёмки варианты скрыты с сайта.', `«Варианты из поста» — что прочитал ИИ, по 5 шт.: ${vs0.names.join(', ')} · ${vs0.qty.join(', ')} · «${vs0.total}»`)
+  // Число не отрывается от слова: на 390 «15» уезжало в конец строки, «шт.» — на следующую
+  const rawTotal = await page.locator('[data-testid=variants-total]').textContent()
+  const rawNote = await page.locator('[data-testid=stock-from-receipt]').textContent()
+  check(rawTotal.includes('3\u00A0варианта') && rawTotal.includes('15\u00A0шт.') && rawNote.includes('15\u00A0шт.'), 'число и «шт.» / «варианта» — неразрывно, переносом не разрываются')
+  const stockNote25 = await textOf(page.locator('[data-testid=stock-from-receipt]'))
+  check(await page.locator('[data-testid=supplier-order]').count() === 0 && await page.getByRole('button', { name: 'Завести 3 варианта' }).count() === 1 && await page.locator('#stock').isDisabled() && stockNote25 === 'Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего 15 шт.', `общего «В заказ поставщику» нет, кнопка «Завести 3 варианта», остаток закрыт: «${stockNote25}»`)
+  // Поставщик не даёт выбрать цвет — галочку снимают, и заводится один товар, как раньше
+  await page.locator('[data-testid=variants-enabled]').click()
+  const asOne = await appeared(page.locator('[data-testid=supplier-order]'), 5000) && await page.getByRole('button', { name: 'Создать товар' }).count() === 1 && await page.locator('[data-testid=variant-row]').count() === 0
+  await page.locator('[data-testid=variants-enabled]').click()
+  await page.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  check(asOne && await page.locator('[data-testid=variant-row]').count() === 3 && await page.locator('[data-testid=supplier-order]').count() === 0, 'галочка снята — один товар и общее «В заказ поставщику»; снова поставлена — список на месте')
+  // ИИ ошибся: «зелёный» на фото — жёлтый, синего нет, зато есть тигр; у каждого своё количество
+  const variantRowAt = i => page.locator('[data-testid=variant-row]').nth(i)
+  await variantRowAt(2).locator('[data-testid=variant-name]').fill('жёлтый')
+  await variantRowAt(1).locator('[data-testid=variant-remove]').click()
+  await page.locator('[data-testid=variant-add]').click()
+  await variantRowAt(2).locator('[data-testid=variant-name]').fill('тигр')
+  for (const [i, q] of [[0, '2'], [1, '3'], [2, '1']])
+    await variantRowAt(i).locator('[data-testid=variant-qty]').fill(q)
+  const vs1 = await variantsState()
+  check(JSON.stringify(vs1.names) === '["красный","жёлтый","тигр"]' && JSON.stringify(vs1.qty) === '["2","3","1"]' && vs1.total === 'В заказ поставщику — 3 варианта, всего 6 шт. До приёмки варианты скрыты с сайта.', `список правится — переименовать, убрать, добавить, своё количество: ${vs1.names.join(', ')} · ${vs1.qty.join(', ')} · «${vs1.total}»`)
+  if (SHOTS)
+    await variantsCard.screenshot({ path: `${SHOTS}/variants-card-1366.png` })
+  await page.locator('#price').fill('2490')
+  await page.getByRole('button', { name: 'Завести 3 варианта' }).click()
+  await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
+  const v25 = JSON.parse(psql(`SELECT coalesce(json_agg(json_build_object('name', p.name, 'sku', p.sku, 'slug', p.slug, 'group', p.model_group_id, 'colorName', p.color_name, 'active', p.is_active, 'stock', p.stock_quantity, 'cost', p.cost_price, 'price', p.price, 'supplier', p.supplier_id::text,
+    'images', (SELECT count(*) FROM public.product_images i WHERE i.product_id = p.id),
+    'color', (SELECT o.value FROM public.product_attribute_values v JOIN public.attribute_options o ON o.id = v.option_id JOIN public.attributes a ON a.id = v.attribute_id WHERE v.product_id = p.id AND a.slug = 'color'),
+    'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) ORDER BY p.created_at), '[]') FROM public.products p WHERE p.sku LIKE 'PO-1025-%';`))
+  check(JSON.stringify(v25.map(p => p.name)) === JSON.stringify(['Игрушка PO-1025, красный', 'Игрушка PO-1025, жёлтый', 'Игрушка PO-1025, тигр']) && JSON.stringify(v25.map(p => p.sku)) === JSON.stringify(['PO-1025-красный', 'PO-1025-жёлтый', 'PO-1025-тигр']), `по товару на вариант — вариант в названии и артикуле: ${v25.map(p => `${p.name} (${p.sku})`).join('; ')}`)
+  const groups25 = [...new Set(v25.map(p => p.group))]
+  check(groups25.length === 1 && Boolean(groups25[0]) && new Set(v25.map(p => p.slug)).size === 3, `одна группа вариаций, адреса разные: группа ${groups25.join(', ')}`)
+  check(JSON.stringify(v25.map(p => p.colorName)) === '["Красный","Жёлтый","Тигр"]' && JSON.stringify(v25.map(p => p.color)) === '["Красный","Жёлтый",null]', `вариант — в color_name, цвет — в «Цвете» сайта, у тигра «Цвета» нет: ${v25.map(p => `${p.colorName}/${p.color}`).join(', ')}`)
+  check(v25.length === 3 && v25.every(p => p.active === false && p.stock === 0 && p.images === 1 && Number(p.price) === 2490 && Number(p.cost) === 1025 && p.supplier === supplierOpenId), `общее у всех: цена 2490, закупочная 1025, поставщик, фото поста; скрыты до приёмки, остаток 0: ${v25.map(p => `${p.active}/${p.stock}/${p.images}/${p.price}/${p.cost}`).join(', ')}`)
+  check(JSON.stringify(v25.map(p => p.qty)) === '[2,3,1]', `в заказе поставщику — свои количества: ${v25.map(p => p.qty).join(', ')}`)
+  check(psql(`SELECT status FROM public.supplier_offers WHERE id = '${offerIdOf(1025)}';`) === 'added', 'у поставщика пост отмечен «Добавлен»')
+  const variantsToast = toastWith(page, 'Заведено 3 варианта: красный, жёлтый, тигр')
+  const variantsToastText = await appeared(variantsToast, 10000) ? await textOf(variantsToast) : ''
+  check(/В заказ №\d+ поставщику: красный — 2, жёлтый — 3, тигр — 1 шт\. До приёмки варианты скрыты с сайта\./.test(variantsToastText) && await page.locator('[data-sonner-toast]', { hasText: 'Игрушка PO-1025' }).count() === 0, `одно уведомление на все варианты, без «Товар … создан» на каждый: «${variantsToastText}»`)
+  // Второй раз те же варианты — ни одного: адрес и артикул «красного» уже заняты
+  const again25 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1025)}`, false)
+  await again25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  // «Есть у нас» (2.12.2026): заведённые варианты — «похожие» на артикул поста: PO-1025 ↔ PO-1025-жёлтый
+  const similar25 = await textOf(again25.locator('[data-testid=draft-similar]'))
+  const similar25Id = (await again25.locator('[data-testid=draft-similar] a').getAttribute('href').catch(() => ''))?.split('/').pop() ?? ''
+  check(similar25.startsWith('Похожий товар у нас: «Игрушка PO-1025, жёлтый», арт. PO-1025-жёлтый, на складе нет.') && /^[0-9a-f-]{36}$/.test(similar25Id) && psql(`SELECT sku FROM public.products WHERE id = :'p';`, { p: similar25Id }) === 'PO-1025-жёлтый', `повтор поста с вариантами — «Похожий товар у нас» со ссылкой на вариант: ${similar25}`)
+  await again25.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  await again25.locator('#price').fill('2490')
+  await again25.getByRole('button', { name: 'Завести 3 варианта' }).click()
+  const takenToast = toastWith(again25, 'Такие товары уже есть на сайте')
+  const takenText = await appeared(takenToast, 15000) ? await textOf(takenToast) : ''
+  check(takenText.includes('Игрушка PO-1025, красный') && new URL(again25.url()).pathname === '/admin/products/new' && psql(`SELECT count(*) FROM public.products WHERE sku LIKE 'PO-1025%';`) === '3', `повтор — «Такие товары уже есть на сайте», новых нет: «${takenText}»`)
+  await again25.context().close()
+
   await page.unroute('**/api/seo/notify-indexing')
+
+  // «Есть у нас» (2.12.2026). Владелец: «бывает такое что такой товар уже есть на складе основном — как он будет
+  // добавляться, и почему в товарах от поставщиков нет прописи, что на складе такой товар есть». Тот же артикул —
+  // «Дозаказать»: в заказ поставщику ложится наш товар, второй карточки нет
+  console.log('\n== «Есть у нас»: товар поставщика уже на складе — «Дозаказать»')
+  const supplierClosedId = psql(`SELECT id FROM public.suppliers WHERE name = '${SUPPLIER_CLOSED}';`)
+  const insertOurs = (name, sku, stock, supplier) => psql(`INSERT INTO public.products (name, slug, price, sku, stock_quantity, restock_quantity, supplier_id) VALUES (:'n', :'s', 100, :'k', ${stock}, 4, ${supplier ? `'${supplier}'` : 'NULL'}) RETURNING id;`, { n: name, s: `probe-offer-ours-${stock}-${stamp}`, k: sku }).split('\n')[0]
+  const ours16 = insertOurs('Проверка есть у нас PO-1016', 'PO-1016', 7, supplierOpenId)
+  // Артикул записан иначе — тот же товар; поставщик у него другой: дозаказ ушёл бы не тому
+  const ours21 = insertOurs('Проверка есть у нас PO-1021', 'po 1021', 2, supplierClosedId)
+  // Хвост варианта — «похожий»: «На сайт» остаётся, решает человек
+  const ours18 = insertOurs('Проверка похожий PO-1018/B', 'PO-1018/B', 3, supplierOpenId)
+  const openDraft = () => JSON.parse(psql(`SELECT coalesce((SELECT json_build_object('number', o.number, 'positions', (SELECT count(*) FROM public.supplier_order_items i WHERE i.order_id = o.id)) FROM public.supplier_orders o WHERE o.supplier_id = :'s' AND o.status = 'draft'), 'null');`, { s: supplierOpenId }))
+  const itemOf = id => JSON.parse(psql(`SELECT coalesce((SELECT json_build_object('qty', i.quantity, 'number', o.number, 'show', i.show_on_receipt) FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = :'p' AND o.status = 'draft'), 'null');`, { p: id }))
+  const offerStatus = m => psql(`SELECT status FROM public.supplier_offers WHERE id = :'o';`, { o: offerIdOf(m) })
+  // Описание тоста режется до двух строк (toast.css): hasText видит и срезанное — мерить высоту
+  const clamped = toastLocator => toastLocator.locator('[data-description]').evaluate(d => d.scrollHeight > d.clientHeight + 1).catch(() => true)
+  // Заголовок и описание — по отдельности: textContent тоста склеивает их без пробела
+  const toastParts = async toastLocator => ({ title: await textOf(toastLocator.locator('[data-title]')), desc: await textOf(toastLocator.locator('[data-description]')) })
+
+  const ourPage = await newPage({ width: 1366, height: 900 })
+  const ourCard = article => ourPage.locator('[data-testid=offer-card]', { hasText: article })
+  const oursOf = article => ourCard(article).evaluate((el) => {
+    const t = s => el.querySelector(`[data-testid=${s}]`)?.textContent.replace(/\s+/g, ' ').trim() ?? null
+    return {
+      kind: el.querySelector('[data-testid=offer-ours]')?.dataset.kind ?? null,
+      title: t('offer-ours-title'),
+      link: t('offer-ours-link'),
+      href: el.querySelector('[data-testid=offer-ours-link]')?.getAttribute('href') ?? null,
+      supplier: t('offer-ours-supplier'),
+      ordered: t('offer-ours-ordered'),
+      reorder: t('offer-reorder'),
+      open: el.querySelector('[data-testid=offer-open-ours]')?.getAttribute('href') ?? null,
+      toSite: el.querySelectorAll('[data-testid=offer-to-site]').length,
+    }
+  })
+  const o16 = await oursOf('PO-1016')
+  check(o16.kind === 'same' && o16.title === 'Есть у нас · на складе 7 шт.' && o16.link === '«Проверка есть у нас PO-1016»' && o16.href === `/admin/products/${ours16}` && !o16.supplier && !o16.ordered, `тот же артикул — «Есть у нас», остаток и ссылка на наш товар: ${JSON.stringify(o16)}`)
+  check(o16.reorder === 'Дозаказать 4 шт.' && !o16.toSite, `вместо «На сайт» — «Дозаказать» по «Дозаказать (шт)» товара: «${o16.reorder}», «На сайт» — ${o16.toSite}`)
+  const o14 = await oursOf('PO-1014')
+  check(o14.kind === 'same' && o14.title === 'Есть у нас · на складе нет' && o14.link === '«Проверка дубля»' && o14.reorder === 'Дозаказать 5 шт.' && !o14.toSite && !o14.supplier, `у нашего товара поставщик не указан — тоже «Дозаказать»; остатка нет: ${JSON.stringify(o14)}`)
+  const o21 = await oursOf('PO-1021')
+  check(o21.kind === 'same' && o21.title === 'Есть у нас · на складе 2 шт.' && o21.supplier === `Поставщик у нас — «${SUPPLIER_CLOSED}»` && o21.open === `/admin/products/${ours21}` && !o21.reorder && !o21.toSite, `артикул записан иначе («po 1021») — тот же товар; поставщик другой — «Открыть товар», не «Дозаказать»: ${JSON.stringify(o21)}`)
+  const o18 = await oursOf('PO-1018')
+  check(o18.kind === 'similar' && o18.title === 'Похожий у нас · на складе 3 шт.' && o18.link === '«Проверка похожий PO-1018/B», арт. PO-1018/B' && o18.toSite === 1 && !o18.reorder && !o18.open, `хвост варианта — «Похожий у нас», «На сайт» остаётся: ${JSON.stringify(o18)}`)
+  const o24 = await oursOf('PO-1024')
+  check(!o24.kind && !o24.reorder && o24.toSite === 1, 'нашего товара нет — пометки нет, «На сайт» как было')
+  // Карточка на 1366 узкая (~254 px): «Дозаказать 4 шт.» рядом с «В заказ» срезалась до «Дозаказать 4 ш»
+  const deskFits = await ourPage.locator('[data-testid=offer-reorder], [data-testid=offer-open-ours]').evaluateAll(els => els.map((e) => {
+    const card = e.closest('[data-testid=offer-card]').getBoundingClientRect()
+    const r = e.getBoundingClientRect()
+    return e.scrollWidth <= e.clientWidth + 1 && r.left >= card.left - 0.5 && r.right <= card.right + 0.5
+  }))
+  check(deskFits.length >= 3 && deskFits.every(Boolean), `1366 px — «Дозаказать» и «Открыть товар» целиком, в карточке: ${deskFits.length} шт., срезано ${deskFits.filter(f => !f).length}`)
+  if (SHOTS) {
+    await ourCard('PO-1016').screenshot({ path: `${SHOTS}/offer-ours-1366.png` })
+    await ourCard('PO-1021').screenshot({ path: `${SHOTS}/offer-ours-other-1366.png` })
+    await ourCard('PO-1018').screenshot({ path: `${SHOTS}/offer-ours-similar-1366.png` })
+  }
+  await ourPage.locator('[data-testid=offers-view-list]').click()
+  const row16 = await textOf(ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1016' }).locator('[data-testid=offer-row-ours]'))
+  const row18 = await ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1018' }).locator('[data-testid=offer-row-ours]').getAttribute('data-kind').catch(() => null)
+  check(row16 === 'Есть у нас · на складе 7 шт. · «Проверка есть у нас PO-1016»' && row18 === 'similar', `«Список» — та же пометка строкой: ${row16} · ${row18}`)
+  if (SHOTS)
+    await ourPage.locator('[data-testid=offer-row]', { hasText: 'PO-1016' }).screenshot({ path: `${SHOTS}/offer-ours-row-1366.png` })
+  await ourPage.locator('[data-testid=offers-view-grid]').click()
+  await ourCard('PO-1016').waitFor({ timeout: 15000 })
+
+  // Телефон: пометка и кнопки — в ширину карточки
+  const ourPhone = await newPage({ width: 390, height: 844 })
+  const phoneFits = await ourPhone.locator('[data-testid=offer-ours], [data-testid=offer-reorder], [data-testid=offer-open-ours]').evaluateAll(els => els.map(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= window.innerWidth + 0.5))
+  check(phoneFits.length >= 7 && phoneFits.every(Boolean) && await noScroll(ourPhone), `телефон 390 px — пометка, «Дозаказать» и «Открыть товар» в ширину, без прокрутки вбок: ${phoneFits.length} шт., ${phoneFits.filter(f => !f).length} не влезли`)
+  if (SHOTS) {
+    const phone16 = ourPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1016' })
+    await phone16.scrollIntoViewIfNeeded()
+    await phone16.screenshot({ path: `${SHOTS}/offer-ours-390.png` })
+    await ourPhone.locator('[data-testid=offer-card]', { hasText: 'PO-1021' }).screenshot({ path: `${SHOTS}/offer-ours-other-390.png` })
+  }
+  await ourPhone.context().close()
+
+  // «Дозаказать» — сколько отмечено «В заказ»
+  const [nNewOurs, nAddedOurs] = [await statusCount(ourPage, 'new'), await statusCount(ourPage, 'added')]
+  await ourCard('PO-1016').locator('[data-testid=offer-order-add]').click()
+  await ourCard('PO-1016').locator('[data-testid=offer-order-qty]').fill('6')
+  await painted(ourPage)
+  const byPick = await textOf(ourCard('PO-1016').locator('[data-testid=offer-reorder]'))
+  check(byPick === 'Дозаказать 6 шт.', `отмечено «В заказ» 6 шт. — «Дозаказать 6 шт.»: ${byPick}`)
+  const draftBefore = openDraft()
+  const reread16 = listed(ourPage)
+  await ourCard('PO-1016').locator('[data-testid=offer-reorder]').click()
+  const toast16 = toastWith(ourPage, 'Дозаказано: «Проверка есть у нас PO-1016»')
+  const toast16Text = await appeared(toast16, 15000) ? await toastParts(toast16) : {}
+  await reread16
+  await painted(ourPage)
+  const draft16 = openDraft()
+  const i16 = itemOf(ours16)
+  const ourRow16 = JSON.parse(psql(`SELECT json_build_object('active', is_active, 'stock', stock_quantity, 'supplier', supplier_id::text) FROM public.products WHERE id = :'p';`, { p: ours16 }))
+  check(i16?.qty === 6 && i16.number === draft16?.number && i16.show === false && ourRow16.active === true && ourRow16.stock === 7 && ourRow16.supplier === supplierOpenId, `наш товар — в формирующемся заказе поставщику, 6 шт.; на сайте остаётся, остаток прежний: ${JSON.stringify({ i16, ourRow16 })}`)
+  check(toast16Text.title === `Дозаказано: «Проверка есть у нас PO-1016» — 6 шт. в заказ №${draft16?.number}` && new RegExp(`^${draftBefore ? 'Заказ формируется' : 'Новый заказ'}: ${draft16?.positions} позици[яий]\\.$`).test(toast16Text.desc ?? '') && await toast16.getByRole('button', { name: 'Поставки' }).count() === 1 && !(await clamped(toast16)), `уведомление — что, сколько, в какой заказ, «Поставки»; описание не срезано: ${JSON.stringify(toast16Text)}`)
+  check(offerStatus(1016) === 'added' && await ourCard('PO-1016').count() === 0 && await statusCount(ourPage, 'new') === nNewOurs - 1 && await statusCount(ourPage, 'added') === nAddedOurs + 1, 'пост — «Добавлен», карточка ушла из «Новых», счётчики сдвинулись')
+  const picksLeft = await ourPage.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('admin-supplier-order') || '{}')))
+  check(!picksLeft.some(k => k.startsWith(`${offerIdOf(1016)}:`)), `отметка «В заказ» снята — товар уже в заказе: осталось ${picksLeft.length}`)
+  if (SHOTS)
+    await toast16.screenshot({ path: `${SHOTS}/offer-reorder-toast-1366.png` }).catch(() => {})
+
+  // Поставщик у нашего товара не указан — записывается поставщик поста
+  const reread14 = listed(ourPage)
+  await ourCard('PO-1014').locator('[data-testid=offer-reorder]').click()
+  const toast14 = toastWith(ourPage, 'Дозаказано: «Проверка дубля»')
+  const toast14Text = await appeared(toast14, 15000) ? await toastParts(toast14) : {}
+  await reread14
+  await painted(ourPage)
+  const dup14 = JSON.parse(psql(`SELECT json_build_object('supplier', supplier_id::text, 'active', is_active) FROM public.products WHERE id = :'p';`, { p: dupId }))
+  const i14 = itemOf(dupId)
+  check(dup14.supplier === supplierOpenId && dup14.active === true && i14?.qty === 5 && i14.number === draft16?.number && offerStatus(1014) === 'added', `поставщика у товара не было — записан поставщик поста, товар в его заказе, 5 шт.: ${JSON.stringify({ dup14, i14 })}`)
+  check(toast14Text.title === `Дозаказано: «Проверка дубля» — 5 шт. в заказ №${draft16?.number} поставщику «${SUPPLIER_OPEN}»` && toast14Text.desc?.endsWith(' Поставщик указан и в товаре.') && !(await clamped(toast14)), `уведомление — и про поставщика; описание не срезано: ${JSON.stringify(toast14Text)}`)
+
+  // «Добавленные» — «Уже в заказе»
+  const addedOurs = listed(ourPage)
+  await ourPage.locator('[data-testid=offers-status-added]').click()
+  await addedOurs
+  await painted(ourPage)
+  const a16 = await oursOf('PO-1016')
+  const a14 = await oursOf('PO-1014')
+  check(a16.ordered === `Уже в заказе №${draft16?.number} — 6 шт.` && a14.ordered === `Уже в заказе №${draft16?.number} — 5 шт.` && !a16.reorder && !a14.reorder, `во «Добавленных» — «Уже в заказе»: ${a16.ordered} · ${a14.ordered}`)
+  if (SHOTS)
+    await ourCard('PO-1016').screenshot({ path: `${SHOTS}/offer-ours-ordered-1366.png` })
+  await ourPage.context().close()
+
+  // Сервер дозаказывает только тот же артикул у поставщика поста
+  const api21 = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1021), item: 0, productId: ours21, quantity: 3 })
+  check(api21.status === 409 && api21.json?.message === `У товара «Проверка есть у нас PO-1021» записан поставщик «${SUPPLIER_CLOSED}» — дозаказать его можно в «К закупке»` && !itemOf(ours21), `другой поставщик — 409, в заказ не легло: ${api21.status} «${api21.json?.message}»`)
+  const api18 = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1018), item: 0, productId: ours18, quantity: 3 })
+  check(api18.status === 409 && api18.json?.message === 'Артикул товара поставщика больше не совпадает с нашим — обновите страницу' && !itemOf(ours18), `похожий артикул — не дозаказ, 409: ${api18.status} «${api18.json?.message}»`)
+  const apiZero = await api('/api/admin/supplier-offers/reorder', adminToken, { offerId: offerIdOf(1021), item: 0, productId: ours21, quantity: 0 })
+  const apiAnon = await api('/api/admin/supplier-offers/reorder', null, { offerId: offerIdOf(1016), item: 0, productId: ours16, quantity: 1 })
+  check(apiZero.status === 400 && apiAnon.status === 401 && itemOf(ours16)?.qty === 6 && offerStatus(1021) === 'new' && offerStatus(1018) === 'new', `0 шт. — 400, без входа — 401; заказ и посты не тронуты: ${apiZero.status} · ${apiAnon.status}`)
+
+  // Форма «На сайт»: похожий — предупреждение; тот же — сохранить нельзя, и отказ по-русски
+  const f18 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1018)}`, false)
+  const similar18 = await appeared(f18.locator('[data-testid=draft-similar]'))
+  check(similar18 && await textOf(f18.locator('[data-testid=draft-similar]')) === 'Похожий товар у нас: «Проверка похожий PO-1018/B», арт. PO-1018/B, на складе 3 шт. Если это тот же товар — откройте его, а не заводите второй. Открыть товар' && await f18.locator(`[data-testid=draft-similar] a[href="/admin/products/${ours18}"]`).count() === 1 && await f18.locator('[data-testid=draft-duplicate]').count() === 0, 'форма «На сайт» — «Похожий товар у нас» со ссылкой')
+  if (SHOTS)
+    await f18.locator('[data-testid=draft-similar]').screenshot({ path: `${SHOTS}/draft-similar-1366.png` })
+  await f18.context().close()
+  const f16 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1016)}`, false)
+  const dup16 = await appeared(f16.locator('[data-testid=draft-duplicate]'))
+  check(dup16 && await textOf(f16.locator('[data-testid=draft-duplicate]')) === 'Этот товар уже есть у нас: «Проверка есть у нас PO-1016», арт. PO-1016, на складе 7 шт. Второй карточкой его заводить не нужно. Открыть товар', 'форма «На сайт» — «Этот товар уже есть у нас» с остатком')
+  await f16.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
+  if (!(await f16.locator('#slug').inputValue()))
+    await f16.locator('#slug').fill(`probe-offer-ours-dup-${stamp}`)
+  await f16.locator('#price').fill('1990')
+  await f16.getByRole('button', { name: 'Создать товар' }).click()
+  const dupToast = toastWith(f16, 'Ошибка создания товара')
+  const dupToastText = await appeared(dupToast, 15000) ? await toastParts(dupToast) : {}
+  check(dupToastText.title === 'Ошибка создания товара' && dupToastText.desc === 'Артикул «PO-1016» занят другим товаром — поменяйте его' && !(await clamped(dupToast)) && new URL(f16.url()).pathname === '/admin/products/new' && psql(`SELECT count(*) FROM public.products WHERE sku = 'PO-1016';`) === '1', `сохранить второй товар с тем же артикулом — отказ по-русски, второй карточки нет: ${JSON.stringify(dupToastText)}`)
+  if (SHOTS)
+    await dupToast.screenshot({ path: `${SHOTS}/draft-duplicate-toast-1366.png` }).catch(() => {})
+  await f16.context().close()
+  // Отказ базы на вставку выше — ожидаемый, не сбой страницы
+  failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => !/^409 \S*\/rest\/v1\/products\?/.test(r)))
+
+  // Как было до раздела: посты — в «Новых», у «Проверки дубля» нет поставщика, заказ без дозаказанного
+  psql(`DELETE FROM public.supplier_order_items WHERE product_id IN (:'a', :'d');
+UPDATE public.supplier_offers SET status = 'new', status_at = NULL, status_by = NULL WHERE id IN (:'o16', :'o14');
+UPDATE public.products SET supplier_id = NULL WHERE id = :'d';
+DELETE FROM public.products WHERE id IN (:'a', :'b', :'c');`, { a: ours16, b: ours21, c: ours18, d: dupId, o16: offerIdOf(1016), o14: offerIdOf(1014) })
 
   console.log('\n== «Тексты для сайта»: отказ модели и «Написать заново»')
   const f24 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1024)}`)
@@ -1728,6 +2318,18 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   const prices = await cards(phone).locator('[data-testid=offer-price]').evaluateAll(ps => ps.slice(0, 12).map(p => p.getClientRects().length === 1 && p.getBoundingClientRect().right <= p.closest('[data-testid=offer-card]').getBoundingClientRect().right + 0.5))
   check(prices.length === 12 && prices.every(Boolean), `цена с ₸ — одной строкой и в карточке: ${prices.filter(Boolean).length} из ${prices.length}`)
   check(await phone.locator('[data-testid=offers-reread]').evaluate(b => b.scrollWidth <= b.clientWidth + 1), '«Прочитать» помещается в кнопку')
+  // Блок каналов на телефоне (макет «SupplierChannels.dc.html»): ничего не вылезает за карточку блока
+  const channelsBox = await phone.locator('[data-testid=offers-channels]').evaluate((sec) => {
+    const r = sec.getBoundingClientRect()
+    const out = [...sec.querySelectorAll('*')].filter((e) => {
+      const b = e.getBoundingClientRect()
+      return b.width && (b.left < r.left - 0.5 || b.right > r.right + 0.5)
+    }).map(e => e.dataset.testid || e.className.toString().slice(0, 40))
+    return { width: Math.round(r.width), out }
+  })
+  check(channelsBox.out.length === 0, `блок каналов на 390 px — всё внутри (${channelsBox.width} px): ${channelsBox.out.join(', ')}`)
+  if (SHOTS)
+    await phone.locator('[data-testid=offers-channels]').screenshot({ path: `${SHOTS}/channels-390.png` })
   if (SHOTS) {
     await phone.screenshot({ path: `${SHOTS}/offers-390.png` })
     // Прочитанное в узкой карточке — второй кадр, ниже строки чтения

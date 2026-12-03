@@ -8,6 +8,7 @@ import {
   Bot,
   ChartColumn,
   Check,
+  ClipboardCheck,
   Gauge,
   Inbox,
   PackageCheck,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import DemandChart from '@/components/admin/purchasing/DemandChart.vue'
+import SearchConsoleCard from '@/components/admin/purchasing/SearchConsoleCard.vue'
 import { dataUntilLabel, DEMAND_REFRESH_COST, formatUsd, formatVolume, peakLabel, sparkPoints, trendKind, trendLabel } from '@/utils/marketDemand'
 import { plural } from '@/utils/restockOrder'
 import { nextAutoRefresh, PURCHASING_PAGES, purchasingSteps, refreshesLeft, seriesMonths } from '@/utils/smartPurchasing'
@@ -40,6 +42,8 @@ definePageMeta({ layout: 'admin' })
  * боковом меню нет — они кнопками под заголовком (в макете их нет, но без
  * них «Аккаунт Telegram» и «Модели ИИ» не открыть).
  * Сводка — `/api/admin/purchasing`, расчёты — `utils/smartPurchasing.ts`.
+ * «Сайт в Google» (Search Console, 2.12.2026) — своя карточка со своим
+ * запросом: Google отвечает дольше базы и не должен держать дашборд.
  */
 const { data, pending, error, refresh }
   = useAsyncData('admin-purchasing', () => adminFetch<PurchasingStatus>('/api/admin/purchasing'), { server: false })
@@ -53,6 +57,7 @@ const PAGE_ICON: Record<(typeof PURCHASING_PAGES)[number]['to'], Component> = {
   '/admin/ai': Bot,
   '/admin/restock': ShoppingCart,
   '/admin/deliveries': PackageCheck,
+  '/admin/receiving': ClipboardCheck,
 }
 
 const CARD = 'rounded-[20px] bg-background shadow-sm'
@@ -486,6 +491,8 @@ const ringSegments = computed(() => {
                 </span>
               </div>
             </section>
+            <!-- Сайт в Google — Search Console (2.12.2026) -->
+            <SearchConsoleCard class="order-3 xl:order-none" />
           </div>
           <div class="contents xl:flex xl:min-w-0 xl:flex-[1_1_0%] xl:flex-col xl:gap-4">
             <!-- Что сделать сейчас -->

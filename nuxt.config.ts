@@ -66,6 +66,8 @@ const ROBOTS_PRIVATE_PATHS = [
   '/search',
   '/notifications',
   '/auth',
+  // Мини-приложение бота для приёмки (29.11.2026): открывается только из Telegram
+  '/tg',
   '/api/**',
   // ЗДЕСЬ НЕ ДОЛЖНО БЫТЬ правила из слэша, двух звёздочек и
   // слэша. Оно тут стояло и убрано 20 августа 2026 — ниже почему,
@@ -442,6 +444,7 @@ export default defineNuxtConfig({
       '/checkout',
       '/search',
       '/notifications',
+      '/tg/**',
       /*
        * '/brands' ОТСЮДА УБРАН — намеренно, не забыт.
        *
@@ -609,10 +612,21 @@ export default defineNuxtConfig({
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'strict-origin-when-cross-origin',
-          'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+          /*
+           * Камера — только самому сайту (27.11.2026): ею сканируют штрихкоды
+           * на экране счёта приёмки в админке (/admin/receiving/count/…; до
+           * 28.11.2026 — /admin/deliveries/receive/…).
+           * Разрешена на всех страницах, а не правилом для /admin/**: сайт
+           * ставится на телефон приложением со start_url «/», в админку оттуда
+           * переходят без перезагрузки, и политику даёт заголовок первой
+           * загруженной страницы — витрины. Чужим фреймам камера закрыта
+           * по-прежнему: (self) — это только uhti.kz.
+           */
+          'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
           'Content-Security-Policy-Report-Only': [
             `default-src 'self'`,
-            `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com`,
+            // telegram.org — скрипт мини-приложения бота на /tg/** (приёмка, 29.11.2026)
+            `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://telegram.org`,
             `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
             `font-src 'self' https://fonts.gstatic.com`,
             `img-src 'self' data: blob: https://gvsdevsvzgcivpphcuai.supabase.co https://www.google-analytics.com https://www.googletagmanager.com`,
@@ -833,6 +847,9 @@ export default defineNuxtConfig({
       // Индексации не теряем: профиль и так закрыт `noindex` в layouts/Profile.vue
       // и исключён из карты сайта.
       '/profile/**': { ssr: false },
+      // Приёмка в Telegram (29.11.2026): данные запуска Telegram есть только в
+      // клиенте, без них страница ничего не покажет; в поиске ей не место
+      '/tg/**': { ssr: false, robots: 'noindex, nofollow' },
     },
     // В dev файловый драйвер кэша хранит SWR-payload по пути маршрута,
     // из-за чего «/catalog» (файл) конфликтует с «/catalog/products/**» (нужна директория)
@@ -1049,6 +1066,12 @@ export default defineNuxtConfig({
               // Конфетти — одна страница: pages/order/success/[id].vue
               if (id.includes('canvas-confetti'))
                 return 'vendor-confetti'
+              // Сканер штрихкодов — только «Приёмка по факту» в админке
+              // (composables/admin/useBarcodeCamera.ts), import() по «Камера».
+              // Без своей строки 46 КБ уехали в общий vendor и на каждую
+              // страницу сайта (замерено на сборке 27.11.2026: 783 → 830 КБ)
+              if (id.includes('barcode-detector') || id.includes('zxing-wasm'))
+                return 'vendor-admin-barcode'
               // Маски телефонов — формы чекаута и профиля, не каталог
               if (id.includes('maska'))
                 return 'vendor-forms'

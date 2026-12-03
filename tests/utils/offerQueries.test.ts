@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { filterByDemand } from '@/utils/offerDemand'
-import { narrowLevel, narrowLevelBounds, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply } from '@/utils/offerQueries'
+import { demandCoverage, markedQueries, narrowLevel, normalizeQueries, normalizeQuery, offerNarrow, parseQueriesReply, QUERIES_MARK, queryLists } from '@/utils/offerQueries'
 
 /** Точный спрос у товаров поставщиков (18.11.2026): «работает слишком широко, типа по запросу «куклы»». */
 
@@ -58,16 +58,16 @@ describe('offerNarrow — точный спрос по самой частой �
 
 describe('уровень и «Высокий спрос» по точным фразам', () => {
   const volumes = { 'а б': 10, 'в г': 50, 'д е': 300, 'ж з': 2000, 'и к': null }
-  it('трети фраз с цифрами; меньше трёх — делить не на что', () => {
-    expect(narrowLevelBounds(volumes)).toEqual({ mid: 50, high: 300 })
-    expect(narrowLevelBounds({ 'а б': 10, 'в г': 50 })).toBeNull()
-    const b = narrowLevelBounds(volumes)
-    expect(narrowLevel(offerNarrow([['ж з']], volumes), b)).toBe('high')
-    expect(narrowLevel(offerNarrow([['в г']], volumes), b)).toBe('mid')
-    expect(narrowLevel(offerNarrow([['а б']], volumes), b)).toBe('low')
-    expect(narrowLevel(offerNarrow([['и к']], volumes), b)).toBe('none')
-    expect(narrowLevel(offerNarrow([['новая фраза']], volumes), b)).toBe('unknown')
-    expect(narrowLevel(null, b)).toBe('unknown')
+  it('по числу поисков в месяц (30.11.2026): от 100 — высокий, от 30 — средний, меньше — низкий', () => {
+    const v = { ...volumes, 'л м': 100, 'н о': 99, 'п р': 30, 'с т': 20 }
+    const at = (phrase: string) => narrowLevel(offerNarrow([[phrase]], v))
+    expect(['ж з', 'д е', 'л м', 'н о', 'в г', 'п р', 'с т', 'а б'].map(at)).toEqual(['high', 'high', 'high', 'mid', 'mid', 'mid', 'low', 'low'])
+    expect(at('и к')).toBe('none')
+    expect(at('новая фраза')).toBe('unknown')
+    expect(narrowLevel(null)).toBe('unknown')
+    // Одна фраза с цифрой — тоже по числу, а не «средний» за неимением соседей
+    expect(narrowLevel(offerNarrow([['а б']], { 'а б': 10 }))).toBe('low')
+    expect(narrowLevel(offerNarrow([['ж з']], { 'ж з': 2000 }))).toBe('high')
   })
   it('«кукла» темы не делает куклу высокой — решают её фразы; сверху больший спрос', () => {
     const topics = [{ topic_id: 'doll', name: 'Кукла', kind: 'type' as const, keywords: ['кукла'], match_terms: ['кукл'], is_active: true, volume_avg3: 13533, trend_pct: null, season_soon: false, our_total: 0, our_in_stock: 0 }]
@@ -76,5 +76,89 @@ describe('уровень и «Высокий спрос» по точным фр
     expect(filterByDemand(list, topics, 'high', volumes).map(o => o.caption)).toEqual(['машинка', 'кукла барби'])
     // Без точного спроса (нет миграции) — как прежде, по темам
     expect(filterByDemand(list, topics, 'high', null).length).toBe(0)
+  })
+})
+
+/**
+ * Доли товаров на карточке «Спрос в Google» (макет «SupplierChannels.dc.html»,
+ * 1.12.2026): «Точный · Примерный · Без цифр · Ждут». Владелец 30.11: «нужны
+ * только правдивые цифры» — доли складываются в число товаров.
+ */
+describe('demandCoverage', () => {
+  const volumes = { 'кукла барби купить': 40, 'кукла hx11': null, 'машинка такси': 0, 'пазл 1000': null }
+  const guessVolumes = { 'кукла модная': 720, 'игрушка заяц': null }
+
+  it('цифра у точной фразы — «Точный», даже если есть и у примерного', () => {
+    const c = demandCoverage([{ items: 1, queries: [['кукла hx11', 'кукла барби купить']], guess: ['кукла модная'] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 0, waiting: 0 })
+  })
+
+  it('точные проверены без цифр, у примерного цифра — «Примерный»; 0 поисков — не цифра', () => {
+    const c = demandCoverage([{ items: 2, queries: [['кукла hx11'], ['машинка такси']], guess: ['кукла модная', 'кукла модная'] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 2, none: 0, waiting: 0 })
+  })
+
+  it('всё проверено, цифр нет — «Без цифр»; модель не поняла вещь — тоже', () => {
+    const c = demandCoverage([{ items: 2, queries: [['пазл 1000'], ['кукла hx11']], guess: ['игрушка заяц', null] }], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 0, none: 2, waiting: 0 })
+  })
+
+  it('«Ждут»: фраз нет, разбора нет, точная или примерная фраза не проверена', () => {
+    const c = demandCoverage([
+      { items: 2, queries: null, guess: ['кукла модная', null] }, // примерная с цифрой — уже «Примерный»
+      { items: 1, queries: [['пазл 1000']], guess: null },
+      { items: 1, queries: [['пазл 1000', 'пазл новый']], guess: ['игрушка заяц'] },
+      { items: 1, queries: [['пазл 1000']], guess: ['конструктор магнитный'] },
+    ], volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 0, approx: 1, none: 0, waiting: 4 })
+  })
+
+  it('без миграции разбора примерного не ждём: проверенные точные без цифр — «Без цифр»', () => {
+    const c = demandCoverage([{ items: 2, queries: [['пазл 1000'], ['кукла барби купить']], guess: null }], volumes, {}, false)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 1, waiting: 0 })
+  })
+
+  it('товаров в посте больше, чем списков фраз, — недостающие без фраз; доли сходятся с числом товаров', () => {
+    const posts = [{ items: 3, queries: [['кукла барби купить']], guess: [null, null, null] }]
+    const c = demandCoverage(posts, volumes, guessVolumes, true)
+    expect(c).toEqual({ exact: 1, approx: 0, none: 2, waiting: 0 })
+    expect(c.exact + c.approx + c.none + c.waiting).toBe(3)
+  })
+})
+
+/**
+ * Правило подбора 2.12.2026 — первая фраза сам товар («модель солнечной
+ * системы»): владелец — «он слишком узко ищет и поэтому цифр нет». Пометка
+ * правила лежит первой в списке фраз товара и фразой не считается.
+ */
+describe('пометка правила в списке фраз', () => {
+  it('queryLists: по товару только строки — пометка мимо; не список — null', () => {
+    expect(queryLists([[{ v: 2 }, 'модель солнечной системы', 'модель солнечной системы вращается'], ['кукла барби'], 'не список', [5, null]]))
+      .toEqual([['модель солнечной системы', 'модель солнечной системы вращается'], ['кукла барби'], [], []])
+    expect(queryLists(null)).toBeNull()
+    expect(queryLists({ v: 2 })).toBeNull()
+  })
+
+  it('markedQueries: пометка первой; подобранное прежде — новая первая фраза впереди прежних, без повторов', () => {
+    const fresh = ['модель солнечной системы', 'модель солнечной системы с проекцией', 'проектор звездного неба планеты']
+    expect(markedQueries(fresh)).toEqual([QUERIES_MARK, ...fresh])
+    // Прежние фразы DataForSEO уже проверял — новые уточнённые на проверку второй раз не идут
+    expect(markedQueries(fresh, ['модель солнечной системы с проекцией', 'солнечная система проектор для детей']))
+      .toEqual([QUERIES_MARK, 'модель солнечной системы', 'модель солнечной системы с проекцией', 'солнечная система проектор для детей'])
+    expect(markedQueries(fresh, ['модель солнечной системы'])).toEqual([QUERIES_MARK, 'модель солнечной системы'])
+    // Прежде модель на товар не ответила — фраз не было: берутся все новые
+    expect(markedQueries(fresh, [])).toEqual([QUERIES_MARK, ...fresh])
+    // Модель не ответила и сейчас — одна пометка: второй раз товар не берём
+    expect(markedQueries([])).toEqual([{ v: 2 }])
+    expect(markedQueries([], ['кукла барби доктор'])).toEqual([{ v: 2 }, 'кукла барби доктор'])
+    expect(JSON.stringify(markedQueries(['кукла барби']))).toBe('[{"v":2},"кукла барби"]')
+  })
+
+  it('пометка не мешает точному спросу и долям', () => {
+    const lists = queryLists(JSON.parse('[[{"v": 2}, "модель солнечной системы", "модель солнечной системы с проекцией"]]'))
+    const volumes = { 'модель солнечной системы': 90, 'модель солнечной системы с проекцией': null }
+    expect(offerNarrow(lists, volumes)).toMatchObject({ phrase: 'модель солнечной системы', volume: 90, checked: true })
+    expect(offerNarrow(lists, volumes)?.phrases.map(p => p.phrase)).toEqual(['модель солнечной системы', 'модель солнечной системы с проекцией'])
+    expect(demandCoverage([{ items: 1, queries: lists, guess: null }], volumes, {}, false)).toEqual({ exact: 1, approx: 0, none: 0, waiting: 0 })
   })
 })

@@ -15,7 +15,7 @@ export interface OfferNarrowSummary {
   volumes: Record<string, number | null>
   /** Фраз ждут проверки */
   unchecked: number
-  /** Прочитанных новых товаров без подобранных запросов */
+  /** Прочитанных новых постов, которым ИИ подберёт запросы: их нет или они по прежнему правилу (QUERIES_DUE_FILTER) */
   withoutQueries: number
   /**
    * Ответы DataForSEO на запросы разбора ИИ — как такую вещь ищут
@@ -28,10 +28,119 @@ export interface OfferNarrowSummary {
   /** Проверка идёт */
   pending: boolean
   last: { status: 'pending' | 'done' | 'failed', error: string | null, items: number | null, sent: number, finishedAt: string | null } | null
+  /** Товары новых постов по ответу DataForSEO — карточка «Спрос в Google» (demandCoverage); null — не посчиталось */
+  coverage: DemandCoverage | null
+}
+
+/**
+ * Товары новых постов по ответу DataForSEO (макет «SupplierChannels.dc.html»,
+ * 1.12.2026): «Точный · Примерный · Ждут» на карточке «Спрос в Google». В
+ * товарах, а не во фразах: владелец следит, у скольких товаров появилась
+ * цифра. Четвёртая доля — «Без цифр»: проверено, а Google цифр не дал; без
+ * неё доли не сходились бы с числом товаров («нужны только правдивые цифры»).
+ */
+export interface DemandCoverage {
+  /** Цифра есть у точной фразы — по названию */
+  exact: number
+  /** Точной цифры нет, есть у примерного запроса разбора ИИ */
+  approx: number
+  /** Всё проверено, цифр нет — ищут слишком редко */
+  none: number
+  /** Фразы ещё не проверены или не подобраны */
+  waiting: number
+}
+
+/** Пост для demandCoverage: товаров в нём и что о них известно */
+export interface CoveragePost {
+  items: number
+  /** Точные фразы по товарам; null — ещё не подобраны */
+  queries: string[][] | null
+  /** Примерный запрос по товарам; null — разбора нет или он по прежнему правилу */
+  guess: (string | null)[] | null
+}
+
+/**
+ * Доли товаров. Цифра — поисков в месяц больше нуля; фраза проверена, если
+ * она есть в ответах DataForSEO (null — «данных нет»). `guessOn` — есть ли
+ * разбор ИИ (миграция 20261122120000); без него примерного запроса не ждём.
+ */
+export function demandCoverage(posts: CoveragePost[], volumes: Record<string, number | null>, guessVolumes: Record<string, number | null>, guessOn: boolean): DemandCoverage {
+  const out: DemandCoverage = { exact: 0, approx: 0, none: 0, waiting: 0 }
+  for (const post of posts) {
+    for (let i = 0; i < post.items; i++) {
+      const exact = post.queries?.[i] ?? []
+      const guess = post.guess?.[i] ?? null
+      if (exact.some(p => (volumes[p] ?? 0) > 0)) {
+        out.exact++
+        continue
+      }
+      if (guess && (guessVolumes[guess] ?? 0) > 0) {
+        out.approx++
+        continue
+      }
+      const waiting = post.queries == null
+        || (guessOn && post.guess == null)
+        || exact.some(p => !Object.hasOwn(volumes, p))
+        || (!!guess && !Object.hasOwn(guessVolumes, guess))
+      if (waiting)
+        out.waiting++
+      else
+        out.none++
+    }
+  }
+  return out
 }
 
 /** Фраз на один товар, не больше */
 export const QUERIES_PER_ITEM = 3
+
+/**
+ * Правило подбора фраз (2 декабря 2026). Владелец про «модель солнечной
+ * системы с проекцией — ищут слишком редко, цифр нет»: «он слишком узко ищет
+ * и поэтому цифр нет». На бою 2.12 из 1 193 постов за 30 дней цифра хоть у
+ * одной фразы — в 193, а в 948 все фразы проверены, и цифр нет ни у одной:
+ * модель писала тип товара с особенностью в 3–5 слов, а так почти не ищут.
+ * Теперь первая фраза — сам товар, как его называют в магазине
+ * (QUERIES_PROMPT в server/utils/supplierQueries.ts).
+ *
+ * Пометка правила — первым элементом списка фраз каждого товара:
+ * `[{"v": 2}, "модель солнечной системы", …]`. Не строка — её не видят ни
+ * база (supplier_offer_phrases и supplier_offer_demand берут из списков только
+ * строки), ни страница (queryLists). Подобранное по прежнему правилу ИИ
+ * подбирает заново, один раз; и подобранное прежним кодом уже после выкатки
+ * (старая вкладка держит старую сборку) — тоже: пометки нет и у него. Сменить
+ * правило ещё раз — поднять QUERIES_RULE.
+ */
+export const QUERIES_RULE = 2
+
+/** Пометка правила в начале списка фраз товара */
+export const QUERIES_MARK = { v: QUERIES_RULE } as const
+
+/**
+ * Фильтр PostgREST для сервера — «подобрать»: запросов нет или они по
+ * прежнему правилу (у первого товара первым элементом нет пометки или она
+ * другая). Только вместе с `read_items->0` не пуст: у поста без товаров
+ * список пустой, без пометки, и такой пост брался бы в каждый проход.
+ */
+export const QUERIES_DUE_FILTER = `search_queries.is.null,search_queries->0->0->>v.is.null,search_queries->0->0->>v.neq.${QUERIES_RULE}`
+
+/** Фразы товаров поста из базы: по товару — только строки, пометка правила мимо; не список — null */
+export function queryLists(raw: unknown): string[][] | null {
+  if (!Array.isArray(raw))
+    return null
+  return raw.map(list => Array.isArray(list) ? list.filter((q): q is string => typeof q === 'string') : [])
+}
+
+/**
+ * Список фраз товара для базы: пометка правила и новые фразы. У подобранного
+ * прежде (`old` не пуст) прежние фразы остаются как есть, а впереди встаёт
+ * только новая первая — сам товар: прежние DataForSEO уже проверял, а новые
+ * уточнённые ушли бы на проверку второй раз — каждая фраза стоит денег и
+ * места в «Узнать спрос» (до 1 000 фраз за нажатие).
+ */
+export function markedQueries(fresh: string[], old: string[] | null = null): (string | typeof QUERIES_MARK)[] {
+  return [QUERIES_MARK, ...new Set(old?.length ? [...fresh.slice(0, 1), ...old] : fresh)]
+}
 
 /**
  * Фраза — как её примет Google Ads и как её сверит база: строчными, только
@@ -122,24 +231,21 @@ export function offerNarrow(queries: string[][] | null | undefined, volumes: Rec
 }
 
 /**
- * Границы уровней точного спроса — трети фраз с цифрами, как у тем
- * (demandLevelBounds): верхняя треть — высокий. Относительно своих фраз:
- * порог для Казахстана заранее не известен. Фраз с цифрами меньше трёх — null.
+ * Уровень спроса по фразе — по числу поисков в месяц (30.11.2026, владелец:
+ * «нужны только правдивые цифры»). Раньше — трети фраз с цифрами, и на бою
+ * это врало: меньше 10 Google не показывает, у большинства фраз ровно 10, и
+ * граница «высокого» легла на 20 поисков в месяц у запросов разбора ИИ и на
+ * 10 — у точных фраз. Мусоровоз с 20 поисками стоял в «Высоком спросе».
+ * От 100 в месяц (около трёх поисков в день по Казахстану) — высокий, от 30
+ * (около одного в день) — средний, меньше — низкий.
  */
-export function narrowLevelBounds(volumes: Record<string, number | null>): { mid: number, high: number } | null {
-  const v = Object.values(volumes).filter((n): n is number => (n ?? 0) > 0).sort((a, b) => a - b)
-  if (v.length < 3)
-    return null
-  return { mid: v[Math.floor(v.length / 3)]!, high: v[Math.floor((2 * v.length) / 3)]! }
-}
+export const PHRASE_LEVEL_FROM = { mid: 30, high: 100 } as const
 
-/** Уровень по точному спросу: не проверен — «нет данных», ищут редко — «спроса нет» */
-export function narrowLevel(n: OfferNarrow | null, bounds: { mid: number, high: number } | null): DemandLevel {
+/** Уровень по фразе: не проверена — «нет данных», ищут редко — «спроса нет» */
+export function narrowLevel(n: OfferNarrow | null): DemandLevel {
   if (!n?.checked)
     return 'unknown'
   if (n.volume <= 0)
     return 'none'
-  if (!bounds)
-    return 'mid'
-  return n.volume >= bounds.high ? 'high' : n.volume >= bounds.mid ? 'mid' : 'low'
+  return n.volume >= PHRASE_LEVEL_FROM.high ? 'high' : n.volume >= PHRASE_LEVEL_FROM.mid ? 'mid' : 'low'
 }

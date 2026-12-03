@@ -63,6 +63,12 @@ export interface ReadItem {
   confidence: 'high' | 'medium' | 'low'
   /** Что именно не удалось прочесть уверенно */
   doubt: string | null
+  /**
+   * Варианты одного товара с фото (1.12.2026): цвета («красный», «синий») или
+   * виды одной серии («тигр», «лев»). Пусто — вариантов нет. В ответах,
+   * прочитанных раньше, поля нет — см. normVariants.
+   */
+  variants: string[]
 }
 
 export interface ReadResult {
@@ -181,8 +187,9 @@ export const READ_SCHEMA = {
           age: nullable('string'),
           confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
           doubt: nullable('string'),
+          variants: { type: 'array', items: { type: 'string' } },
         },
-        required: ['name', 'article', 'brand', 'price_text', 'price_image', 'price_note', 'age', 'confidence', 'doubt'],
+        required: ['name', 'article', 'brand', 'price_text', 'price_image', 'price_note', 'age', 'confidence', 'doubt', 'variants'],
         additionalProperties: false,
       },
     },
@@ -200,10 +207,11 @@ export const SYSTEM_PROMPT = `Ты читаешь посты оптовых по
 - price_text — цена из подписи, price_image — цена, напечатанная на самой картинке. Только число в тенге, без пробелов. Нет цены — null. Не переноси цену из одного поля в другое.
 - Две цены — за штуку и за упаковку или коробку («1800тг/шт 10800тг/уп»): в цену — за штуку, цену за упаковку перепиши в price_note дословно.
 - price_note — уточнение к цене дословно: «опт», «от 3 шт», «за коробку 12 шт» и т. п.
-- name — коротко, по-русски, что это за товар (тип + бренд/серия), как назвал бы продавец.
+- name — коротко, по-русски, что это за товар (тип + бренд/серия), как назвал бы продавец. Есть варианты — цвет в name не пиши.
 - age — возраст с коробки («3+»), если есть.
 - confidence: high — всё прочитано чётко; medium — есть сомнение в одном поле; low — главное (артикул или цена) прочитано неуверенно. В doubt — что именно под сомнением.
 - Несколько фото одного товара — один товар. Разные товары на одном фото — разные строки.
+- variants — варианты одного и того же товара, которые видны на фото или названы в подписи: цвета («красный», «синий») или виды одной серии («тигр», «лев»). Один товар в нескольких цветах или видах — одна строка со списком вариантов, а не несколько товаров. Если у каждого цвета свой артикул — это разные товары, разные строки. Вариант один или их не видно — пустой список.
 - Ничего не выдумывай: чего не видно, то null.`
 
 const USER_TEXT = (caption: string | null) =>
@@ -346,6 +354,33 @@ export async function askVision(post: SupplierPost, spec: string, env: Env, crea
  */
 const ARTICLE_LABEL = /^(?:(?:арт(?:икул)?|код)(?:[\s.:№#]+|(?=\d))|№\s*|art(?:icle)?[\s.:#]+)(?=\S)/iu
 
+/** Вариантов одного товара не больше: дальше это уже не варианты, а ассортимент */
+const MAX_VARIANTS = 12
+/** Длиннее — не название варианта, а описание */
+const MAX_VARIANT_CHARS = 40
+
+/**
+ * Варианты товара (1.12.2026): строки без пустых и повторов — «зелёный» и
+ * «Зеленый» один вариант. Один вариант — не выбор, а просто цвет товара:
+ * пустой список. Им же карточка читает сохранённые ответы — в прочитанных до
+ * 1.12.2026 поля нет.
+ */
+export function normVariants(raw: unknown): string[] {
+  if (!Array.isArray(raw))
+    return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const v of raw) {
+    const name = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''
+    const key = name.toLowerCase().replace(/ё/g, 'е')
+    if (!name || name.length > MAX_VARIANT_CHARS || seen.has(key))
+      continue
+    seen.add(key)
+    out.push(name)
+  }
+  return out.length >= 2 ? out.slice(0, MAX_VARIANTS) : []
+}
+
 /** Разбор и проверка ответа: структурированный вывод есть не у всех моделей. */
 export function parseItems(raw: string): ReadItem[] {
   // Модели без строгой схемы иногда заворачивают JSON в ```json … ```
@@ -381,6 +416,7 @@ export function parseItems(raw: string): ReadItem[] {
     age: str(it.age),
     confidence: (['high', 'medium', 'low'] as const).includes(it.confidence as 'high') ? it.confidence as ReadItem['confidence'] : 'low',
     doubt: str(it.doubt),
+    variants: normVariants(it.variants),
   }))
 }
 

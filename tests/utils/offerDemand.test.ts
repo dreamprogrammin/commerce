@@ -1,7 +1,7 @@
 import type { OfferDemandTopic } from '@/utils/offerDemand'
 import { describe, expect, it } from 'vitest'
-import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches } from '@/utils/offerDemand'
-import { narrowLevelBounds, offerNarrow } from '@/utils/offerQueries'
+import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, demandLevelLabel, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches } from '@/utils/offerDemand'
+import { offerNarrow } from '@/utils/offerQueries'
 
 function topic(over: Partial<OfferDemandTopic>): OfferDemandTopic {
   return {
@@ -127,18 +127,19 @@ describe('точный спрос проверен не у всех — оста
   const volumes = { 'кукла с коляской': 140 }
   const o = (caption: string, queries: string[][] | null) => ({ caption, items: null, queries })
   const list = [o('Кукла с коляской', [['кукла с коляской']]), o('Лабубу macaron', [['лабубу macaron купить']]), o('Пазл 1000', null), o('Слайм', [['слайм купить']])]
-  const level = (x: (typeof list)[number]) => offerLevel(offerNarrow(x.queries, volumes), offerDemand(x, topics), narrowLevelBounds(volumes), demandLevelBounds(topics))
+  const level = (x: (typeof list)[number]) => offerLevel(offerNarrow(x.queries, volumes), offerDemand(x, topics), demandLevelBounds(topics))
 
   it('метка: проверенная фраза — по ней, непроверенная или нет фраз — по теме, нет темы — «нет данных»', () => {
-    expect(list.map(level)).toEqual(['mid', 'high', 'low', 'unknown'])
+    // «Кукла с коляской» — 140 поисков в месяц, высокий; до 30.11.2026 одна фраза с цифрой давала «средний»
+    expect(list.map(level)).toEqual(['high', 'high', 'low', 'unknown'])
   })
-  it('«Высокий спрос» не пуст: высокий по теме', () => {
-    expect(filterByDemand(list, topics, 'high', volumes).map(x => x.caption)).toEqual(['Лабубу macaron'])
+  it('«Высокий спрос» не пуст: по фразе и по теме, фраза — первой', () => {
+    expect(filterByDemand(list, topics, 'high', volumes).map(x => x.caption)).toEqual(['Кукла с коляской', 'Лабубу macaron'])
   })
   it('порядок: сначала проверенные фразы, внутри — больший спрос', () => {
     const fr = (phrase: string, volume: number) => ({ phrase: null, volume, phrases: [{ phrase, checked: true, volume }], checked: true })
     const rows = [{ n: null, d: { volume: 9000 } }, { n: fr('а', 140), d: { volume: 3000 } }, { n: fr('б', 900), d: null }, { n: null, d: { volume: 20000 } }]
-    const est = (r: (typeof rows)[number]) => offerEstimate({ narrow: r.n, demand: r.d }, { narrow: null, topic: null })
+    const est = (r: (typeof rows)[number]) => offerEstimate({ narrow: r.n, demand: r.d }, { topic: null })
     expect([...rows].sort((a, b) => compareByDemand(est(a), est(b))).map(r => r.n ? `фраза ${r.n.volume}` : `тема ${r.d!.volume}`)).toEqual(['фраза 900', 'фраза 140', 'тема 20000', 'тема 9000'])
   })
 })
@@ -170,12 +171,12 @@ describe('примерный спрос — разбор ИИ', () => {
   it('по порядку: точная фраза с цифрой, примерный запрос с цифрой, тема, тема по смыслу', () => {
     const volumes = { 'кафе hola с продуктами': 30, 'полицейская машина hola': null }
     const guessVolumes = { 'игровое кафе': 700, 'полицейская машина игрушка': 400, 'детское трюмо': null }
-    const bounds = demandBounds(topics, volumes, guessVolumes)
+    const bounds = demandBounds(topics)
     const at = (r: Row) => offerEstimate(offerEvidence(r, topics, volumes, guessVolumes), bounds)
     // Точная фраза с цифрой — по ней, хоть примерный и больше
     expect(at(o('Кафе HOLA', [['кафе hola с продуктами']], [g('игровое кафе', 'kitchen')]))).toEqual({ level: 'mid', source: 'narrow', volume: 30 })
     // По названию не ищут — по примерному запросу, а не «спроса нет»
-    expect(at(o('Полицейская машина HOLA', [['полицейская машина hola']], [g('полицейская машина игрушка', 'cars')]))).toEqual({ level: 'mid', source: 'type', volume: 400 })
+    expect(at(o('Полицейская машина HOLA', [['полицейская машина hola']], [g('полицейская машина игрушка', 'cars')]))).toEqual({ level: 'high', source: 'type', volume: 400 })
     // Примерный без цифр — тема по смыслу
     expect(at(o('Трюмо Kids', null, [g('детское трюмо', 'kitchen')]))).toEqual({ level: 'mid', source: 'meaning', volume: 3000 })
     // Тема по признакам — раньше темы по смыслу
@@ -186,7 +187,7 @@ describe('примерный спрос — разбор ИИ', () => {
 
   it('точные фразы проверены, цифр нет, и ни примерного, ни темы — «спроса нет»', () => {
     const volumes = { 'слайм hola': null }
-    const est = offerEstimate(offerEvidence(o('Слайм HOLA', [['слайм hola']], null), topics, volumes, {}), demandBounds(topics, volumes, {}))
+    const est = offerEstimate(offerEvidence(o('Слайм HOLA', [['слайм hola']], null), topics, volumes, {}), demandBounds(topics))
     expect(est).toEqual({ level: 'none', source: 'narrow', volume: 0 })
   })
 
@@ -196,21 +197,17 @@ describe('примерный спрос — разбор ИИ', () => {
     const e = offerEvidence(r, topics, volumes, null)
     expect(e.type).toBeNull()
     expect(e.meaning).toBeNull()
-    expect(offerEstimate(e, demandBounds(topics, volumes, null))).toEqual({ level: 'mid', source: 'narrow', volume: 5000 })
+    expect(offerEstimate(e, demandBounds(topics))).toEqual({ level: 'high', source: 'narrow', volume: 5000 })
   })
 
-  it('у примерных запросов свои трети: цифры точных фраз их не сдвигают', () => {
-    const guessVolumes = { 'игрушечный пылесос': 100, 'игровое кафе': 400, 'детское трюмо': 900, 'коляска для кукол': 2000 }
-    const volumes = { 'а б': 5, 'в г': 10, 'д е': 20 }
-    const bounds = demandBounds(topics, volumes, guessVolumes)
-    expect(bounds.type).toEqual({ mid: 400, high: 900 })
-    expect(bounds.narrow).toEqual({ mid: 10, high: 20 })
-    const at = (q: string) => offerEstimate(offerEvidence(o('X', null, [g(q)]), topics, volumes, guessVolumes), bounds).level
-    expect(['коляска для кукол', 'игровое кафе', 'игрушечный пылесос'].map(at)).toEqual(['high', 'mid', 'low'])
+  it('у примерных запросов та же шкала, что у точных фраз: число поисков, соседи её не сдвигают', () => {
+    const guessVolumes = { 'игрушечный пылесос': 20, 'игровое кафе': 40, 'детское трюмо': 100, 'коляска для кукол': 2000 }
+    const at = (q: string) => offerEstimate(offerEvidence(o('X', null, [g(q)]), topics, { 'а б': 5000 }, guessVolumes), demandBounds(topics)).level
+    expect(['коляска для кукол', 'детское трюмо', 'игровое кафе', 'игрушечный пылесос'].map(at)).toEqual(['high', 'high', 'mid', 'low'])
   })
 
   it('«Темы нет» — ни по признакам, ни по смыслу; «Высокий спрос» — и по разбору, после точных фраз', () => {
-    // У точных фраз — свои трети: 5 000 из 10, 20, 5 000 — верхняя
+    // Точные фразы: 5 000 поисков — высокий, 10 и 20 — низкий
     const volumes = { 'машинка hola купить': 5000, 'а б': 10, 'в г': 20 }
     const guessVolumes = { 'игровое кафе': 9000, 'детское трюмо': 10, 'игрушечный пылесос': 20 }
     const list = [
@@ -224,10 +221,76 @@ describe('примерный спрос — разбор ИИ', () => {
   })
 })
 
+/*
+ * 30.11.2026, владелец: «почему он пишет спрос высокий, когда всё
+ * отрицательно» — «Мусоровоз»: по названию не ищут, «игрушечный мусоровоз» —
+ * 20 поисков в месяц, тема падает, а метка — «Спрос высокий». Уровень считался
+ * третями своих фраз, а на бою у большинства — минимальные для Google 10:
+ * граница «высокого» у запросов разбора легла на 20, у точных фраз — на 10.
+ * «Короче, нужны только правдивые цифры» — уровень по числу поисков.
+ */
+describe('уровень по фразе — по числу поисков, а не по соседям', () => {
+  const topics = [topic({ topic_id: 'cars', name: 'Машинки', match_terms: ['машинк'], volume_avg3: 5400 })]
+  const g = (query: string) => ({ query, topic: 'cars' })
+  const o = (caption: string, queries: string[][] | null, guess: { query: string, topic: string }[] | null) => ({ caption, items: null, queries, guess })
+  // Как на бою 30.11: у запросов разбора 179 из 315 — по 10 и 32 — по 20; у точных фраз 100 из 115 — по 10
+  const rare = (prefix: string, n: number, volume: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix} ${i}`, volume]))
+  const guessVolumes = { ...rare('редкий', 179, 10), ...rare('реже', 31, 20), 'игрушечный мусоровоз': 20, 'игровое кафе': 400 }
+  const volumes = { ...rare('название', 99, 10), 'кукла hola ветеринар': 10, 'машинка hola купить': 260 }
+
+  it('20 поисков в месяц — не «высокий», хоть остальные запросы и по 10', () => {
+    const list = [
+      o('Мусоровоз ECO RECYCLE', null, [g('игрушечный мусоровоз')]),
+      o('Кафе', null, [g('игровое кафе')]),
+      o('Кукла HOLA ветеринар', [['кукла hola ветеринар']], null),
+      o('Машинка HOLA', [['машинка hola купить']], null),
+    ]
+    expect(filterByDemand(list, topics, 'high', volumes, guessVolumes).map(x => x.caption)).toEqual(['Машинка HOLA', 'Кафе'])
+  })
+
+  it('метка — по числу поисков: 20 и 10 — «низкий», 260 и 400 — «высокий»', () => {
+    const at = (x: ReturnType<typeof o>) => offerEstimate(offerEvidence(x, topics, volumes, guessVolumes), demandBounds(topics))
+    expect(at(o('Мусоровоз ECO RECYCLE', null, [g('игрушечный мусоровоз')]))).toEqual({ level: 'low', source: 'type', volume: 20 })
+    expect(at(o('Кукла HOLA ветеринар', [['кукла hola ветеринар']], null))).toEqual({ level: 'low', source: 'narrow', volume: 10 })
+    expect(at(o('Машинка HOLA', [['машинка hola купить']], null))).toEqual({ level: 'high', source: 'narrow', volume: 260 })
+    expect(at(o('Кафе', null, [g('игровое кафе')]))).toEqual({ level: 'high', source: 'type', volume: 400 })
+  })
+})
+
 describe('offerLevel — уровень без разбора ИИ', () => {
   it('точные фразы проверены без цифр, а у темы цифры есть — по теме (22.11.2026), а не «спроса нет»', () => {
     const n = offerNarrow([['кукла hola ветеринар']], { 'кукла hola ветеринар': null })
-    expect(offerLevel(n, { volume: 2400 }, null, { mid: 300, high: 500 })).toBe('high')
-    expect(offerLevel(n, null, null, { mid: 300, high: 500 })).toBe('none')
+    expect(offerLevel(n, { volume: 2400 }, { mid: 300, high: 500 })).toBe('high')
+    expect(offerLevel(n, null, { mid: 300, high: 500 })).toBe('none')
+  })
+})
+
+describe('метка «по теме» (1.12.2026)', () => {
+  // Трети тем: 100 · 3 000 · 5 400 — «Машинки» высокий, «Детская кухня» средний
+  const topics = [
+    topic({ topic_id: 'cars', name: 'Машинки', match_terms: ['машинк'], volume_avg3: 5400 }),
+    topic({ topic_id: 'kitchen', name: 'Детская кухня', match_terms: ['кухн'], volume_avg3: 3000 }),
+    topic({ topic_id: 'puzzle', name: 'Пазлы', match_terms: ['пазл'], volume_avg3: 100 }),
+  ]
+  const o = (caption: string, queries: string[][] | null, guess: { query: string | null, topic: string | null }[] | null) => ({ caption, items: null, queries, guess })
+  const label = (x: ReturnType<typeof o>, volumes: Record<string, number | null> = {}, guessVolumes: Record<string, number | null> = {}) =>
+    demandLevelLabel(offerEstimate(offerEvidence(x, topics, volumes, guessVolumes), demandBounds(topics)))
+
+  it('своих цифр у товара нет — уровень темы, подписан «по теме»', () => {
+    // Как мусоровоз владельца, только и у примерного запроса цифры нет: уровень дают «Машинки»
+    expect(label(o('Машинка-мусоровоз ECO', [['мусоровоз eco']], [{ query: 'игрушечный мусоровоз', topic: 'cars' }]), { 'мусоровоз eco': null }, { 'игрушечный мусоровоз': null })).toBe('Спрос высокий · по теме')
+    // Тема по смыслу (подобрал ИИ) — тоже тема
+    expect(label(o('Трюмо Kids', null, [{ query: null, topic: 'kitchen' }]))).toBe('Спрос средний · по теме')
+  })
+
+  it('цифра у точной фразы или примерного запроса — метка самого товара, без подписи', () => {
+    expect(label(o('Машинка HOLA', [['машинка hola купить']], null), { 'машинка hola купить': 260 })).toBe('Спрос высокий')
+    expect(label(o('Мусоровоз ECO', null, [{ query: 'игрушечный мусоровоз', topic: 'cars' }]), {}, { 'игрушечный мусоровоз': 20 })).toBe('Спрос низкий')
+  })
+
+  it('«спроса нет» по проверенным фразам и «нет данных» — без подписи; ноль у темы — с подписью', () => {
+    expect(label(o('Слайм HOLA', [['слайм hola']], null), { 'слайм hola': null })).toBe('Спроса нет')
+    expect(label(o('Слайм', null, null))).toBe('Спрос: нет данных')
+    expect(demandLevelLabel({ level: 'none', source: 'topic' })).toBe('Спроса нет · по теме')
   })
 })

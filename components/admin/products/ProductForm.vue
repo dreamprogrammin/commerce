@@ -67,6 +67,16 @@ const props = defineProps<{
   draft?: (ProductDraft & { photoUrl: string | null }) | null
   /** «Тексты для сайта» — что написал ИИ; ложится в поля, которых не трогали */
   aiFill?: AiProductFill | null
+  /**
+   * Новый товар из «На сайт» ляжет в заказ поставщику на столько штук
+   * (30.11.2026): остаток придёт только с приёмкой — поле закрыто и стоит 0,
+   * иначе «Оприходовать» прибавит пришедшее к вписанному
+   */
+  stockFromReceipt?: number | null
+  /** Варианты из поста (1.12.2026): «Завести 3 варианта» вместо «Создать товар» */
+  createLabel?: string | null
+  /** Своя подсказка под закрытым остатком — у вариантов количество у каждого своё */
+  stockNote?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -1215,6 +1225,14 @@ const stockQuantityValue = computed({
   },
 })
 
+// Товар ложится в заказ поставщику — так же решает страница (newProductOrderPlan):
+// есть количество в заказ и выбран поставщик. Остаток тогда только с приёмкой
+const stockLocked = computed(() => (props.stockFromReceipt ?? 0) > 0 && Boolean(formData.value.supplier_id))
+watch(stockLocked, (locked) => {
+  if (locked && formData.value)
+    formData.value.stock_quantity = 0
+}, { immediate: true })
+
 const pieceCountValue = computed({
   get() {
     return formData.value.piece_count ?? undefined
@@ -1301,7 +1319,7 @@ const seoKeywordsString = computed({
       <Card>
         <CardHeader class="flex flex-row items-center justify-between gap-3 space-y-0">
           <CardTitle>Основная информация</CardTitle>
-          <AdminAiPromptButton kind="product" :data="promptData" />
+          <AdminAiPromptButton kind="product" :data="promptData" :knowledge="{ id: props.initialData?.id, category: formData?.category_id }" />
         </CardHeader>
         <CardContent class="space-y-4">
           <div>
@@ -2114,7 +2132,17 @@ const seoKeywordsString = computed({
               type="number"
               placeholder="0"
               min="0"
+              :disabled="stockLocked"
             />
+            <p v-if="stockLocked" class="text-xs text-muted-foreground mt-1" data-testid="stock-from-receipt">
+              <template v-if="stockNote">
+                {{ stockNote }}
+              </template>
+              <template v-else>
+                Остаток придёт с приёмкой: в заказ поставщику — {{ stockFromReceipt }} шт.
+                Товар уже на руках — поставьте «В заказ поставщику» 0.
+              </template>
+            </p>
           </div>
 
           <div class="grid grid-cols-2 gap-4">
@@ -2483,7 +2511,7 @@ const seoKeywordsString = computed({
             :name="props.initialData ? 'lucide:save' : 'lucide:plus'"
             class="w-5 h-5 mr-2"
           />
-          {{ props.initialData ? "Сохранить изменения" : "Создать товар" }}
+          {{ props.initialData ? "Сохранить изменения" : (createLabel || "Создать товар") }}
         </Button>
       </div>
     </div>

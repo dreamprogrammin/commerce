@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import type { ReceiveProduct, ReceiveResult, SupplierOrder, SupplierOrderLine } from '@/utils/supplierOrders'
 import { toast } from 'vue-sonner'
-import { useAdminRevalidateStore } from '@/stores/adminStore/adminRevalidateStore'
-import { adminFetch } from '@/utils/adminFetch'
+import { useReceiveSubmit } from '@/composables/admin/useReceiveSubmit'
 import { plural } from '@/utils/restockOrder'
-import { receiveDefaults, receiveMoney, receivePlan, remaining, salePriceOf } from '@/utils/supplierOrders'
+import { receiveDefaults, receiveMoney, receivePlan, receiveShortage, remaining, salePriceOf } from '@/utils/supplierOrders'
 
 /*
  * Приёмка заказа поставщику — «Принять» (31.10.2026, «К закупке»), с
@@ -24,8 +23,7 @@ const emit = defineEmits<{
   (e: 'received', result: ReceiveResult): void
 }>()
 
-const revalidateStore = useAdminRevalidateStore()
-const { notifyProducts } = useSeoIndexing()
+const { receive } = useReceiveSubmit()
 
 const quantities = ref<Record<string, number>>({})
 const close = ref(false)
@@ -53,6 +51,13 @@ const sum = computed(() => props.order ? receiveMoney(props.order, quantities.va
 const willShow = computed(() => props.order?.lines.filter(l => l.showOnReceipt && l.productId && (quantities.value[l.productId] ?? 0) > 0).length ?? 0)
 
 const money = (n: number) => `${new Intl.NumberFormat('ru-RU').format(Math.round(n))}\u00A0₸`
+/** Чего не хватит при этих числах — в деньгах по закупке (30.11.2026) */
+const shortageNote = computed(() => {
+  const short = props.order ? receiveShortage(props.order, quantities.value) : null
+  if (!short?.units)
+    return ''
+  return `Не хватит ${short.units} шт.${short.cost ? ` на ${money(short.cost)} по закупке` : ''}.`
+})
 
 /** Сколько человек ждут товар, которого сейчас 0, — если его принимают, им придёт уведомление. */
 function waitingFor(productId: string | null): number {
@@ -85,32 +90,8 @@ async function submit() {
     return
   saving.value = true
   try {
-    const result = await adminFetch<ReceiveResult>(`/api/admin/restock/orders/${order.id}/receive`, {
-      method: 'POST',
-      body: {
-        items: Object.entries(quantities.value).map(([productId, quantity]) => ({ productId, quantity })),
-        close: preview.value.short && close.value,
-      },
-    })
+    const result = await receive(order, quantities.value, preview.value.short && close.value)
     emit('update:order', null)
-    // Кеш карточек сразу: уведомление «снова в наличии» ведёт на карточку,
-    // а закешированная на сутки страница показала бы «нет в наличии»
-    const productIds = result.received.map(r => r.product_id)
-    if (productIds.length) {
-      revalidateStore.enqueue({ productIds })
-      revalidateStore.flushNow()
-    }
-    // Новый товар только что появился на сайте — поисковикам
-    const shown = result.shown ?? []
-    if (shown.length)
-      void notifyProducts(shown.map(s => s.slug))
-    toast.success(`Принято ${result.units} шт. по заказу №${order.number}`, {
-      description: [
-        result.status === 'received' ? 'Заказ закрыт' : 'Заказ открыт — ждём остальное',
-        result.notified ? `«Товар снова в наличии» ушло ${result.notified} ${plural(result.notified, 'покупателю', 'покупателям', 'покупателям')}` : '',
-        shown.length ? `На сайте ${plural(shown.length, 'появился', 'появились', 'появились')} ${shown.length} ${plural(shown.length, 'новый товар', 'новых товара', 'новых товаров')}` : '',
-      ].filter(Boolean).join('. '),
-    })
     emit('received', result)
   }
   catch (error: any) {
@@ -204,6 +185,8 @@ async function submit() {
         <p class="text-sm" data-testid="receive-summary">
           Будет принято <span class="font-medium tabular-nums">{{ preview.units }}</span> шт.<template v-if="sum && preview.units">
             на <span class="font-medium tabular-nums">{{ money(sum.cost) }}</span> по закупке, в продаже <span class="font-medium tabular-nums">{{ money(sum.sale) }}</span>.
+          </template><template v-if="shortageNote">
+            <span data-testid="receive-shortage">{{ shortageNote }}</span>
           </template><template v-if="preview.notified">
             «Товар снова в наличии» сразу уйдёт <span class="font-medium tabular-nums">{{ preview.notified }}</span>
             {{ plural(preview.notified, 'покупателю', 'покупателям', 'покупателям') }}.

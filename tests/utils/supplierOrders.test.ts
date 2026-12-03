@@ -1,6 +1,6 @@
 import type { SupplierOrder } from '../../utils/supplierOrders'
 import { describe, expect, it } from 'vitest'
-import { addDays, almatyDay, daysBetween, deliveryDay, expectedState, isOpenOrder, lineCheck, ORDER_STATUS_LABEL, orderCheck, orderMoney, orderSheetLines, orderSummary, receiveDefaults, receiveMoney, receivePlan, remaining, savedOrderMoney, supplierOrderText } from '../../utils/supplierOrders'
+import { addDays, almatyDay, calendarDay, daysBetween, deliveryDay, expectedState, isOpenOrder, lineCheck, longDay, monthGrid, monthTitle, newProductOrderPlan, ORDER_STATUS_LABEL, orderCheck, orderMoney, ordersByDay, orderSheetLines, orderShortage, orderSummary, postponedText, receiveDefaults, receiveMoney, receivePlan, receiveShortage, remaining, savedOrderMoney, shiftMonth, shortageText, supplierDeliveries, supplierOrderText } from '../../utils/supplierOrders'
 
 /**
  * Заказы поставщикам — шаг 2 «К закупке» (31.10.2026).
@@ -150,5 +150,173 @@ describe('поставки (26.11.2026)', () => {
     expect(supplierOrderText(order({ orderedAt: null }), now)).toContain('28.11.2026')
     expect(supplierOrderText(order({ createdAt: '2026-11-20T06:00:00Z', orderedAt: '2026-11-26T06:00:00Z' }), now)).toContain('26.11.2026')
     expect(supplierOrderText(order({ createdAt: '2026-11-20T06:00:00Z' }), now)).toContain('20.11.2026')
+  })
+})
+
+describe('календарь и поставщики (27.11.2026)', () => {
+  const today = '2026-11-27'
+  const order = (over: Partial<SupplierOrder>): SupplierOrder => ({
+    id: over.id ?? 'o',
+    number: 1,
+    supplierId: 's1',
+    status: 'ordered',
+    note: null,
+    createdAt: '2026-11-20T00:00:00Z',
+    shippedAt: null,
+    closedAt: null,
+    lines: [{ productId: 'p', name: 'Кукла', sku: null, quantity: 2, received: 0, costPrice: null }],
+    ...over,
+  })
+
+  it('postponedText: сколько раз и когда ждали сначала; не переносилась — null', () => {
+    expect(postponedText({ postponed: 2, plannedAt: '2026-11-24' })).toBe('перенесена 2 раза · сначала ждали 24.11')
+    expect(postponedText({ postponed: 5, plannedAt: null })).toBe('перенесена 5 раз')
+    expect(postponedText({ postponed: 1, plannedAt: '2026-11-26' })).toBe('перенесена 1 раз · сначала ждали 26.11')
+    expect(postponedText({ postponed: 0, plannedAt: '2026-11-24' })).toBeNull()
+    expect(postponedText({})).toBeNull()
+  })
+
+  it('calendarDay: прошедший день ещё не перенесён ночью — уже сегодня; без даты и закрытый — null', () => {
+    expect(calendarDay(order({ expectedAt: '2026-11-30' }), today)).toBe('2026-11-30')
+    expect(calendarDay(order({ expectedAt: '2026-11-25' }), today)).toBe(today)
+    expect(calendarDay(order({ expectedAt: null }), today)).toBeNull()
+    expect(calendarDay(order({ status: 'received', expectedAt: '2026-11-30' }), today)).toBeNull()
+    expect(calendarDay(order({ status: 'draft', expectedAt: '2026-11-30' }), today)).toBeNull()
+  })
+
+  it('monthGrid: недели с понедельника, края — соседние месяцы', () => {
+    const weeks = monthGrid('2026-11')
+    // 1 ноября 2026 — воскресенье: первая неделя с 26 октября
+    expect(weeks[0]![0]).toEqual({ day: '2026-10-26', date: 26, inMonth: false })
+    expect(weeks[0]![6]).toEqual({ day: '2026-11-01', date: 1, inMonth: true })
+    expect(weeks.every(w => w.length === 7)).toBe(true)
+    expect(weeks.at(-1)!.at(-1)!.day).toBe('2026-12-06')
+    expect(weeks.flat().filter(c => c.inMonth)).toHaveLength(30)
+    // Февраль невисокосного года с понедельника — ровно 4 недели
+    expect(monthGrid('2027-02')).toHaveLength(4)
+  })
+
+  it('shiftMonth и подписи', () => {
+    expect(shiftMonth('2026-12', 1)).toBe('2027-01')
+    expect(shiftMonth('2026-01', -1)).toBe('2025-12')
+    expect(monthTitle('2026-11')).toBe('Ноябрь 2026')
+    expect(longDay('2026-11-27')).toBe('27 ноября, пятница')
+  })
+
+  it('supplierDeliveries: сегодня → скоро → без даты → только формируется; закрытые мимо', () => {
+    const names: Record<string, string> = { a: 'Альфа', b: 'Бета', c: 'Вега', d: 'Гамма', e: 'Дельта' }
+    const list = supplierDeliveries([
+      order({ id: '1', number: 1, supplierId: 'b', expectedAt: '2026-12-01' }),
+      order({ id: '2', number: 2, supplierId: 'a', expectedAt: '2026-11-29' }),
+      order({ id: '3', number: 3, supplierId: 'c', expectedAt: today, postponed: 2, plannedAt: '2026-11-25' }),
+      order({ id: '4', number: 4, supplierId: 'c', expectedAt: '2026-12-03' }),
+      order({ id: '5', number: 5, supplierId: 'd', expectedAt: null }),
+      order({ id: '6', number: 6, supplierId: 'e', status: 'draft' }),
+      order({ id: '7', number: 7, supplierId: 'e', status: 'received', expectedAt: today }),
+      // Ночью ещё не перенесён — всё равно сегодня, опоздание 1 день
+      order({ id: '8', number: 8, supplierId: 'a', expectedAt: '2026-11-26' }),
+    ], today, id => names[id]!)
+    expect(list.map(e => [e.supplierId, e.group])).toEqual([['a', 'today'], ['c', 'today'], ['b', 'ahead'], ['d', 'nodate'], ['e', 'forming']])
+    const c = list.find(e => e.supplierId === 'c')!
+    expect(c).toMatchObject({ nextDay: today, today: 1, postponed: 2 })
+    expect(c.waiting.map(o => o.number)).toEqual([3, 4])
+    expect(list[0]).toMatchObject({ supplierId: 'a', today: 1, postponed: 1 })
+    expect(list.find(e => e.supplierId === 'e')!.forming?.number).toBe(6)
+    expect(list.find(e => e.supplierId === 'e')!.waiting).toEqual([])
+  })
+
+  it('ordersByDay — открытые по дням календаря', () => {
+    const map = ordersByDay([order({ id: '1', expectedAt: '2026-11-20' }), order({ id: '2', expectedAt: today }), order({ id: '3', expectedAt: '2026-12-01' }), order({ id: '4', expectedAt: null })], today)
+    expect([...map].map(([d, l]) => [d, l.map(o => o.id)])).toEqual([[today, ['1', '2']], ['2026-12-01', ['3']]])
+  })
+})
+
+describe('новый товар из «На сайт» — остаток только с приёмкой (30.11.2026)', () => {
+  const base = { fromOffer: true, orderQuantity: 5, supplierId: 's1', isActive: true, stock: 0 }
+
+  it('ложится в заказ — остаток 0, даже если в форме вписан; скрыт до приёмки', () => {
+    // Случай с боя: вписали 6, в заказ ушло 5, «Оприходовать» прибавила 5 — стало 11
+    expect(newProductOrderPlan({ ...base, stock: 6 })).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: true })
+    expect(newProductOrderPlan(base)).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: true })
+  })
+
+  it('«Активен» выключен вручную — скрыт и без приёмки, остаток всё равно 0', () => {
+    expect(newProductOrderPlan({ ...base, isActive: false, stock: 6 })).toEqual({ quantity: 5, ordering: true, stock: 0, hideUntilReceipt: false })
+  })
+
+  it('товар уже на руках — «В заказ поставщику» 0: в заказ не ложится, остаток из формы', () => {
+    expect(newProductOrderPlan({ ...base, orderQuantity: 0, stock: 6 })).toEqual({ quantity: 0, ordering: false, stock: 6, hideUntilReceipt: false })
+    expect(newProductOrderPlan({ ...base, orderQuantity: '', stock: 6 })).toMatchObject({ ordering: false, stock: 6 })
+  })
+
+  it('без поставщика или не из «На сайт» — в заказ не ложится, остаток из формы', () => {
+    expect(newProductOrderPlan({ ...base, supplierId: null, stock: 6 })).toMatchObject({ ordering: false, stock: 6, hideUntilReceipt: false })
+    expect(newProductOrderPlan({ ...base, fromOffer: false, stock: 6 })).toMatchObject({ ordering: false, stock: 6, hideUntilReceipt: false })
+  })
+
+  it('количество в заказ — целое от 0 до 9999', () => {
+    expect(newProductOrderPlan({ ...base, orderQuantity: 2.6 }).quantity).toBe(3)
+    expect(newProductOrderPlan({ ...base, orderQuantity: 20000 }).quantity).toBe(9999)
+    expect(newProductOrderPlan({ ...base, orderQuantity: -3 })).toMatchObject({ quantity: 0, ordering: false })
+  })
+})
+
+describe('недовоз — недостача в деньгах и сообщение поставщику (30.11.2026)', () => {
+  const nb = (text: string) => text.replace(/\u00A0/g, ' ')
+  const shorted = order({ number: 12, status: 'received', orderedAt: '2026-11-26T05:00:00Z', lines: [
+    { productId: 'a', name: 'Кукла', sku: 'K-1', quantity: 5, received: 3, costPrice: 1500 },
+    { productId: 'b', name: 'Мяч', sku: 'M-1', quantity: 3, received: 3, costPrice: 700 },
+    { productId: 'c', name: 'Пазл', sku: null, quantity: 2, received: 0, costPrice: null },
+    { productId: null, name: 'Юла', sku: null, quantity: 1, received: 0, costPrice: 100 },
+  ] })
+
+  it('недостача заказа: чего не пришло и на сколько по закупке; без цены — отдельно', () => {
+    expect(orderShortage(shorted)).toEqual({
+      items: [
+        { name: 'Кукла', sku: 'K-1', missing: 2, unitPrice: 1500, cost: 3000 },
+        { name: 'Пазл', sku: null, missing: 2, unitPrice: null, cost: null },
+        { name: 'Юла', sku: null, missing: 1, unitPrice: 100, cost: 100 },
+      ],
+      units: 5,
+      cost: 3100,
+      withoutCost: 1,
+      numbers: [12],
+    })
+    // Лишнее — не недостача; всё пришло — пусто
+    expect(orderShortage(order({ lines: [{ productId: 'a', name: 'Кукла', sku: null, quantity: 2, received: 4, costPrice: 1500 }] }))).toEqual({ items: [], units: 0, cost: 0, withoutCost: 0, numbers: [] })
+  })
+
+  it('при приёмке: чего не хватит, если принять столько', () => {
+    const open = order({ number: 13, lines: [
+      { productId: 'a', name: 'Кукла', sku: 'K-1', quantity: 5, received: 1, costPrice: 1500 },
+      { productId: 'b', name: 'Мяч', sku: null, quantity: 3, received: 0, costPrice: 700 },
+    ] })
+    expect(receiveShortage(open, { a: 2, b: 3 })).toMatchObject({ units: 2, cost: 3000, numbers: [13] })
+    expect(receiveShortage(open, { a: 4, b: 3 }).units).toBe(0)
+    // Лишнее по одной строке недостачу другой не гасит
+    expect(receiveShortage(open, { a: 9, b: 1 })).toMatchObject({ units: 2, cost: 1400 })
+  })
+
+  it('сообщение — в стиле текста заказа: номер и дата, по строкам цена и сумма, итог', () => {
+    expect(nb(shortageText(orderShortage(shorted), [shorted]))).toBe([
+      'Здравствуйте! Магазин «Ухтышка», заказ №12 от 26.11.2026 — не довезли:',
+      '',
+      '1. K-1 — Кукла — 2 шт. × 1 500 ₸ = 3 000 ₸',
+      '2. Пазл — 2 шт.',
+      '3. Юла — 1 шт. × 100 ₸ = 100 ₸',
+      '',
+      'Всего: 3 позиции, 5 шт.; по ценам заказа — 3 100 ₸',
+    ].join('\n'))
+  })
+
+  it('все цены есть — «на» сумму; цен нет — без денег; несколько заказов — все с датами', () => {
+    const priced = order({ number: 14, orderedAt: null, createdAt: '2026-11-28T05:00:00Z', lines: [
+      { productId: 'a', name: 'Кукла', sku: null, quantity: 3, received: 1, costPrice: 1500 },
+    ] })
+    expect(nb(shortageText(orderShortage(priced), [priced])).split('\n').at(-1)).toBe('Всего: 1 позиция, 2 шт. на 3 000 ₸')
+    const unpriced = order({ number: 15, lines: [{ productId: 'c', name: 'Пазл', sku: null, quantity: 2, received: 1, costPrice: null }] })
+    expect(shortageText(orderShortage(unpriced), [unpriced]).split('\n').at(-1)).toBe('Всего: 1 позиция, 1 шт.')
+    const both = { ...orderShortage(priced), numbers: [12, 14] }
+    expect(nb(shortageText(both, [priced, shorted]).split('\n')[0]!)).toBe('Здравствуйте! Магазин «Ухтышка», заказы №12 от 26.11.2026, №14 от 28.11.2026 — не довезли:')
   })
 })

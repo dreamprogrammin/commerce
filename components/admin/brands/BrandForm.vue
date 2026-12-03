@@ -422,6 +422,7 @@ onBeforeUnmount(() => {
           class="ml-auto"
           kind="brand"
           :data="{ name: formData.name, description: formData.description }"
+          :knowledge="{ id: brandId }"
         />
 
         <Button

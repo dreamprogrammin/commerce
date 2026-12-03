@@ -105,6 +105,13 @@ describe('запрос к модели', () => {
     expect(offerProductData(item, null, 3)).toContain('В посте товаров: 3 — пиши только про этот: «Машинка на пульте PO-1013», артикул PO-1013')
   })
 
+  it('варианты товара (1.12.2026): модель знает о них и не пишет один цвет на все', () => {
+    const data = offerProductData({ ...item, variants: ['красный', 'синий', 'зелёный'] }, null, 1)
+    expect(data).toContain('- Варианты в посте: красный, синий, зелёный. Каждый станет отдельным товаром, вариант допишется в конец названия — ни в названии, ни в описании цвет или вид не называй.')
+    expect(offerProductData({ ...item, variants: [] }, null, 1)).not.toContain('Варианты в посте')
+    expect(offerProductData(item, null, 1)).not.toContain('Варианты в посте')
+  })
+
   it('правила магазина и задание — как у кнопки, но ответ JSON, а не «Имя поля:»', () => {
     const system = productSystem(categories, brands)
     expect(system.startsWith(PROMPT_SHOP_RULES)).toBe(true)
@@ -113,6 +120,21 @@ describe('запрос к модели', () => {
     expect(system).toContain('Название товара: схема «Тип + бренд/серия')
     expect(system).toContain('5. Мальчикам › Машинки › Радиоуправляемые машинки')
     expect(system).toContain('1. L.O.L. Surprise!')
+  })
+
+  it('«Прокачать ИИ» (3.12.2026): правила владельца — в системном промпте, до данных; нет правил — нет и блока', () => {
+    const system = productSystem(categories, brands, ['Пиши «толокар», а не «каталка»'])
+    expect(system).toContain('ПРАВИЛА ВЛАДЕЛЬЦА МАГАЗИНА (выполняй их; если правило спорит с правдой о товаре — правда важнее):\n- Пиши «толокар», а не «каталка»')
+    expect(system.indexOf('ПРАВИЛА ВЛАДЕЛЬЦА')).toBeLessThan(system.indexOf('ОТКУДА ДАННЫЕ'))
+    expect(productSystem(categories, brands)).not.toContain('ПРАВИЛА ВЛАДЕЛЬЦА')
+    expect(productSystem(categories, brands)).not.toMatch(/\n{3}/)
+    expect(system).not.toMatch(/\n{3}/)
+  })
+
+  it('блок ПОИСК ПО САЙТУ — модель знает, что это и как с ним быть', () => {
+    const system = productSystem(categories, brands)
+    expect(system).toContain('ПОИСК ПО САЙТУ: если в сообщении есть этот блок')
+    expect(system).toContain('Опечатку или запрос латиницей в текст не переноси')
   })
 })
 

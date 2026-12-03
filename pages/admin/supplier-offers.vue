@@ -2,23 +2,26 @@
 import type { KaspiSummary } from '@/utils/kaspiSnapshot'
 import type { OfferDemandFilter, OfferDemandTopic } from '@/utils/offerDemand'
 import type { OfferNarrow, OfferNarrowSummary } from '@/utils/offerQueries'
+import type { StockMatch } from '@/utils/offerStock'
 import type { OrderSheetLine } from '@/utils/orderSheet'
 import type { Offer, OfferChannel, OfferGrouping, OfferReading, OfferStatus } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
-import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, Lock, RefreshCw, Search, Send, ShoppingCart, Sparkles, Undo2, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, PackagePlus, RefreshCw, ShoppingCart, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import KaspiLine from '@/components/admin/purchasing/KaspiLine.vue'
 import OfferGuessLine from '@/components/admin/purchasing/OfferGuessLine.vue'
+import OfferStockLine from '@/components/admin/purchasing/OfferStockLine.vue'
+import SupplierChannels from '@/components/admin/purchasing/SupplierChannels.vue'
 import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { formatPrice } from '@/utils/formatPrice'
 import { rankTop } from '@/utils/kaspiMatch'
 import { offerKaspiKey } from '@/utils/kaspiSnapshot'
-import { DEMAND_REFRESH_COST, formatUsd, formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
-import { compareByDemand, DEMAND_LEVEL_TEXT, demandBounds, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
+import { formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
+import { compareByDemand, demandBounds, demandLevelLabel, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
-import { plural } from '@/utils/restockOrder'
-import { collectedText, dayTitle, groupOffers, modelLabel, offerOrderLine, timeOf } from '@/utils/supplierOfferList'
+import { plural, pluralPositions } from '@/utils/restockOrder'
+import { dayTitle, groupOffers, offerOrderLine, timeOf } from '@/utils/supplierOfferList'
 
 /*
  * «Товары поставщиков» (4 ноября 2026) — список ссылок умного закупа.
@@ -133,8 +136,10 @@ const typeById = computed(() => new Map([...evidenceById.value].map(([id, e]) =>
 // Тема: по признакам, иначе — подобранная ИИ по смыслу
 const topicOf = (o: Offer) => demandById.value.get(o.id) ?? evidenceById.value.get(o.id)?.meaning ?? null
 const byMeaning = (o: Offer) => !demandById.value.get(o.id) && !!evidenceById.value.get(o.id)?.meaning
-// Уровень спроса — метка в углу фото: точная фраза, примерный запрос, тема — у каждого свои трети (offerEstimate)
-const bounds = computed(() => demandBounds(page.value?.topics ?? [], volumes.value, guessVolumes.value))
+// Уровень спроса — метка в углу фото (offerEstimate): у точной фразы и примерного запроса — по числу
+// поисков в месяц (от 30 — средний, от 100 — высокий, 30.11.2026), у темы — трети тем; уровень
+// темы подписан «по теме» (demandLevelLabel, 1.12.2026)
+const bounds = computed(() => demandBounds(page.value?.topics ?? []))
 const estimateById = computed(() => new Map([...evidenceById.value].map(([id, e]) => [id, offerEstimate(e, bounds.value)])))
 const estimateOf = (o: Offer) => estimateById.value.get(o.id) ?? { level: 'unknown' as const, source: null, volume: 0 }
 const levelOf = (o: Offer) => estimateOf(o).level
@@ -204,7 +209,6 @@ function newTopicLink(o: Offer) {
   return { path: '/admin/demand', query: d ? { newTopic: d.name, keyword: d.keyword } : { newTopic: '' } }
 }
 const channelById = computed(() => new Map((page.value?.channels ?? []).map(c => [c.id, c])))
-const closedWithoutAccount = computed(() => !!page.value && !page.value.account && page.value.channels.some(c => c.closed))
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
 const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`
@@ -226,8 +230,11 @@ function meta(o: Offer) {
 }
 
 // --- Сбор ---
+/** Какой канал собирается и сколько в нём уже новых */
 const collecting = ref<{ id: string, added: number } | null>(null)
 const channelErrors = ref<Record<string, string>>({})
+/** Новых за сборы в этой вкладке — по каналам: «+N новых» у канала */
+const fresh = ref<Record<string, number>>({})
 
 /**
  * «ИИ прочёл 11, не прочлось 1» — для уведомления; пусто — читать было
@@ -249,28 +256,34 @@ function readText(r: ReadReply) {
 /*
  * Каналы по очереди, не разом: закрытые читает один аккаунт Telegram, а одну
  * сессию из двух мест сразу Telegram может закрыть. За запрос сервер берёт до
- * 30 товаров канала; ответил `more` — зовём снова.
+ * 30 товаров канала; ответил `more` — зовём снова. «Собрать новые» — все
+ * каналы, кнопка у канала (макет «SupplierChannels.dc.html», 1.12.2026) — его один.
  */
-async function collectAll() {
+async function collectChannels(list: OfferChannel[]) {
   const p = page.value
-  if (collecting.value || !p)
+  if (collecting.value || !p || !list.length)
     return
-  channelErrors.value = {}
+  // Прежние ошибки других каналов остаются: их сейчас не собирали
+  const errors = { ...channelErrors.value }
+  for (const channel of list)
+    delete errors[channel.id]
+  channelErrors.value = errors
   let added = 0
   const read: ReadReply = { done: 0, failed: 0, left: 0, off: null }
-  for (const channel of p.channels) {
+  for (const channel of list) {
     if (channel.closed && !p.account) {
-      channelErrors.value[channel.id] = 'Закрытый канал — подключите аккаунт Telegram'
+      channelErrors.value = { ...channelErrors.value, [channel.id]: 'Закрытый канал — подключите аккаунт Telegram' }
       continue
     }
-    collecting.value = { id: channel.id, added }
+    let mine = 0
+    collecting.value = { id: channel.id, added: 0 }
     try {
       for (let i = 0; i < 20; i++) {
         const res = await adminFetch<{ added: number, more: boolean, read: ReadReply }>('/api/admin/supplier-offers/collect', {
           method: 'POST',
           body: { channelId: channel.id },
         })
-        added += res.added
+        mine += res.added
         read.done += res.read.done
         read.failed += res.read.failed
         // Не читали вовсе — остаток не в счёт: «Прочитать» без ключа не поможет
@@ -278,17 +291,20 @@ async function collectAll() {
           read.off ||= res.read.off
         else
           read.left += res.read.left
-        collecting.value = { id: channel.id, added }
+        collecting.value = { id: channel.id, added: mine }
         if (!res.more)
           break
       }
     }
     catch (e) {
-      channelErrors.value[channel.id] = errorText(e, 'Не удалось собрать')
+      channelErrors.value = { ...channelErrors.value, [channel.id]: errorText(e, 'Не удалось собрать') }
     }
+    added += mine
+    if (mine)
+      fresh.value = { ...fresh.value, [channel.id]: (fresh.value[channel.id] ?? 0) + mine }
   }
   collecting.value = null
-  const failed = Object.keys(channelErrors.value).length
+  const failed = list.filter(c => channelErrors.value[c.id]).length
   const ai = readText(read)
   if (failed)
     toast.error(`Новых товаров: ${added}${ai ? `, ${ai}` : ''}. Не собрано: ${count(failed, 'канал', 'канала', 'каналов')} — причина у канала`)
@@ -296,6 +312,13 @@ async function collectAll() {
     toast.success(added ? `Новых товаров: ${added}${ai ? ` · ${ai}` : ''}` : 'Новых товаров нет')
   await refresh()
   await fillQueries(true)
+}
+
+const collectAll = () => collectChannels(page.value?.channels ?? [])
+function collectOne(channelId: string) {
+  const channel = page.value?.channels.find(c => c.id === channelId)
+  if (channel)
+    collectChannels([channel])
 }
 
 // --- Чтение ИИ ---
@@ -499,6 +522,54 @@ function setPickQty(key: string, value: string | number) {
     picks.value = { ...picks.value, [key]: { ...pick, quantity: n } }
 }
 
+// --- Есть у нас (2.12.2026) ---
+/*
+ * Владелец 2.12: «бывает такое что такой товар уже есть на складе основном —
+ * как он будет добавляться». Товар с тем же артикулом у нас уже есть — вместо
+ * «На сайт» «Дозаказать»: в формирующийся заказ поставщику ложится наш товар,
+ * второй карточки нет. У нашего товара другой поставщик — «Открыть товар»:
+ * заказ ушёл бы не тому поставщику.
+ */
+const router = useRouter()
+/** Наш товар с тем же артикулом у товара поста */
+const sameOf = (o: Offer, i: number): StockMatch | null => o.items?.[i]?.ours?.find(m => m.kind === 'same') ?? null
+/** Дозаказать можно: тот же артикул и поставщик поста (или у товара не указан) */
+const reorderable = (o: Offer, i: number) => !!sameOf(o, i) && sameOf(o, i)!.supplier !== 'other'
+/** Сколько дозаказать: отмечено «В заказ» — столько, иначе «Дозаказать (шт)» товара или 5 */
+const reorderQty = (o: Offer, i: number) => picks.value[pickKey(o, i)]?.quantity ?? sameOf(o, i)?.reorder ?? 0
+const reordering = ref(new Set<string>())
+
+async function reorder(o: Offer, i: number) {
+  const ours = sameOf(o, i)
+  if (!ours || reordering.value.has(o.id))
+    return
+  const quantity = reorderQty(o, i)
+  reordering.value = new Set([...reordering.value, o.id])
+  try {
+    const res = await adminFetch<{ number: number, positions: number, created: boolean, quantity: number, name: string, supplierSet: boolean, supplierName: string | null, marked: boolean }>('/api/admin/supplier-offers/reorder', {
+      method: 'POST',
+      body: { offerId: o.id, item: i, productId: ours.id, quantity },
+    })
+    removePick(pickKey(o, i))
+    // Имена — в заголовок: описание тоста режется до двух строк (assets/css/toast.css)
+    const to = res.supplierSet && res.supplierName ? ` поставщику «${res.supplierName}»` : ''
+    toast.success(`Дозаказано: «${res.name}» — ${res.quantity} шт. в заказ №${res.number}${to}`, {
+      description: `${res.created ? 'Новый заказ' : 'Заказ формируется'}: ${res.positions} ${pluralPositions(res.positions)}.${res.supplierSet ? ' Поставщик указан и в товаре.' : ''}`,
+      action: { label: 'Поставки', onClick: () => router.push('/admin/deliveries') },
+      duration: 10000,
+    })
+    if (!res.marked)
+      toast.warning('Дозаказано, но пост не отмечен «Добавлен» — отметьте вручную')
+    await refresh()
+  }
+  catch (e) {
+    toast.error(errorText(e, 'Не удалось дозаказать'))
+  }
+  finally {
+    reordering.value = new Set([...reordering.value].filter(id => id !== o.id))
+  }
+}
+
 const downloading = ref(false)
 async function downloadOrder() {
   if (downloading.value || !pickGroups.value.length)
@@ -582,129 +653,24 @@ async function downloadOrder() {
             <span class="text-[13px] text-muted-foreground">Осталось {{ page.counts.new }}</span>
           </section>
 
-          <!-- Каналы -->
-          <section class="flex min-w-0 flex-[2_1_460px] flex-col gap-1 p-5" :class="CARD" data-testid="offers-channels">
-            <h2 class="mb-2 text-base font-semibold">
-              Каналы поставщиков
-            </h2>
-            <div v-if="!page.channels.length" class="space-y-3">
-              <p class="text-sm text-muted-foreground">
-                Каналов нет — их добавляют поставщикам: «⋯» → «Редактировать» → «Каналы в Telegram».
-              </p>
-              <Button variant="outline" size="sm" as-child>
-                <NuxtLink to="/admin/suppliers">
-                  Поставщики
-                </NuxtLink>
-              </Button>
-            </div>
-            <ul v-else>
-              <li v-for="c in page.channels" :key="c.id" class="flex flex-wrap items-center gap-3 border-b border-neutral-100 py-2.5" data-testid="offers-channel">
-                <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <Lock v-if="c.closed" class="size-[18px]" aria-label="Закрытый канал" />
-                  <Send v-else class="size-[18px]" />
-                </span>
-                <div class="flex min-w-0 flex-[1_1_200px] flex-col gap-0.5">
-                  <span class="break-words text-sm font-medium">{{ c.title }}</span>
-                  <span v-if="c.supplierName || c.closed" class="text-xs text-muted-foreground">{{ [c.supplierName, c.closed ? 'закрытый канал' : ''].filter(Boolean).join(' · ') }}</span>
-                </div>
-                <span v-if="channelErrors[c.id]" class="text-xs text-destructive" data-testid="offers-channel-error">
-                  {{ channelErrors[c.id] }}
-                </span>
-                <span v-else class="text-xs text-muted-foreground">
-                  {{ collecting?.id === c.id ? `собираю… новых: ${collecting.added}` : collectedText(c.collectedAt) }}
-                </span>
-              </li>
-            </ul>
-            <div v-if="closedWithoutAccount" class="mt-2.5 flex flex-col gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between" data-testid="offers-no-account">
-              <p>Закрытые каналы читаются через аккаунт Telegram — подключите его.</p>
-              <Button variant="outline" size="sm" class="shrink-0" as-child>
-                <NuxtLink to="/admin/telegram">
-                  Аккаунт Telegram
-                </NuxtLink>
-              </Button>
-            </div>
-            <!-- Чтение ИИ -->
-            <template v-if="page.channels.length">
-              <p v-if="!page.reading" class="flex items-center gap-2 pt-2.5 text-[13px] text-muted-foreground" data-testid="offers-reading">
-                <Sparkles class="size-4 shrink-0 text-primary" />
-                Артикул и цену с фото прочтёт ИИ — после миграции базы 20261105120000_supplier_offers_read.
-              </p>
-              <div v-else-if="!page.reading.key" class="mt-2.5 flex flex-col gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between" data-testid="offers-reading">
-                <p>Артикул и цену с фото читает ИИ — задайте ключ для {{ modelLabel(page.reading.model) }} на странице «Модели ИИ».</p>
-                <Button variant="outline" size="sm" class="shrink-0" as-child>
-                  <NuxtLink to="/admin/ai">
-                    Модели ИИ
-                  </NuxtLink>
-                </Button>
-              </div>
-              <div v-else class="flex flex-col gap-2 pt-2.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between" data-testid="offers-reading">
-                <p class="flex items-start gap-2">
-                  <Sparkles class="mt-0.5 size-4 shrink-0 text-primary" />
-                  <span>
-                    Артикул и цену с фото читает {{ modelLabel(page.reading.model) }} при «Собрать новые».
-                    <span v-if="page.reading.failed === page.reading.unread && page.reading.unread" data-testid="offers-unread">
-                      Не прочлось: {{ page.reading.unread }} — причина на карточке.
-                    </span>
-                    <span v-else-if="page.reading.unread" data-testid="offers-unread">
-                      Не прочитано: {{ page.reading.unread }}<template v-if="page.reading.failed">, из них не прочлось — {{ page.reading.failed }}</template>.
-                    </span>
-                  </span>
-                </p>
-                <Button
-                  v-if="page.reading.unread"
-                  variant="outline"
-                  size="sm"
-                  class="shrink-0"
-                  :disabled="rereading !== null || !!collecting"
-                  data-testid="offers-reread"
-                  @click="rereadAll"
-                >
-                  {{ rereading !== null ? `Читаю… ${rereading}` : 'Прочитать' }}
-                </Button>
-              </div>
-              <!-- Точный спрос: запросы покупателя к товарам и ответ DataForSEO -->
-              <div v-if="page.narrow" class="flex flex-col gap-2 pt-2.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between" data-testid="offers-narrow">
-                <p class="flex items-start gap-2">
-                  <Search class="mt-0.5 size-4 shrink-0 text-primary" />
-                  <!-- Пробелы между соседними пилюлями-фразами Vue выкидывает при сборке — отступ стилем -->
-                  <span class="[&>span+span]:ml-1">
-                    Точный спрос: ИИ подбирает товару запросы покупателей, DataForSEO отвечает, сколько их ищут.
-                    <span v-if="page.narrow.withoutGuess != null" data-testid="offers-guess-about">По названию не ищут — примерный: ИИ разбирает, что это за вещь и как такое ищут.</span>
-                    <span v-if="querying !== null" data-testid="offers-narrow-state">{{ queryStep === 'guess' ? 'Разбираю товары…' : 'Подбираю запросы…' }} {{ querying }}</span>
-                    <span v-else-if="page.narrow.pending || checking" data-testid="offers-narrow-state">Ждём ответа DataForSEO…</span>
-                    <template v-else>
-                      <span v-if="page.narrow.withoutQueries" data-testid="offers-narrow-state">Без запросов: {{ count(page.narrow.withoutQueries, 'товар', 'товара', 'товаров') }}.</span>
-                      <span v-if="page.narrow.withoutGuess" data-testid="offers-guess-state">Не разобрано ИИ: {{ count(page.narrow.withoutGuess, 'товар', 'товара', 'товаров') }}.</span>
-                      <span v-if="page.narrow.unchecked" data-testid="offers-narrow-unchecked">Не проверено: {{ count(page.narrow.unchecked, 'запрос', 'запроса', 'запросов') }}.</span>
-                      <span v-else-if="!page.narrow.withoutQueries && Object.keys(page.narrow.volumes).length" data-testid="offers-narrow-state">Все запросы проверены.</span>
-                      <span v-if="page.narrow.last?.status === 'failed'" class="text-destructive" data-testid="offers-narrow-error">Последняя проверка: {{ page.narrow.last.error }}</span>
-                    </template>
-                  </span>
-                </p>
-                <div class="flex shrink-0 gap-2">
-                  <Button
-                    v-if="(page.narrow.withoutQueries || page.narrow.withoutGuess) && querying === null"
-                    variant="outline"
-                    size="sm"
-                    :disabled="!!collecting || rereading !== null"
-                    data-testid="offers-queries"
-                    @click="fillQueries()"
-                  >
-                    Подобрать запросы
-                  </Button>
-                  <Button
-                    v-if="page.narrow.unchecked"
-                    size="sm"
-                    :disabled="checking || page.narrow.pending || querying !== null"
-                    data-testid="offers-check-demand"
-                    @click="checkDemand"
-                  >
-                    {{ checking ? 'Спрашиваю…' : `Узнать спрос · ≈ ${formatUsd(DEMAND_REFRESH_COST / 2)}` }}
-                  </Button>
-                </div>
-              </div>
-            </template>
-          </section>
+          <!-- Каналы: макет «SupplierChannels.dc.html» (1.12.2026) -->
+          <SupplierChannels
+            :channels="page.channels"
+            :account="page.account"
+            :reading="page.reading"
+            :narrow="page.narrow"
+            :collecting="collecting"
+            :fresh="fresh"
+            :channel-errors="channelErrors"
+            :rereading="rereading"
+            :querying="querying"
+            :query-step="queryStep"
+            :checking="checking"
+            @collect="collectOne"
+            @reread="rereadAll"
+            @queries="fillQueries()"
+            @demand="checkDemand"
+          />
         </div>
 
         <!-- Заказ поставщику: выбранное «В заказ» -->
@@ -841,7 +807,7 @@ async function downloadOrder() {
                     <ImageOff class="h-6 w-6" />
                   </span>
                   <span v-if="page.topics" class="absolute left-2.5 top-2.5 shadow-sm" :class="[CHIP, LEVEL_CHIP[levelOf(o)]]" :data-level="levelOf(o)" :data-source="estimateOf(o).source" data-testid="offer-demand-level">
-                    {{ DEMAND_LEVEL_TEXT[levelOf(o)] }}
+                    {{ demandLevelLabel(estimateOf(o)) }}
                   </span>
                   <span v-if="o.photoCount > 1" class="absolute bottom-2.5 right-2.5 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">
                     {{ o.photoCount }} фото
@@ -863,6 +829,12 @@ async function downloadOrder() {
                         ·
                       </template>{{ it.priceNote }}
                     </p>
+                    <!-- Один товар в нескольких цветах (1.12.2026): «На сайт» заведёт по товару на вариант -->
+                    <p v-if="it.variants?.length" class="break-words text-xs" data-testid="offer-variants">
+                      <span class="font-medium">Варианты:</span> {{ it.variants.join(' · ') }}
+                    </p>
+                    <!-- Есть у нас (2.12.2026): наш товар с тем же или похожим артикулом -->
+                    <OfferStockLine v-if="it.ours?.length" :ours="it.ours" />
                     <KaspiLine v-if="page.kaspi" :summary="kaspiOf(o, i)" :to="kaspiTo(o, i)" :hit="kaspiHit(o, i)" />
                     <p v-if="it.imagePrice != null" class="text-xs text-amber-700" data-testid="offer-price-conflict">
                       На фото другая: {{ formatPrice(it.imagePrice) }}&nbsp;₸
@@ -875,11 +847,21 @@ async function downloadOrder() {
                     </p>
                     <!-- У второго и третьего товара поста — свои «На сайт» и «В заказ» -->
                     <div v-if="i" class="flex flex-wrap items-center gap-2 pt-0.5">
-                      <Button v-if="o.status === 'new'" as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-to-site">
-                        <NuxtLink :to="{ path: '/admin/products/new', query: { offer: o.id, item: i } }">
-                          На сайт
-                        </NuxtLink>
-                      </Button>
+                      <template v-if="o.status === 'new'">
+                        <Button v-if="reorderable(o, i)" size="sm" class="max-w-full" :disabled="reordering.has(o.id)" data-testid="offer-reorder" @click="reorder(o, i)">
+                          <PackagePlus class="h-4 w-4" /> {{ reordering.has(o.id) ? 'Дозаказываю…' : `Дозаказать ${reorderQty(o, i)} шт.` }}
+                        </Button>
+                        <Button v-else-if="sameOf(o, i)" as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-open-ours">
+                          <NuxtLink :to="`/admin/products/${sameOf(o, i)!.id}`">
+                            Открыть товар
+                          </NuxtLink>
+                        </Button>
+                        <Button v-else as-child size="sm" variant="outline" class="max-w-full" data-testid="offer-to-site">
+                          <NuxtLink :to="{ path: '/admin/products/new', query: { offer: o.id, item: i } }">
+                            На сайт
+                          </NuxtLink>
+                        </Button>
+                      </template>
                       <Button v-if="picks[pickKey(o, i)]" size="sm" data-testid="offer-order-remove" @click="removePick(pickKey(o, i))">
                         <Check class="h-4 w-4" /> В заказе
                       </Button>
@@ -958,16 +940,26 @@ async function downloadOrder() {
 
                 <!-- Разбор: «На сайт» и «В заказ» — первого товара или всего поста, если не прочитан -->
                 <div v-if="o.status === 'new'" class="flex flex-col gap-2">
-                  <div class="flex gap-2" :data-testid="o.items?.length ? undefined : 'offer-order-post'">
-                    <Button as-child class="min-w-0 flex-1" data-testid="offer-to-site">
+                  <!-- «Дозаказать N шт.» и «Открыть товар» длиннее «На сайт»: в узкой карточке (1366 — ~254 px)
+                       не сжимаются, а уводят «В заказ» строкой ниже (2.12.2026) -->
+                  <div class="flex flex-wrap gap-2" :data-testid="o.items?.length ? undefined : 'offer-order-post'">
+                    <Button v-if="reorderable(o, 0)" class="flex-[1_0_auto]" :disabled="reordering.has(o.id)" data-testid="offer-reorder" @click="reorder(o, 0)">
+                      <PackagePlus class="h-4 w-4" /> {{ reordering.has(o.id) ? 'Дозаказываю…' : `Дозаказать ${reorderQty(o, 0)} шт.` }}
+                    </Button>
+                    <Button v-else-if="sameOf(o, 0)" as-child variant="outline" class="flex-[1_0_auto]" data-testid="offer-open-ours">
+                      <NuxtLink :to="`/admin/products/${sameOf(o, 0)!.id}`">
+                        Открыть товар
+                      </NuxtLink>
+                    </Button>
+                    <Button v-else as-child class="min-w-0 flex-1" data-testid="offer-to-site">
                       <NuxtLink :to="{ path: '/admin/products/new', query: o.items && o.items.length > 1 ? { offer: o.id, item: 0 } : { offer: o.id } }">
                         На сайт
                       </NuxtLink>
                     </Button>
-                    <Button v-if="picks[pickKey(o, o.items?.length ? 0 : null)]" data-testid="offer-order-remove" @click="removePick(pickKey(o, o.items?.length ? 0 : null))">
+                    <Button v-if="picks[pickKey(o, o.items?.length ? 0 : null)]" :class="{ 'flex-[1_0_auto]': sameOf(o, 0) }" data-testid="offer-order-remove" @click="removePick(pickKey(o, o.items?.length ? 0 : null))">
                       <Check class="h-4 w-4" /> В заказе
                     </Button>
-                    <Button v-else variant="outline" data-testid="offer-order-add" @click="addPick(o, o.items?.length ? 0 : null)">
+                    <Button v-else variant="outline" :class="{ 'flex-[1_0_auto]': sameOf(o, 0) }" data-testid="offer-order-add" @click="addPick(o, o.items?.length ? 0 : null)">
                       <ShoppingCart class="h-4 w-4" /> В заказ
                     </Button>
                   </div>
@@ -1007,6 +999,7 @@ async function downloadOrder() {
                     <a :href="o.postUrl" target="_blank" rel="noopener" class="text-primary hover:underline">пост</a>
                   </span>
                   <KaspiLine v-if="page.kaspi" :summary="kaspiOf(o, 0)" :to="kaspiTo(o, 0)" :hit="kaspiHit(o, 0)" />
+                  <OfferStockLine v-if="o.items?.[0]?.ours?.length" :ours="o.items[0].ours" compact />
                 </div>
                 <div class="flex w-24 shrink-0 flex-col gap-0.5">
                   <template v-if="o.items?.[0]?.price != null">
@@ -1016,7 +1009,7 @@ async function downloadOrder() {
                   <span v-else class="text-xs text-muted-foreground">цены нет</span>
                 </div>
                 <div v-if="page.topics || volumes" class="flex min-w-0 flex-[0_1_190px] flex-col items-start gap-1">
-                  <span :class="[CHIP, levelChipFlat(o)]">{{ DEMAND_LEVEL_TEXT[levelOf(o)] }}</span>
+                  <span :class="[CHIP, levelChipFlat(o)]" :data-level="levelOf(o)" :data-source="estimateOf(o).source" data-testid="offer-row-level">{{ demandLevelLabel(estimateOf(o)) }}</span>
                   <span v-if="narrowById.get(o.id) && estimateOf(o).source !== 'type'" class="break-words text-xs text-muted-foreground">
                     {{ listNarrowText(narrowById.get(o.id)!) }}
                   </span>

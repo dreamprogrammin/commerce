@@ -14,6 +14,149 @@ export interface Database {
   }
   public: {
     Tables: {
+      ai_knowledge_phrases: {
+        Row: {
+          brand_id: string | null
+          category_id: string | null
+          clicks: number
+          first_seen: string
+          id: number
+          impressions: number
+          last_seen: string
+          page: string
+          page_kind: string
+          phrase: string
+          position: number | null
+          product_id: string | null
+          refresh_id: number
+          source: string
+        }
+        Insert: {
+          brand_id?: string | null
+          category_id?: string | null
+          clicks: number
+          first_seen?: string
+          id?: never
+          impressions: number
+          last_seen?: string
+          page: string
+          page_kind: string
+          phrase: string
+          position?: number | null
+          product_id?: string | null
+          refresh_id: number
+          source: string
+        }
+        Update: {
+          brand_id?: string | null
+          category_id?: string | null
+          clicks?: number
+          first_seen?: string
+          id?: never
+          impressions?: number
+          last_seen?: string
+          page?: string
+          page_kind?: string
+          phrase?: string
+          position?: number | null
+          product_id?: string | null
+          refresh_id?: number
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'ai_knowledge_phrases_brand_id_fkey'
+            columns: ['brand_id']
+            isOneToOne: false
+            referencedRelation: 'brands'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'ai_knowledge_phrases_category_id_fkey'
+            columns: ['category_id']
+            isOneToOne: false
+            referencedRelation: 'categories'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'ai_knowledge_phrases_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'ai_knowledge_phrases_refresh_id_fkey'
+            columns: ['refresh_id']
+            isOneToOne: false
+            referencedRelation: 'ai_knowledge_refreshes'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      ai_knowledge_refreshes: {
+        Row: {
+          created_at: string
+          id: number
+          new_phrases: number
+          pages: number
+          phrases: number
+          requested_by: string | null
+          source: string
+          window_end: string
+          window_start: string
+        }
+        Insert: {
+          created_at?: string
+          id?: never
+          new_phrases?: number
+          pages?: number
+          phrases?: number
+          requested_by?: string | null
+          source: string
+          window_end: string
+          window_start: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          new_phrases?: number
+          pages?: number
+          phrases?: number
+          requested_by?: string | null
+          source?: string
+          window_end?: string
+          window_start?: string
+        }
+        Relationships: []
+      }
+      ai_knowledge_rules: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: number
+          kind: string
+          text: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: never
+          kind: string
+          text: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: never
+          kind?: string
+          text?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       ai_usage_daily: {
         Row: {
           day: string
@@ -2544,6 +2687,68 @@ export interface Database {
           },
         ]
       }
+      receiving_tasks: {
+        Row: {
+          base: number | null
+          closed_at: string | null
+          closed_by: string | null
+          counts: Json | null
+          accepted: Json | null
+          day: string
+          id: string
+          order_ids: string[]
+          revision: number
+          sent_at: string
+          sent_by: string | null
+          status: string
+          supplier_id: string
+          uploaded_at: string | null
+          uploaded_by: string | null
+        }
+        Insert: {
+          base?: number | null
+          closed_at?: string | null
+          closed_by?: string | null
+          counts?: Json | null
+          accepted?: Json | null
+          day: string
+          id?: string
+          order_ids: string[]
+          revision?: number
+          sent_at?: string
+          sent_by?: string | null
+          status?: string
+          supplier_id: string
+          uploaded_at?: string | null
+          uploaded_by?: string | null
+        }
+        Update: {
+          base?: number | null
+          closed_at?: string | null
+          closed_by?: string | null
+          counts?: Json | null
+          accepted?: Json | null
+          day?: string
+          id?: string
+          order_ids?: string[]
+          revision?: number
+          sent_at?: string
+          sent_by?: string | null
+          status?: string
+          supplier_id?: string
+          uploaded_at?: string | null
+          uploaded_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'receiving_tasks_supplier_id_fkey'
+            columns: ['supplier_id']
+            isOneToOne: false
+            referencedRelation: 'suppliers'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       reminder_logs: {
         Row: {
           cart_snapshot: Json | null
@@ -3160,6 +3365,8 @@ export interface Database {
           created_at: string
           created_by: string | null
           expected_at: string | null
+          planned_at: string | null
+          postponed: number
           id: string
           note: string | null
           number: number
@@ -3174,6 +3381,8 @@ export interface Database {
           created_at?: string
           created_by?: string | null
           expected_at?: string | null
+          planned_at?: string | null
+          postponed?: number
           id?: string
           note?: string | null
           number?: never
@@ -3188,6 +3397,8 @@ export interface Database {
           created_at?: string
           created_by?: string | null
           expected_at?: string | null
+          planned_at?: string | null
+          postponed?: number
           id?: string
           note?: string | null
           number?: never
@@ -3444,6 +3655,42 @@ export interface Database {
       }
     }
     Functions: {
+      admin_cancel_receiving_task: {
+        Args: { p_admin_id: string, p_task_id: string }
+        Returns: Json
+      }
+      admin_receive_receiving_task: {
+        Args: {
+          p_admin_id: string
+          p_close?: boolean
+          p_items: Json
+          p_revision: number
+          p_task_id: string
+        }
+        Returns: Json
+      }
+      admin_send_receiving_tasks: {
+        Args: { p_admin_id: string, p_day: string, p_order_ids: string[] }
+        Returns: Json
+      }
+      admin_upload_receiving_count: {
+        Args: {
+          p_admin_id: string
+          p_base: number
+          p_counts: Json
+          p_task_id: string
+        }
+        Returns: Json
+      }
+      ai_knowledge_save_search_console: {
+        Args: {
+          p_admin: string
+          p_rows: Json
+          p_window_end: string
+          p_window_start: string
+        }
+        Returns: Json
+      }
       ai_usage_add: {
         Args: { p_input: number, p_model: string, p_output: number, p_posts: number }
         Returns: undefined
@@ -4260,6 +4507,19 @@ export interface Database {
       search_orders_for_return: {
         Args: { p_limit?: number, p_query: string }
         Returns: Json
+      }
+      search_console_key_delete: { Args: never, Returns: undefined }
+      search_console_key_get: { Args: never, Returns: Json }
+      search_console_key_set: {
+        Args: { p_admin: string, p_email: string, p_private_key: string }
+        Returns: undefined
+      }
+      search_console_key_status: {
+        Args: never
+        Returns: {
+          client_email: string
+          updated_at: string
+        }[]
       }
       search_brands: {
         Args: { p_limit?: number, p_query: string }

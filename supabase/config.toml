@@ -409,6 +409,13 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-user-telegram/index.ts"
 
+# Приёмка в Telegram (29.11.2026): notify — с токеном сессии администратора
+# (проверяет сама функция), verify — данные мини-приложения с сервера сайта
+[functions.receiving-telegram]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/receiving-telegram/index.ts"
+
 [functions.track-order]
 enabled = true
 verify_jwt = false

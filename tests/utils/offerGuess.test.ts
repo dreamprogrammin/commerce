@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guessesOf, guessQueries, parseGuessReply } from '@/utils/offerGuess'
+import { GUESS_RULE, guessesOf, guessIsCurrent, guessQueries, parseGuessReply } from '@/utils/offerGuess'
 
 describe('parseGuessReply — ответ модели', () => {
   const topics = ['cars', 'kitchen', 'dolls']
@@ -53,5 +53,21 @@ describe('guessesOf — разбор из базы', () => {
   it('запросы — в форме точных фраз для offerNarrow', () => {
     expect(guessQueries([{ query: 'игровое кафе', topic: null }, null, { query: null, topic: 'cars' }])).toEqual([['игровое кафе'], [], []])
     expect(guessQueries(null)).toBeNull()
+  })
+})
+
+describe('guessIsCurrent', () => {
+  it('разбор по нынешнему правилу — пометка v у первого товара', () => {
+    expect(guessIsCurrent([{ v: GUESS_RULE, query: 'машинка трансформер', topic: null }])).toBe(true)
+    expect(guessIsCurrent([{ v: GUESS_RULE, query: null, topic: null }, { query: 'x y', topic: null }])).toBe(true)
+  })
+
+  it('прежнее правило, пустой список, не массив — не нынешний', () => {
+    expect(guessIsCurrent([{ query: 'трансформер машина такси', topic: null }])).toBe(false)
+    expect(guessIsCurrent([{ v: 1, query: 'a b', topic: null }])).toBe(false)
+    expect(guessIsCurrent([])).toBe(false)
+    expect(guessIsCurrent(null)).toBe(false)
+    expect(guessIsCurrent([null])).toBe(false)
+    expect(guessIsCurrent({ v: GUESS_RULE })).toBe(false)
   })
 })

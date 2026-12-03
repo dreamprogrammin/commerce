@@ -8,7 +8,7 @@ import {
   FileSpreadsheet,
   MessageCircle,
   PackageCheck,
-  RefreshCw,
+  ScanBarcode,
   Send,
   Trash2,
   Truck,
@@ -16,12 +16,14 @@ import {
   X,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import DeliveryCalendar from '@/components/admin/deliveries/DeliveryCalendar.vue'
 import ReceiveOrderDialog from '@/components/admin/purchasing/ReceiveOrderDialog.vue'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { adminFetch } from '@/utils/adminFetch'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
+import { receivingDayOf } from '@/utils/receivingDay'
 import { plural, pluralPositions, whatsappUrl } from '@/utils/restockOrder'
 import {
   addDays,
@@ -34,69 +36,56 @@ import {
   lineCheck,
   ORDER_STATUS_LABEL,
   orderCheck,
+  ordersByDay,
   orderSheetLines,
+  orderShortage,
   orderSummary,
+  postponedText,
   savedOrderMoney,
+  shortageText,
   supplierOrderText,
 } from '@/utils/supplierOrders'
 
-definePageMeta({ layout: 'admin' })
-
 /*
- * «Поставки» (26 ноября 2026). Владелец: «ещё один раздел — поставки от
- * поставщиков, в которых будут сформированы заказы при добавлении, с
- * примерной датой ожидания, и там должна происходить сверка товаров: сколько
- * пришло и сколько нет, как в SAP-портале. Как только я поставку оприходую,
- * она уже появляется в основном складе; пока поставка не принята, товары не
- * добавляются, а если тот же товар — остатки увеличиваются».
+ * Заказы одного поставщика в «Поставках» (26–27 ноября 2026): формируется,
+ * ждём, закрытые. Была страница `/admin/deliveries`; 27.11 владелец: «если
+ * товаров от разных поставщиков много, мы должны перейти к поставщику,
+ * который доставляет нам товар» — теперь это страница поставщика
+ * `/admin/deliveries/[supplier]`, а общий список и календарь — на
+ * `/admin/deliveries`.
  *
- * Формируются — товары из «На сайт» копятся по поставщику, пока не нажато
- * «Заказано» (тогда — дата поставки, по умолчанию через 3 дня). Ждём —
- * заказанные и в пути, по дате. Закрытые — за 60 дней. «Принять» — то же
- * окно, что в «К закупке»: остаток прибавляется, скрытый новый товар
- * появляется на сайте. Данные — `/api/admin/deliveries`.
+ * Владелец 26.11: «поставки от поставщиков, в которых будут сформированы
+ * заказы при добавлении, с примерной датой ожидания, и там должна происходить
+ * сверка товаров: сколько пришло и сколько нет, как в SAP-портале».
+ * Формируются — товары из «На сайт» копятся, пока не нажато «Заказано»
+ * (тогда — дата поставки по календарю, по умолчанию через 3 дня). Ждём —
+ * заказанные и в пути; не пришла в свой день — ночью сама переезжает на
+ * следующий (миграция 20261127120000). «Принять» — то же окно, что в
+ * «К закупке». Данные — `/api/admin/deliveries` у страницы.
  */
+const props = defineProps<{
+  data: DeliveriesData
+  supplierId: string
+  /** Перечитать данные страницы после действия */
+  reload: () => Promise<void>
+}>()
+
 const { getVariantUrl } = useSupabaseStorage()
-
-const data = ref<DeliveriesData | null>(null)
-const isLoading = ref(true)
-let loaded = false
-
-async function load() {
-  isLoading.value = true
-  try {
-    data.value = await adminFetch<DeliveriesData>('/api/admin/deliveries')
-    loaded = true
-  }
-  catch (error: any) {
-    toast.error('Не удалось загрузить поставки', { description: error.data?.message || error.message })
-  }
-  finally {
-    isLoading.value = false
-  }
-}
-onMounted(load)
-// Страницы админки держатся в памяти (app.vue, keepalive): вернулись сюда —
-// заказы свежие, «На сайт» мог положить товар в формирующийся
-onActivated(() => {
-  if (loaded && !isLoading.value)
-    load()
-})
+const data = computed(() => props.data)
+const load = () => props.reload()
 
 const today = computed(() => data.value?.today ?? almatyDay(new Date()))
 const supplierById = computed(() => new Map((data.value?.suppliers ?? []).map(s => [s.id, s])))
 const productMap = computed(() => new Map(Object.entries(data.value?.products ?? {})))
 const supplierName = (id: string) => supplierById.value.get(id)?.name ?? 'Поставщик'
 
-const orders = computed(() => data.value?.orders ?? [])
-const forming = computed(() => orders.value.filter(o => o.status === 'draft')
-  .sort((a, b) => supplierName(a.supplierId).localeCompare(supplierName(b.supplierId), 'ru')))
+const orders = computed(() => (data.value?.orders ?? []).filter(o => o.supplierId === props.supplierId))
+const forming = computed(() => orders.value.filter(o => o.status === 'draft'))
 // Ждём — по дате: раньше всех те, что уже опаздывают; без даты — в конце
 const waiting = computed(() => orders.value.filter(isOpenOrder)
   .sort((a, b) => (a.expectedAt ?? '9999-12-31').localeCompare(b.expectedAt ?? '9999-12-31') || a.number - b.number))
 const closed = computed(() => orders.value.filter(o => o.status === 'received' || o.status === 'cancelled')
   .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? '') || b.number - a.number))
-const lateCount = computed(() => waiting.value.filter(o => expectedState(o, today.value)?.kind === 'late').length)
 const showClosed = ref(false)
 
 /** Приёмки заказа — одна приёмка пишет строки журнала с одним временем */
@@ -171,8 +160,10 @@ function checkText(order: SupplierOrder): string {
   if (!c.received && isOpenOrder(order))
     return `пока ничего не пришло — ждём ${c.ordered} шт.`
   const units = [`пришло ${c.received} из ${c.ordered} шт.`]
+  // Недостача в деньгах по закупке (30.11.2026) — сколько не платить или вернуть
+  const short = orderShortage(order).cost
   if (c.missing)
-    units.push(isOpenOrder(order) ? `ждём ещё ${c.missing}` : `не пришло ${c.missing}`)
+    units.push(`${isOpenOrder(order) ? 'ждём ещё' : 'не пришло'} ${c.missing}${short ? ` на ${money(short)}` : ''}`)
   if (c.extra)
     units.push(`лишних ${c.extra}`)
   const lines = [
@@ -264,6 +255,13 @@ const dateOpen = computed({
   },
 })
 const maxDay = computed(() => addDays(today.value, 366))
+// В календаре окна — другие поставки этого поставщика: не назначить две на один день по ошибке
+const otherDeliveries = computed(() => {
+  const marks = new Map<string, { count: number, labels: string[], late?: boolean }>()
+  for (const [day, list] of ordersByDay(waiting.value.filter(o => o.id !== dating.value?.order.id), today.value))
+    marks.set(day, { count: list.length, labels: list.map(o => `№${o.number}`) })
+  return marks
+})
 const dateHint = computed(() => {
   if (!dateValue.value)
     return null
@@ -333,6 +331,27 @@ async function copyText(order: SupplierOrder) {
 }
 const whatsappOf = (order: SupplierOrder) => whatsappUrl(supplierById.value.get(order.supplierId)?.phone, supplierOrderText(order))
 
+/*
+ * Недовоз (30.11.2026). Владелец: «бывает так, что товара отправили меньше,
+ * чем я заказал». После приёмки, если чего-то не хватает, — текст поставщику:
+ * что не довезли, по ценам заказа и на сколько. У открытого заказа — после
+ * первой приёмки (до неё не пришло всё, это ещё не недовоз), у закрытого — всегда.
+ */
+function claimable(order: SupplierOrder): boolean {
+  return order.status !== 'cancelled' && orderShortage(order).units > 0
+    && (order.status === 'received' || orderSummary(order).receivedUnits > 0)
+}
+async function copyShortage(order: SupplierOrder) {
+  try {
+    await navigator.clipboard.writeText(shortageText(orderShortage(order), [order]))
+    toast.success(`Текст недовоза по заказу №${order.number} скопирован`)
+  }
+  catch {
+    toast.error('Не удалось скопировать')
+  }
+}
+const shortageWhatsappOf = (order: SupplierOrder) => whatsappUrl(supplierById.value.get(order.supplierId)?.phone, shortageText(orderShortage(order), [order]))
+
 // Таблица Excel для поставщика — как в «К закупке»: фото, артикул, его цена, количество
 const sheetBusy = ref<string | null>(null)
 async function downloadSheet(order: SupplierOrder) {
@@ -358,41 +377,8 @@ async function downloadSheet(order: SupplierOrder) {
 </script>
 
 <template>
-  <div class="container mx-auto space-y-6 p-4 md:p-8" data-testid="deliveries-page">
-    <div class="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight md:text-3xl">
-          Поставки
-        </h1>
-        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">
-          Заказы поставщикам — от «Формируется» до приёмки. Товары из «На сайт» копятся в заказ своего поставщика;
-          отправили — «Заказано» с датой поставки; пришло — «Принять»: остаток прибавится, новый товар появится на сайте.
-        </p>
-      </div>
-      <Button variant="outline" size="sm" :disabled="isLoading" @click="load">
-        <RefreshCw class="mr-2 h-4 w-4" :class="{ 'animate-spin': isLoading }" />
-        Обновить
-      </Button>
-    </div>
-
-    <div v-if="isLoading && !data" class="space-y-3">
-      <Skeleton v-for="i in 3" :key="i" class="h-28 w-full rounded-xl" />
-    </div>
-
-    <template v-else-if="data">
-      <p v-if="!data.ordersReady" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" data-testid="deliveries-no-orders">
-        Заказов поставщикам на базе ещё нет — раздел заработает после миграции заказов.
-      </p>
-      <p v-else-if="!data.ready" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" data-testid="deliveries-no-migration">
-        Формирующиеся заказы и даты поставки заработают после миграции базы. Принимать по заказам из «К закупке» можно уже сейчас.
-      </p>
-
-      <div class="flex flex-wrap gap-2 text-sm" data-testid="deliveries-summary">
-        <a v-if="data.ready" href="#forming" class="rounded-full bg-muted px-3 py-1">Формируются: <span class="font-medium tabular-nums">{{ forming.length }}</span></a>
-        <a href="#waiting" class="rounded-full bg-muted px-3 py-1">Ждём: <span class="font-medium tabular-nums">{{ waiting.length }}</span><template v-if="lateCount">, <span class="text-destructive">{{ plural(lateCount, 'опаздывает', 'опаздывают', 'опаздывают') }} {{ lateCount }}</span></template></a>
-        <a href="#closed" class="rounded-full bg-muted px-3 py-1">Закрытые за 60 дней: <span class="font-medium tabular-nums">{{ closed.length }}</span></a>
-      </div>
-
+  <div class="space-y-6" data-testid="supplier-orders">
+    <template v-if="data">
       <!-- Формируются -->
       <section v-if="data.ready" id="forming" class="scroll-mt-20 space-y-3" data-testid="deliveries-forming">
         <h2 class="text-lg font-semibold">
@@ -406,7 +392,7 @@ async function downloadSheet(order: SupplierOrder) {
             <div class="flex flex-col justify-between gap-2 lg:flex-row lg:items-start">
               <div class="space-y-1 text-sm">
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span class="font-medium">№{{ order.number }} · {{ supplierName(order.supplierId) }}</span>
+                  <span class="font-medium">№{{ order.number }}</span>
                   <Badge :variant="STATUS_VARIANT[order.status]">
                     {{ ORDER_STATUS_LABEL[order.status] }}
                   </Badge>
@@ -518,7 +504,7 @@ async function downloadSheet(order: SupplierOrder) {
             <div class="flex flex-col justify-between gap-2 lg:flex-row lg:items-start">
               <div class="space-y-1 text-sm">
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span class="font-medium">№{{ order.number }} · {{ supplierName(order.supplierId) }}</span>
+                  <span class="font-medium">№{{ order.number }}</span>
                   <Badge :variant="STATUS_VARIANT[order.status]">
                     {{ ORDER_STATUS_LABEL[order.status] }}
                   </Badge>
@@ -533,14 +519,43 @@ async function downloadSheet(order: SupplierOrder) {
                   <CalendarDays class="h-4 w-4" />
                   {{ expectedState(order, today)!.label }}
                 </div>
+                <div v-if="postponedText(order)" class="text-xs text-amber-700 dark:text-amber-400" data-testid="delivery-postponed">
+                  {{ postponedText(order) }}
+                </div>
                 <div class="text-muted-foreground tabular-nums" data-testid="delivery-check">
                   {{ checkText(order) }}
+                </div>
+                <div v-if="claimable(order)" class="flex flex-wrap gap-2 pt-1" data-testid="order-shortage">
+                  <Button variant="outline" size="sm" data-testid="order-shortage-copy" @click="copyShortage(order)">
+                    <Copy class="mr-1.5 h-4 w-4" />
+                    Текст недовоза
+                  </Button>
+                  <Button
+                    v-if="shortageWhatsappOf(order)"
+                    as="a"
+                    variant="outline"
+                    size="sm"
+                    :href="shortageWhatsappOf(order)!"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="order-shortage-whatsapp"
+                  >
+                    <MessageCircle class="mr-1.5 h-4 w-4" />
+                    Недовоз в WhatsApp
+                  </Button>
                 </div>
               </div>
               <div class="flex flex-wrap gap-2 lg:justify-end">
                 <Button size="sm" :disabled="busy !== null" data-testid="order-receive" @click="receivingOrder = order">
                   <PackageCheck class="mr-1.5 h-4 w-4" />
                   Принять
+                </Button>
+                <!-- С телефоном у коробок: день «Приёмки товаров» выгружает поставщика на телефон (28.11.2026) -->
+                <Button variant="outline" size="sm" as-child>
+                  <NuxtLink :to="`/admin/receiving/${receivingDayOf(order, today)}`" data-testid="order-receive-scan">
+                    <ScanBarcode class="mr-1.5 h-4 w-4" />
+                    Приёмка с телефона
+                  </NuxtLink>
                 </Button>
                 <Button v-if="data.ready" variant="outline" size="sm" :disabled="busy !== null" data-testid="order-expected" @click="openExpected(order)">
                   <CalendarDays class="mr-1.5 h-4 w-4" />
@@ -659,7 +674,7 @@ async function downloadSheet(order: SupplierOrder) {
           <Card v-for="order in closed" :key="order.id" data-testid="delivery-order" :data-number="order.number" :data-status="order.status">
             <CardContent class="space-y-2 px-4 md:px-6">
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                <span class="font-medium">№{{ order.number }} · {{ supplierName(order.supplierId) }}</span>
+                <span class="font-medium">№{{ order.number }}</span>
                 <Badge :variant="STATUS_VARIANT[order.status]">
                   {{ ORDER_STATUS_LABEL[order.status] }}
                 </Badge>
@@ -667,6 +682,25 @@ async function downloadSheet(order: SupplierOrder) {
               </div>
               <div v-if="order.status === 'received'" class="text-sm text-muted-foreground tabular-nums" data-testid="delivery-check">
                 {{ checkText(order) }}
+              </div>
+              <div v-if="claimable(order)" class="flex flex-wrap gap-2" data-testid="order-shortage">
+                <Button variant="outline" size="sm" data-testid="order-shortage-copy" @click="copyShortage(order)">
+                  <Copy class="mr-1.5 h-4 w-4" />
+                  Текст недовоза
+                </Button>
+                <Button
+                  v-if="shortageWhatsappOf(order)"
+                  as="a"
+                  variant="outline"
+                  size="sm"
+                  :href="shortageWhatsappOf(order)!"
+                  target="_blank"
+                  rel="noopener"
+                  data-testid="order-shortage-whatsapp"
+                >
+                  <MessageCircle class="mr-1.5 h-4 w-4" />
+                  Недовоз в WhatsApp
+                </Button>
               </div>
               <p v-if="order.status === 'cancelled' && hiddenWaiting(order)" class="text-xs text-amber-700 dark:text-amber-400">
                 {{ count(hiddenWaiting(order), 'новый товар', 'новых товара', 'новых товаров') }} из него так и не пришли и скрыты с сайта.
@@ -714,6 +748,14 @@ async function downloadSheet(order: SupplierOrder) {
           </DialogDescription>
         </DialogHeader>
         <form v-if="dating" class="space-y-4" data-testid="date-dialog" @submit.prevent="submitDate">
+          <DeliveryCalendar
+            :today="today"
+            :selected="dateValue || null"
+            :marks="otherDeliveries"
+            :min="today"
+            :max="maxDay"
+            @select="(day: string) => (dateValue = day)"
+          />
           <div class="flex items-center gap-2">
             <Input v-model="dateValue" type="date" :min="today" :max="maxDay" class="h-10 w-44" aria-label="Примерная дата поставки" data-testid="date-input" />
             <span v-if="dateHint" class="text-sm text-muted-foreground" data-testid="date-hint">

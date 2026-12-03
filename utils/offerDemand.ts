@@ -3,7 +3,7 @@ import type { OfferGuess } from './offerGuess'
 import type { OfferNarrow } from './offerQueries'
 import type { Offer } from './supplierOfferList'
 import { guessQueries } from './offerGuess'
-import { narrowLevel, narrowLevelBounds, offerNarrow } from './offerQueries'
+import { narrowLevel, offerNarrow } from './offerQueries'
 
 /**
  * Спрос у товаров поставщиков (6 ноября 2026). Владелец 4.11: «нейронка
@@ -134,19 +134,16 @@ export function offerEvidence(offer: DemandOffer, topics: OfferDemandTopic[], vo
 
 type LevelBounds = { mid: number, high: number } | null
 
-/** Границы уровней у каждого источника — свои трети: цифры фразы и темы разного размаха */
+/**
+ * Границы уровней по темам — их трети (demandLevelBounds). У фраз — точных и
+ * разбора ИИ — границ нет: уровень по числу поисков (narrowLevel, 30.11.2026).
+ */
 export interface DemandBounds {
-  narrow: LevelBounds
   topic: LevelBounds
-  type?: LevelBounds
 }
 
-export function demandBounds(topics: Pick<OfferDemandTopic, 'is_active' | 'volume_avg3'>[], volumes?: Record<string, number | null> | null, guessVolumes?: Record<string, number | null> | null): DemandBounds {
-  return {
-    narrow: volumes ? narrowLevelBounds(volumes) : null,
-    topic: demandLevelBounds(topics),
-    type: guessVolumes ? narrowLevelBounds(guessVolumes) : null,
-  }
+export function demandBounds(topics: Pick<OfferDemandTopic, 'is_active' | 'volume_avg3'>[]): DemandBounds {
+  return { topic: demandLevelBounds(topics) }
 }
 
 /** Откуда уровень спроса товара */
@@ -176,9 +173,9 @@ export interface DemandEstimate {
  */
 export function offerEstimate(e: DemandEvidence, b: DemandBounds): DemandEstimate {
   if (e.narrow?.checked && e.narrow.volume > 0)
-    return { level: narrowLevel(e.narrow, b.narrow), source: 'narrow', volume: e.narrow.volume }
+    return { level: narrowLevel(e.narrow), source: 'narrow', volume: e.narrow.volume }
   if (e.type?.checked && e.type.volume > 0)
-    return { level: narrowLevel(e.type, b.type ?? null), source: 'type', volume: e.type.volume }
+    return { level: narrowLevel(e.type), source: 'type', volume: e.type.volume }
   const topic = e.demand ?? e.meaning ?? null
   if (topic?.volume != null)
     return { level: demandLevel(topic, b.topic), source: e.demand ? 'topic' : 'meaning', volume: topic.volume }
@@ -188,8 +185,8 @@ export function offerEstimate(e: DemandEvidence, b: DemandBounds): DemandEstimat
 }
 
 /** Уровень по точным фразам и теме — без разбора ИИ (страница до миграции 20261122120000) */
-export function offerLevel(narrow: OfferNarrow | null, demand: Pick<OfferDemand, 'volume'> | null, narrowBounds: LevelBounds, topicBounds: LevelBounds): DemandLevel {
-  return offerEstimate({ narrow, demand }, { narrow: narrowBounds, topic: topicBounds }).level
+export function offerLevel(narrow: OfferNarrow | null, demand: Pick<OfferDemand, 'volume'> | null, topicBounds: LevelBounds): DemandLevel {
+  return offerEstimate({ narrow, demand }, { topic: topicBounds }).level
 }
 
 const SOURCE_RANK: Record<OfferDemandSource, number> = { narrow: 0, type: 1, topic: 2, meaning: 3 }
@@ -217,7 +214,7 @@ export function filterByDemand<T extends DemandOffer>(offers: T[], topics: Offer
   const withDemand = offers.map(o => ({ o, e: offerEvidence(o, topics, volumes, guessVolumes) }))
   if (filter === 'none')
     return withDemand.filter(x => !x.e.demand && !x.e.meaning).map(x => x.o)
-  const bounds = demandBounds(topics, volumes, guessVolumes)
+  const bounds = demandBounds(topics)
   return withDemand
     .map(x => ({ o: x.o, est: offerEstimate(x.e, bounds) }))
     .filter(x => x.est.level === 'high')
@@ -244,6 +241,17 @@ export const DEMAND_LEVEL_TEXT: Record<DemandLevel, string> = {
   low: 'Спрос низкий',
   none: 'Спроса нет',
   unknown: 'Спрос: нет данных',
+}
+
+/**
+ * Метка на карточке (1.12.2026, владелец: «да, подписывай»). Своих цифр у
+ * товара нет — ни у точной фразы, ни у примерного запроса — и уровень дала
+ * тема: это спрос всех «Машинок», а не мусоровоза. Такая метка подписана
+ * «по теме», чтобы её не путали со спросом самого товара.
+ */
+export function demandLevelLabel(e: Pick<DemandEstimate, 'level' | 'source'>): string {
+  const byTopic = e.source === 'topic' || e.source === 'meaning'
+  return byTopic ? `${DEMAND_LEVEL_TEXT[e.level]} · по теме` : DEMAND_LEVEL_TEXT[e.level]
 }
 
 /**

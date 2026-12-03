@@ -360,9 +360,9 @@ useSchemaOrg([
       </ClientOnly>
     </NuxtLayout>
 
-    <!-- 🆕 Мобильная навигация (скрыта в админке — там своя) -->
+    <!-- 🆕 Мобильная навигация (скрыта в админке — там своя — и в мини-приложении Telegram) -->
     <ClientOnly>
-      <MobileBottomNav v-if="!route.path.startsWith('/admin')" />
+      <MobileBottomNav v-if="!route.path.startsWith('/admin') && !route.path.startsWith('/tg/')" />
     </ClientOnly>
 
     <!-- Авторизация: Drawer на мобильных, Modal на десктопе.

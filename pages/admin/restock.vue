@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ScanBarcode,
   ShoppingCart,
   Truck,
   Undo2,
@@ -33,8 +34,9 @@ import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { useAdminRestockStore } from '@/stores/adminStore/adminRestockStore'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
+import { receivingDayOf } from '@/utils/receivingDay'
 import { draftRows, needsRestock, orderText, orderTotals, plural, pluralPositions, whatsappUrl } from '@/utils/restockOrder'
-import { deliveryDay, isOpenOrder, ORDER_STATUS_LABEL, orderMoney, orderSheetLines, orderSummary, salePriceOf, savedOrderMoney, supplierOrderText } from '@/utils/supplierOrders'
+import { almatyDay, deliveryDay, isOpenOrder, ORDER_STATUS_LABEL, orderMoney, orderSheetLines, orderSummary, salePriceOf, savedOrderMoney, supplierOrderText } from '@/utils/supplierOrders'
 
 definePageMeta({ layout: 'admin' })
 
@@ -682,6 +684,12 @@ async function assignSupplier(productId: string, supplierId: string) {
                     <PackageCheck class="w-4 h-4 mr-1.5" />
                     Принять
                   </Button>
+                  <Button variant="outline" size="sm" as-child>
+                    <NuxtLink :to="`/admin/receiving/${receivingDayOf(order, almatyDay(new Date()))}`" data-testid="order-receive-scan">
+                      <ScanBarcode class="w-4 h-4 mr-1.5" />
+                      Приёмка с телефона
+                    </NuxtLink>
+                  </Button>
                   <Button variant="ghost" size="sm" data-testid="order-saved-copy" @click="copySavedOrder(order)">
                     <Copy class="w-4 h-4 mr-1.5" />
                     Текст
@@ -815,7 +823,7 @@ async function assignSupplier(productId: string, supplierId: string) {
                       <span v-if="row.manual" class="ml-2 text-primary">добавлен вручную</span>
                       <span v-else-if="row.quantity === 0" class="ml-2">не берём</span>
                       <span v-if="row.item.pending" class="ml-2 text-amber-700 dark:text-amber-400" data-testid="row-pending">уже заказано {{ row.item.pending }} шт.</span>
-                      <NuxtLink v-if="row.item.forming" to="/admin/deliveries" class="ml-2 whitespace-nowrap text-amber-700 hover:underline dark:text-amber-400" data-testid="row-forming">
+                      <NuxtLink v-if="row.item.forming" :to="block.supplier ? `/admin/deliveries/${block.supplier.id}` : '/admin/deliveries'" class="ml-2 whitespace-nowrap text-amber-700 hover:underline dark:text-amber-400" data-testid="row-forming">
                         в формирующемся заказе {{ row.item.forming }} шт.
                       </NuxtLink>
                     </div>
@@ -970,7 +978,7 @@ async function assignSupplier(productId: string, supplierId: string) {
                   <p v-if="row.item.pending" class="text-xs text-amber-700 dark:text-amber-400">
                     уже заказано {{ row.item.pending }} шт.
                   </p>
-                  <NuxtLink v-if="row.item.forming" to="/admin/deliveries" class="block text-xs text-amber-700 hover:underline dark:text-amber-400">
+                  <NuxtLink v-if="row.item.forming" :to="block.supplier ? `/admin/deliveries/${block.supplier.id}` : '/admin/deliveries'" class="block text-xs text-amber-700 hover:underline dark:text-amber-400">
                     в формирующемся заказе {{ row.item.forming }} шт.
                   </NuxtLink>
                   <p v-if="row.item.cartCustomers || row.item.alerts || row.item.wishlist" class="text-xs text-muted-foreground">

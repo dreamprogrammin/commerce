@@ -14,6 +14,8 @@
  * доставки или правила — править здесь; пояснения для людей — docs/PROMPTS_TEXTS.md.
  */
 
+import { akRulesBlock } from '~/utils/aiKnowledge'
+
 export type AdminPromptKind = 'product' | 'category' | 'brand'
 
 /**
@@ -57,6 +59,12 @@ const ANSWER_BY_FIELDS = 'Отвечай строго по полям из за�
 
 export const PROMPT_COMMON_RULES = `${PROMPT_SHOP_RULES}\n\n${ANSWER_BY_FIELDS}`
 
+/**
+ * «Как люди ищут» — из «Прокачать ИИ» (3.12.2026): запросы Search Console,
+ * по которым Google показывает страницу, её раздел или бренд.
+ */
+const QUERIES_LABEL = 'Как люди ищут (подходящие запросы — в текст, словами покупателя; неподходящие пропусти)'
+
 /** Строки блока ДАННЫЕ: подпись и ключ значения, которое форма может подставить. */
 const DATA_LINES: Record<AdminPromptKind, [label: string, key?: string][]> = {
   product: [
@@ -72,6 +80,7 @@ const DATA_LINES: Record<AdminPromptKind, [label: string, key?: string][]> = {
     ['Цвет', 'color'],
     ['Цена (₸)', 'price'],
     ['Особенности, которые видно на фото'],
+    [QUERIES_LABEL, 'queries'],
     ['Текущее описание (если переписываем)', 'description'],
   ],
   category: [
@@ -79,7 +88,7 @@ const DATA_LINES: Record<AdminPromptKind, [label: string, key?: string][]> = {
     ['Родительский раздел', 'parent'],
     ['Какие товары в разделе сейчас (типы, бренды, примеры моделей)'],
     ['Возраст, для которого товары'],
-    ['Как люди ищут (запросы, другие названия — «толокар», «толкалка»)'],
+    ['Как люди ищут (запросы, другие названия — «толокар», «толкалка»)', 'queries'],
     ['Подразделы', 'children'],
   ],
   brand: [
@@ -89,6 +98,7 @@ const DATA_LINES: Record<AdminPromptKind, [label: string, key?: string][]> = {
     ['Примеры моделей'],
     ['Возраст'],
     ['Факты о бренде из надёжного источника (страна, год, чем известен) — с источником'],
+    [QUERIES_LABEL, 'queries'],
     ['Текущее описание (если переписываем)', 'description'],
   ],
 }
@@ -158,16 +168,19 @@ function plain(value: string): string {
 
 /**
  * Полный текст для буфера обмена: правила + ДАННЫЕ (известное подставлено,
- * остальное — пустые строки для контент-менеджера) + задание.
+ * остальное — пустые строки для контент-менеджера) + задание. rules —
+ * правила владельца из «Прокачать ИИ» (3.12.2026): после правил магазина.
  */
 export function buildAdminPrompt(
   kind: AdminPromptKind,
   data: Record<string, string | number | null | undefined> = {},
+  rules: string[] = [],
 ): string {
   const lines = DATA_LINES[kind].map(([label, key]) => {
     const raw = key ? data[key] : undefined
     const value = raw === null || raw === undefined ? '' : plain(String(raw))
     return `- ${label}: ${value}`
   })
-  return `${PROMPT_COMMON_RULES}\n\n${TASKS[kind].replace('ПОЛЯ:', `ДАННЫЕ:\n${lines.join('\n')}\n\nПОЛЯ:`)}\n`
+  const owner = akRulesBlock(rules)
+  return `${PROMPT_COMMON_RULES}${owner ? `\n\n${owner}` : ''}\n\n${TASKS[kind].replace('ПОЛЯ:', `ДАННЫЕ:\n${lines.join('\n')}\n\nПОЛЯ:`)}\n`
 }
