@@ -293,7 +293,7 @@ async function main() {
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     ctx.on('page', (page) => {
       page.on('pageerror', e => page.url().startsWith(BASE) && errors.push(e.message))
-      page.on('console', m => m.type() === 'error' && page.url().startsWith(BASE) && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(m.text()))
+      page.on('console', m => m.type() === 'error' && page.url().startsWith(BASE) && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`${new URL(page.url()).pathname}: ${m.text()}`))
       page.on('response', async (r) => {
         if (!r.url().startsWith(`${BASE}/api/`))
           return
@@ -314,6 +314,12 @@ async function main() {
       throw new Error(`вход: ${loginError}`)
     const toast = title => page.locator('[data-sonner-toast] [data-title]').filter({ hasText: new RegExp(`^${title}$`) })
     const textOf = async loc => sp(await loc.textContent())
+    // Уведомления sonner (правый нижний угол) на ~4 с закрывают кнопки колонки правил — ждать, пока уйдут
+    // Под курсором sonner ставит таймер на паузу — мышь увести
+    const toastsGone = async () => {
+      await page.mouse.move(5, 5)
+      await page.waitForFunction(() => !document.querySelector('[data-sonner-toast]'), null, { timeout: 20000 })
+    }
 
     // 3) миграции ещё нет — так превью на боевой базе до APPLY
     hideKnowledge()
@@ -419,26 +425,33 @@ async function main() {
     // 8) правила: добавить, повтор, поправить, убрать со вторым нажатием
     const rules = page.locator('[data-testid=ak-rules]')
     await rules.locator('[data-testid=ak-rule-new]').fill('  Пиши «толокар»,\nа не «каталка»  ')
+    await toastsGone()
     await rules.locator('[data-testid=ak-rule-add]').click()
     await rules.locator('[data-testid=ak-rule-text]').first().waitFor({ timeout: 10000 })
     check(await textOf(rules.locator('[data-testid=ak-rule-text]').first()) === 'Пиши «толокар», а не «каталка»' && await rules.locator('[data-testid=ak-rule-new]').inputValue() === '', 'правило добавлено одной строкой, поле очистилось')
     await rules.locator('[data-testid=ak-rule-new]').fill('Пиши «толокар», а не «каталка»')
+    await toastsGone()
     await rules.locator('[data-testid=ak-rule-add]').click()
     await toast('Такое правило уже есть').waitFor({ timeout: 10000 })
     check(await rules.locator('[data-testid=ak-rule]').count() === 1, 'повтор правила — «Такое правило уже есть», второго нет')
     failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '409 /api/admin/ai-knowledge/rules'))
     await rules.locator('[data-testid=ak-rule-new]').fill('')
     await rules.locator('[data-testid=ak-rule-new]').fill('Возраст пиши цифрами: «от 3 лет»')
+    await toastsGone()
     await rules.locator('[data-testid=ak-rule-add]').click()
     await rules.locator('[data-testid=ak-rule]').nth(1).waitFor({ timeout: 10000 })
+    await toastsGone()
     await rules.locator('[data-testid=ak-rule]').nth(1).locator('[data-testid=ak-rule-edit-start]').click()
     await rules.locator('[data-testid=ak-rule-edit]').fill('Возраст пиши цифрами: «от 3 лет», «3+»')
+    await toastsGone()
     await rules.locator('[data-testid=ak-rule-save]').click()
     await rules.locator('[data-testid=ak-rule-text]', { hasText: '«3+»' }).waitFor({ timeout: 10000 })
     check(psql(`SELECT text || '|' || (updated_at > created_at) FROM public.ai_knowledge_rules WHERE kind = 'rule' ORDER BY id DESC LIMIT 1;`) === 'Возраст пиши цифрами: «от 3 лет», «3+»|true', 'правило поправлено, время правки — своё')
     const removeBtn = rules.locator('[data-testid=ak-rule]').nth(1).locator('[data-testid=ak-rule-remove]')
+    await toastsGone()
     await removeBtn.click()
     check(await textOf(removeBtn) === 'Точно убрать?', 'убрать правило — со вторым нажатием')
+    await toastsGone()
     await removeBtn.click()
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=ak-rule]').length === 1, null, { timeout: 10000 })
     check(psql(`SELECT count(*) FROM public.ai_knowledge_rules WHERE kind = 'rule';`) === '1', 'правило убрано из базы')
@@ -446,9 +459,11 @@ async function main() {
     // 9) «Не использовать» руками: нижний регистр, одиночные пробелы; вернуть
     const stops = page.locator('[data-testid=ak-stops]')
     await stops.locator('[data-testid=ak-stop-new]').fill('  Детский   МИР ')
+    await toastsGone()
     await stops.locator('[data-testid=ak-stop-add]').click()
     await stops.locator('[data-testid=ak-stop]', { hasText: 'детский мир' }).waitFor({ timeout: 10000 })
     check(await stops.locator('[data-testid=ak-stop-new]').inputValue() === '', '«не использовать» — запрос в нижнем регистре, поле очистилось')
+    await toastsGone()
     await stops.locator('[data-testid=ak-stop]', { hasText: 'детский мир' }).locator('[data-testid=ak-stop-remove]').click()
     await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=ak-stop]')].some(e => e.textContent.includes('детский мир')), null, { timeout: 10000 })
     check(psql(`SELECT string_agg(text, ',') FROM public.ai_knowledge_rules WHERE kind = 'stop';`) === 'kaspi игрушки', '«вернуть» — запрос убран из «не использовать»')
@@ -523,6 +538,9 @@ async function main() {
       return r.right <= window.innerWidth && el.scrollWidth <= el.clientWidth + 1
     })
     check(scopeFits, 'телефон: переключатель «Разделы / Бренды / Товары» целиком на экране')
+    // 3.12: подпись «N показов · место» не переносилась и сжимала запрос в столбик по 4–5 букв
+    const narrowest = await p2.locator('[data-testid=ak-phrase-text]').evaluateAll(els => Math.min(...els.map(e => e.getBoundingClientRect().width)))
+    check(narrowest >= 150, `телефон: запрос в строке не сжат в столбик (самый узкий — ${Math.round(narrowest)} px)`)
     if (SHOTS)
       await p2.screenshot({ path: `${SHOTS}/ak-390.png`, fullPage: true })
     await phone.close()

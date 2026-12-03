@@ -214,7 +214,8 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
       </Button>
     </div>
 
-    <Skeleton v-if="pending && !data" class="h-60 w-full rounded-[20px]" />
+    <!-- Не pending: при server: false на сервере он false, в браузере при гидратации — true, и разметки расходятся -->
+    <Skeleton v-if="!data && !error" class="h-60 w-full rounded-[20px]" />
     <p v-else-if="error" class="px-1 text-sm text-destructive" data-testid="ak-load-error">
       Не удалось загрузить: {{ errorText(error, error.message) }}
     </p>
@@ -319,11 +320,11 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
                     <li
                       v-for="p in openAll ? openPhrases : openPhrases.slice(0, PHRASES_LIMIT)"
                       :key="p.phrase"
-                      class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-1"
+                      class="flex flex-wrap items-center gap-x-2 py-1"
                       data-testid="ak-phrase"
                     >
-                      <span class="min-w-0 break-words text-sm" data-testid="ak-phrase-text">{{ p.phrase }}</span>
-                      <span class="flex items-center gap-2">
+                      <span class="min-w-0 flex-[1_1_10rem] break-words text-sm" data-testid="ak-phrase-text">{{ p.phrase }}</span>
+                      <span class="ml-auto flex items-center gap-2">
                         <span class="whitespace-nowrap text-xs text-muted-foreground tabular-nums" data-testid="ak-phrase-meta">{{ scImpressions(p.impressions) }}<template v-if="p.position"> · {{ scPlace(p.position) }}</template></span>
                         <button
                           type="button"
