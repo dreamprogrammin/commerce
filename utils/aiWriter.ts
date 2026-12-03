@@ -1,4 +1,5 @@
 import type { AiRequestUsage, WriterBudget } from './aiCost'
+import type { AkSentPhrase } from './aiKnowledge'
 import type { DemandPhrase } from './writerDemand'
 
 /**
@@ -47,6 +48,14 @@ export interface WrittenOfferProduct extends WrittenProduct {
    * него; нет поля — ответ сервера старой сборки.
    */
   demand?: DemandPhrase[]
+  /**
+   * Запросы, по которым Google уже показывает сайт, — ушли модели из
+   * «Прокачать ИИ» (3.12.2026): фраза и показов за 3 месяца. Нет поля —
+   * ответ сервера старой сборки.
+   */
+  site?: AkSentPhrase[]
+  /** Правил владельца из «Прокачать ИИ», которые ушли модели */
+  rules?: number
 }
 
 /**
@@ -72,6 +81,8 @@ export function toSavedOfferProduct(result: WrittenOfferProduct, writtenAt: stri
     photo: result.photo,
     ...(result.usage ? { usage: result.usage } : {}),
     ...(result.demand ? { demand: result.demand } : {}),
+    ...(result.site ? { site: result.site } : {}),
+    ...(result.rules !== undefined ? { rules: result.rules } : {}),
     writtenAt,
   }
 }
@@ -111,10 +122,17 @@ export function savedOfferTexts(raw: unknown): Record<string, SavedOfferProduct>
       photo: v.photo === true,
       ...(savedUsage(usage) ? { usage: savedUsage(usage)! } : {}),
       ...(Array.isArray(v.demand) ? { demand: savedDemand(v.demand) } : {}),
+      ...(Array.isArray(v.site) ? { site: savedSite(v.site) } : {}),
+      ...(typeof v.rules === 'number' && Number.isInteger(v.rules) && v.rules >= 0 ? { rules: v.rules } : {}),
       writtenAt,
     }
   }
   return texts
+}
+
+function savedSite(raw: unknown[]): AkSentPhrase[] {
+  return raw.filter((p): p is AkSentPhrase => isObject(p) && typeof p.phrase === 'string' && typeof p.impressions === 'number' && Number.isFinite(p.impressions))
+    .map(p => ({ phrase: p.phrase, impressions: p.impressions }))
 }
 
 function savedDemand(raw: unknown[]): DemandPhrase[] {

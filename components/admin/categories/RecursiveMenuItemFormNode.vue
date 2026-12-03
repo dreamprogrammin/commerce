@@ -435,7 +435,7 @@ function removeImage() {
         <div v-if="isSeoExpanded" class="p-4 pt-0 space-y-4 border-t">
           <!-- Промпт для нейросети: ответ — по полям ниже -->
           <div class="flex justify-end">
-            <AdminAiPromptButton kind="category" :data="promptData" />
+            <AdminAiPromptButton kind="category" :data="promptData" :knowledge="{ id: props.item.id }" />
           </div>
 
           <!-- SEO Title -->

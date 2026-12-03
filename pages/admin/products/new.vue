@@ -184,6 +184,11 @@ function formatSearches(n: number): string {
   return `${n.toLocaleString('ru-RU').replace(/\s/g, '\u00A0')}\u00A0в\u00A0мес.`
 }
 
+/** Показы запроса сайта за 3 месяца — строка «Прокачать ИИ» в карточке */
+function formatShows(n: number): string {
+  return `${n.toLocaleString('ru-RU').replace(/\s/g, '\u00A0')}\u00A0${plural(n, 'показ', 'показа', 'показов')} за\u00A03\u00A0мес.`
+}
+
 function savedWhen(iso: string): string {
   const parts = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
     .formatToParts(new Date(iso))
@@ -681,6 +686,17 @@ async function createVariants(payload: CreatePayload) {
                 Спроса по этому товару нет — текст написан без запросов покупателей.
               </p>
             </div>
+            <div v-if="writer.result.site?.length" data-testid="ai-writer-site">
+              <p>По этим запросам Google уже показывает сайт:</p>
+              <ul class="list-disc pl-5 break-words">
+                <li v-for="p in writer.result.site" :key="p.phrase">
+                  «{{ p.phrase }}» — {{ formatShows(p.impressions) }}
+                </li>
+              </ul>
+            </div>
+            <p v-if="writer.result.rules" class="text-muted-foreground" data-testid="ai-writer-rules">
+              Правил из «Прокачать ИИ» учтено: {{ writer.result.rules }}
+            </p>
             <ul v-if="writer.result.warnings.length" class="list-disc space-y-1 pl-5 text-amber-700" data-testid="ai-writer-warnings">
               <li v-for="w in writer.result.warnings" :key="w">
                 {{ w }}

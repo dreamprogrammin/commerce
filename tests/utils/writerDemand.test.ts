@@ -74,6 +74,14 @@ describe('writerDemand', () => {
     expect(d?.own).toHaveLength(OWN_PHRASES)
     expect(d?.topics).toEqual([{ name: 'Тема', phrases: [{ phrase: own.at(-1), volume: 1000 - OWN_PHRASES }] }])
   })
+  it('«Не использовать» (3.12.2026): фразы нет ни у товара, ни в теме — её место занимает следующая', () => {
+    const own = Array.from({ length: OWN_PHRASES + 1 }, (_, i) => `фраза ${i}`)
+    const volumes = vol({ ...Object.fromEntries(own.map((p, i) => [p, 1000 - i])), 'кукла': 9900, 'кукла кз': 5000 })
+    const d = writerDemand(own, [{ name: 'Куклы', keywords: ['кукла кз', 'кукла'] }], volumes, new Set(['фраза 0', 'кукла кз']))
+    expect(d?.own.map(p => p.phrase)).toEqual(own.slice(1))
+    expect(d?.topics).toEqual([{ name: 'Куклы', phrases: [{ phrase: 'кукла', volume: 9900 }] }])
+    expect(writerDemand(['кукла кз'], [], volumes, new Set(['кукла кз']))).toBeNull()
+  })
   it('спроса нет — null и пустой блок', () => {
     const d = writerDemand(['кукла'], [{ name: 'Куклы', keywords: ['куклы'] }], vol({ кукла: null }))
     expect(d).toBeNull()

@@ -1,10 +1,12 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { AkSiteTopic } from '~/utils/aiKnowledge'
 import type { SavedOfferProduct, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
 import type { OfferItem } from '~/utils/supplierOfferList'
 import type { WriterDemand } from '~/utils/writerDemand'
 import { Buffer } from 'node:buffer'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
+import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/utils/aiKnowledge'
 import { toSavedOfferProduct } from '~/utils/aiWriter'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
@@ -192,14 +194,25 @@ async function offerPhoto(db: SupabaseClient, offerId: string): Promise<{ mediaT
  */
 const PHRASES_PER_QUERY = 40
 
+interface DemandTopicRow { topic_id: string, name: string, kind: 'type' | 'franchise', keywords: string[], match_terms: string[], is_active: boolean }
+
+interface OfferWriterDemand {
+  demand: WriterDemand | null
+  /** Тема товара и персонаж — по ним же запросы сайта из «Прокачать ИИ» */
+  topics: DemandTopicRow[]
+  /** Темы про другие товары: запрос с их словом — не этому товару */
+  foreign: DemandTopicRow[]
+}
+
 /**
  * Спрос для текста товара (27.11.2026, utils/writerDemand.ts): фразы товара
  * (search_queries и запрос разбора demand_guess), тема «Спроса на рынке»,
  * персонаж из названия и поисков в месяц по ним. Текст без спроса лучше,
- * чем никакого: любая ошибка или отсутствие миграций — null, генерация идёт
- * дальше.
+ * чем никакого: любая ошибка или отсутствие миграций — пусто, генерация идёт
+ * дальше. stops — «Не использовать» из «Прокачать ИИ» (3.12.2026).
  */
-async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }): Promise<WriterDemand | null> {
+async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }, stops: ReadonlySet<string>): Promise<OfferWriterDemand> {
+  const none: OfferWriterDemand = { demand: null, topics: [], foreign: [] }
   try {
     const [row, topicsRes] = await Promise.all([
       db.from('supplier_offers').select('search_queries, demand_guess').eq('id', offerId).maybeSingle(),
@@ -207,13 +220,13 @@ async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex:
     ])
     if (row.error || topicsRes.error) {
       console.error('[content-writer] спрос не прочитан', row.error?.message ?? topicsRes.error?.message)
-      return null
+      return none
     }
     const r = row.data as { search_queries: unknown, demand_guess: unknown } | null
     const queries = Array.isArray(r?.search_queries) ? r.search_queries[itemIndex] : null
     const guess = guessesOf(r?.demand_guess)?.[itemIndex] ?? null
     const own = [...(Array.isArray(queries) ? queries.filter((q): q is string => typeof q === 'string') : []), ...(guess?.query ? [guess.query] : [])]
-    const topics = (topicsRes.data ?? []) as { topic_id: string, name: string, kind: 'type' | 'franchise', keywords: string[], match_terms: string[], is_active: boolean }[]
+    const topics = (topicsRes.data ?? []) as DemandTopicRow[]
     const item = offer.items?.[itemIndex]
     // Тема — по этому товару поста, а не по всему посту; персонаж — только по его названию и бренду
     const text = offerText({ caption: offer.caption, items: item ? [item] : [] })
@@ -230,17 +243,36 @@ async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex:
         .in('keyword', phrases.slice(i, i + PHRASES_PER_QUERY))
       if (error) {
         console.error('[content-writer] поиски фраз не прочитаны', error.message)
-        return null
+        return none
       }
       for (const k of (data ?? []) as { keyword: string, search_volume: number | null }[])
         volumes.set(normPhrase(k.keyword), k.search_volume)
     }
-    return writerDemand(own, writerTopics(pool, guess?.topic, text, itemText, volumes), volumes)
+    const chosen = writerTopics(pool, guess?.topic, text, itemText, volumes)
+    return { demand: writerDemand(own, chosen, volumes, stops), topics: chosen, foreign: akForeignTopics(topics, chosen, text) }
   }
   catch (e) {
     console.error('[content-writer] спрос не собран', (e as Error).message)
-    return null
+    return none
   }
+}
+
+interface WriterContext {
+  demand: WriterDemand | null
+  site: AkSiteTopic[]
+  rules: string[]
+}
+
+/**
+ * Всё, что модель знает о спросе (3.12.2026): СПРОС с рынка, запросы, по
+ * которым Google уже показывает сайт (ПОИСК ПО САЙТУ), и правила владельца
+ * из «Прокачать ИИ». Фраза из СПРОСА в ПОИСК ПО САЙТУ не повторяется.
+ */
+async function writerContext(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }): Promise<WriterContext> {
+  const knowledge = await aiKnowledgeForWriter(db)
+  const { demand, topics, foreign } = await offerWriterDemand(db, offerId, itemIndex, offer, knowledge.stops)
+  const site = await aiKnowledgeSiteTopics(db, knowledge, topics, new Set(demandPhrases(demand).map(p => p.phrase)), foreign)
+  return { demand, site, rules: knowledge.rules }
 }
 
 // ---------- ответ модели ----------
@@ -259,8 +291,13 @@ const PRODUCT_SCHEMA = {
   additionalProperties: false,
 } as const
 
-/** Системный промпт: правила и задание кнопки + списки сайта. Одинаков для всех товаров — кешируется */
-export function productSystem(categories: WriterCategory[], brands: WriterBrand[]): string {
+/**
+ * Системный промпт: правила и задание кнопки + списки сайта + правила
+ * владельца из «Прокачать ИИ». Одинаков для всех товаров — кешируется;
+ * правило поменяли — кеш соберётся заново.
+ */
+export function productSystem(categories: WriterCategory[], brands: WriterBrand[], rules: string[] = []): string {
+  const ownerRules = akRulesBlock(rules)
   return `${PROMPT_SHOP_RULES}
 
 ${adminPromptTask('product')}
@@ -273,6 +310,8 @@ ${adminPromptTask('product')}
 - в описании один запрос — не больше двух раз; числа поисков — только для выбора, в текст их не пиши.
 Блока СПРОС нет — пиши как обычно.
 
+ПОИСК ПО САЙТУ: если в сообщении есть этот блок — это запросы, по которым Google уже показывает наш сайт с похожими товарами: сколько раз за 3 месяца и на каком месте в среднем. Это слова, которыми ищут именно у нас. Подходящие товару используй по тем же правилам, что и запросы из СПРОСА; из равных бери тот, у которого место от 4 до 20 — сайт уже близко к первой странице. Опечатку или запрос латиницей в текст не переноси — пиши слово правильно; запросы с названиями других магазинов и сайтов не используй; числа показов и места в текст не пиши.
+${ownerRules ? `\n${ownerRules}\n` : ''}
 ОТКУДА ДАННЫЕ: товар пришёл от оптового поставщика. К блоку ДАННЫЕ приложено фото из его поста — что на нём видно (вид товара, цвет, детали комплекта, надписи на коробке), тоже данные. Название от поставщика бывает машинным переводом — перепиши его по схеме из задания.
 
 РАЗДЕЛЫ КАТАЛОГА (номер. путь):
@@ -426,20 +465,20 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
   if (!item?.name)
     throw createError({ statusCode: 409, message: 'ИИ ещё не прочитал этот товар — нажмите «Прочитать» в «Товарах поставщиков»' })
 
-  // Спрос — заодно с ключом модели: оба — круги до базы
-  const [claude, demand] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), offerWriterDemand(db, offerId, itemIndex, offer)])
+  // Спрос и знания — заодно с ключом модели: всё это круги до базы
+  const [claude, { demand, site, rules }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, offerId, itemIndex, offer)])
   // Курс для строки «Расход» — пока модель пишет; не бросает (server/utils/usdKzt.ts)
   const rate = usdKztRate()
   const reply = await claude.client.messages.create({
     model: claude.model,
     max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: productSystem(lists.categories, lists.brands), cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: productSystem(lists.categories, lists.brands, rules), cache_control: { type: 'ephemeral' } }],
     output_config: { format: { type: 'json_schema', schema: PRODUCT_SCHEMA }, ...(claude.effort ? { effort: EFFORT } : {}) },
     messages: [{
       role: 'user',
       content: [
         ...(photo ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: photo.mediaType, data: photo.data } }] : []),
-        { type: 'text' as const, text: [offerProductData(item, offer.caption, items.length), demandBlock(demand)].filter(Boolean).join('\n\n') },
+        { type: 'text' as const, text: [offerProductData(item, offer.caption, items.length), demandBlock(demand), akSiteBlock(site)].filter(Boolean).join('\n\n') },
       ],
     }],
   }).catch(providerFailure)
@@ -473,7 +512,7 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
     output: reply.usage.output_tokens,
     rate: usdKzt,
   }
-  const result: WrittenOfferProduct = { ...written, model: claude.spec, photo: Boolean(photo), usage, budget, demand: demandPhrases(demand) }
+  const result: WrittenOfferProduct = { ...written, model: claude.spec, photo: Boolean(photo), usage, budget, demand: demandPhrases(demand), site: akSentPhrases(site), rules: rules.length }
   result.savedAt = await saveWrittenText(db, offerId, itemIndex, offer.written, result)
   return result
 }
