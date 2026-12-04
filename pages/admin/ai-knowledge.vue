@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AkEntity, AkPanel, AkPhrase, AkRule, AkScope } from '@/utils/aiKnowledge'
-import { Ban, ExternalLink, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import type { AkCleanupResult } from '@/utils/aiKnowledgeCleanup'
+import { Ban, Bot, ExternalLink, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { adminFetch } from '@/utils/adminFetch'
 import { AK_RULE_MAX, AK_RULES_LIMIT, AK_SCOPE_LABEL } from '@/utils/aiKnowledge'
@@ -47,6 +48,8 @@ async function refreshFromGoogle() {
       description: `${phrasesWord(r.phrases)} по ${num(r.pages)} ${plural(r.pages, 'странице', 'страницам', 'страницам')}, новых — ${num(r.newPhrases)}`,
     })
     await refresh()
+    // Новые запросы — агенту на чистку, без владельца
+    runCleanup()
   }
   catch (err) {
     toast.error('Не обновилось', { description: errorText(err, 'Search Console не ответил') })
@@ -64,6 +67,69 @@ watch(ok, (v) => {
     refreshFromGoogle()
   }
 }, { immediate: true })
+
+// ---------- агент: чистка запросов (4.12.2026) ----------
+// План владельца 4.12: новые запросы после обновления проходят правила и
+// дешёвую модель; мусор — сразу в «Не использовать» с пометкой, вернуть — кнопкой
+
+const cleanup = computed(() => ok.value?.cleanup ?? null)
+const cleaning = ref(false)
+const usd = (n: number) => `$${n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'Asia/Almaty' }).format(new Date())
+
+async function runCleanup(manual = false) {
+  if (cleaning.value)
+    return
+  cleaning.value = true
+  const total = { checked: 0, hiddenAuto: 0, hiddenAi: 0 }
+  let last: AkCleanupResult | null = null
+  try {
+    // Проход — до 750 запросов; дальше ещё, пока есть непроверенные (не больше 10 раз за раз)
+    for (let i = 0; i < 10; i++) {
+      last = await adminFetch<AkCleanupResult>('/api/admin/ai-knowledge/cleanup', { method: 'POST' })
+      total.checked += last.checked
+      total.hiddenAuto += last.hiddenAuto
+      total.hiddenAi += last.hiddenAi
+      if (!last.more)
+        break
+    }
+    if (total.checked || manual) {
+      const hidden = total.hiddenAuto + total.hiddenAi
+      toast.success(`Агент проверил ${phrasesWord(total.checked)}`, {
+        description: hidden ? `Спрятал ${num(hidden)} — они в «Не использовать», вернуть можно кнопкой` : 'Мусора не нашёл',
+      })
+    }
+    if (last?.off === 'key' && manual)
+      toast.warning('ИИ не спрашивали — нет ключа модели', { description: 'Правила сработали; ключ — на странице «Модели ИИ»' })
+    if (last?.off === 'budget')
+      toast.warning('ИИ не спрашивали — бюджет агента на месяц кончился', { description: 'Правила сработали; остальное проверится в следующем месяце' })
+    if (last?.error)
+      toast.error('ИИ не ответил', { description: last.error })
+    await refresh()
+  }
+  catch (err) {
+    toast.error('Чистка не прошла', { description: errorText(err, '') })
+  }
+  finally {
+    cleaning.value = false
+  }
+}
+
+// Остались непроверенные (прошлый раз не успел) — дочистить, один раз за открытие;
+// старые знания сначала обновятся — чистка пойдёт после обновления
+let cleanupTried = false
+watch(cleanup, (c) => {
+  if (c && c.left > 0 && !cleanupTried && !refreshing.value && !ok.value?.stale) {
+    cleanupTried = true
+    runCleanup()
+  }
+}, { immediate: true })
+
+const ownerStops = computed(() => ok.value?.stops.filter(s => (s.source ?? 'owner') === 'owner') ?? [])
+const agentStops = computed(() => ok.value?.stops.filter(s => s.source === 'auto' || s.source === 'ai').reverse() ?? [])
+const showAgentStops = ref(false)
+const AGENT_STOPS_LIMIT = 50
+const agentStopsAll = ref(false)
 
 // ---------- что ИИ знает ----------
 
@@ -174,6 +240,17 @@ async function saveEdit(id: number) {
   }
   finally {
     saving.value = false
+  }
+}
+
+async function returnStop(r: AkRule) {
+  try {
+    await adminFetch(`/api/admin/ai-knowledge/rules/${r.id}`, { method: 'DELETE' })
+    toast.success(`«${r.text}» вернули — ИИ снова его видит`, { description: 'Агент его больше не спрячет' })
+    await refresh()
+  }
+  catch (err) {
+    toast.error(errorText(err, 'Не удалось вернуть'))
   }
 }
 
@@ -353,6 +430,51 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
         </section>
 
         <div class="flex min-w-0 flex-col gap-4">
+          <!-- Агент: чистка запросов -->
+          <section v-if="cleanup" class="flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-agent">
+            <div class="flex items-start gap-2">
+              <Bot class="mt-0.5 size-4 shrink-0 text-primary" />
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <h2 class="text-base font-semibold">
+                  Агент: чистка запросов
+                </h2>
+                <p class="text-xs text-muted-foreground text-pretty">
+                  После каждого обновления из Google убирает мусор — чужие магазины, опечатки, вопросы не про нас — в «Не использовать». Сомневается — оставляет.
+                </p>
+              </div>
+            </div>
+            <ul class="flex flex-col gap-1 text-sm">
+              <li data-testid="ak-agent-checked">
+                <template v-if="cleanup.left">
+                  Ждут проверки: <span class="font-medium tabular-nums">{{ num(cleanup.left) }}</span> из {{ num(cleanup.total) }}
+                </template>
+                <template v-else>
+                  Все {{ phrasesWord(cleanup.total) }} проверены
+                </template>
+              </li>
+              <li class="text-muted-foreground" data-testid="ak-agent-hidden">
+                Спрятано правилами — {{ num(cleanup.hiddenAuto) }}, ИИ — {{ num(cleanup.hiddenAi) }}
+              </li>
+              <li class="text-muted-foreground" data-testid="ak-agent-budget">
+                Расход агента за {{ monthName }} — {{ usd(cleanup.spentUsd) }} из {{ usd(cleanup.budgetUsd) }}
+              </li>
+            </ul>
+            <Button v-if="cleanup.left" size="sm" variant="outline" class="self-start" :disabled="cleaning || refreshing" data-testid="ak-agent-run" @click="runCleanup(true)">
+              <RefreshCw class="size-4" :class="{ 'animate-spin': cleaning }" />
+              {{ cleaning ? 'Проверяю…' : 'Проверить сейчас' }}
+            </Button>
+            <div v-if="cleanup.log.length" class="flex flex-col gap-1 border-t pt-2" data-testid="ak-agent-log">
+              <span class="text-xs font-medium text-muted-foreground">Что делал агент</span>
+              <ul class="flex flex-col gap-1">
+                <li v-for="(l, i) in cleanup.log.slice(0, 5)" :key="i" class="text-xs" :class="l.status === 'failed' ? 'text-red-700' : l.status === 'skipped' ? 'text-amber-800' : 'text-muted-foreground'" data-testid="ak-agent-log-entry">
+                  <span class="tabular-nums">{{ when(l.at) }}</span> — {{ l.summary }}<template v-if="l.costUsd">
+                    · {{ usd(l.costUsd) }}
+                  </template>
+                </li>
+              </ul>
+            </div>
+          </section>
+
           <!-- Правила -->
           <section class="flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-rules">
             <div class="flex flex-col gap-0.5">
@@ -419,14 +541,34 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
                 Запросы, которые ИИ не увидит: чужие магазины, не про нас, ошибочные. Добавляются и из списка запросов слева.
               </p>
             </div>
-            <ul v-if="ok.stops.length" class="flex flex-wrap gap-1.5">
-              <li v-for="s in ok.stops" :key="s.id" class="flex max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pl-2.5 pr-1 text-xs" data-testid="ak-stop">
+            <ul v-if="ownerStops.length" class="flex flex-wrap gap-1.5">
+              <li v-for="s in ownerStops" :key="s.id" class="flex max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pl-2.5 pr-1 text-xs" data-testid="ak-stop">
                 <span class="min-w-0 truncate" :title="s.text">{{ s.text }}</span>
                 <button type="button" class="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground" :aria-label="`Вернуть «${s.text}»`" data-testid="ak-stop-remove" @click="remove(s, 'stop')">
                   <X class="size-3" />
                 </button>
               </li>
             </ul>
+            <div v-if="agentStops.length" class="flex flex-col gap-2 rounded-xl bg-muted/50 p-3" data-testid="ak-agent-stops">
+              <button type="button" class="flex items-center gap-1.5 self-start text-[13px] font-medium" :aria-expanded="showAgentStops" data-testid="ak-agent-stops-toggle" @click="showAgentStops = !showAgentStops">
+                <Bot class="size-3.5 text-primary" />
+                Убрал агент: {{ num(agentStops.length) }}
+                <span class="font-normal text-primary">{{ showAgentStops ? 'свернуть' : 'показать' }}</span>
+              </button>
+              <ul v-if="showAgentStops" class="flex flex-col divide-y">
+                <li v-for="s in agentStopsAll ? agentStops : agentStops.slice(0, AGENT_STOPS_LIMIT)" :key="s.id" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5" data-testid="ak-agent-stop">
+                  <span class="min-w-0 flex-[1_1_8rem] break-words text-sm" data-testid="ak-agent-stop-text">{{ s.text }}</span>
+                  <span class="text-xs text-muted-foreground" data-testid="ak-agent-stop-reason">{{ s.source === 'ai' ? 'убрал ИИ' : 'правило' }}<template v-if="s.reason">: {{ s.reason }}</template></span>
+                  <button type="button" class="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-primary hover:bg-background" :aria-label="`Вернуть «${s.text}»`" data-testid="ak-agent-stop-return" @click="returnStop(s)">
+                    <Undo2 class="size-3" />
+                    Вернуть
+                  </button>
+                </li>
+              </ul>
+              <button v-if="showAgentStops && !agentStopsAll && agentStops.length > AGENT_STOPS_LIMIT" type="button" class="self-start text-xs text-primary hover:underline" @click="agentStopsAll = true">
+                Показать все {{ num(agentStops.length) }}
+              </button>
+            </div>
             <form class="flex gap-2" @submit.prevent="addStop(newStop)">
               <Input v-model="newStop" placeholder="Запрос" class="h-9 text-sm" data-testid="ak-stop-new" />
               <Button type="submit" size="sm" variant="outline" :disabled="saving || !newStop.trim()" data-testid="ak-stop-add">

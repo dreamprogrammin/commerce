@@ -14,6 +14,72 @@ export interface Database {
   }
   public: {
     Tables: {
+      ai_agent_log: {
+        Row: {
+          admin_id: string | null
+          at: string
+          cost_usd: number
+          details: Json | null
+          id: number
+          input_tokens: number
+          model: string | null
+          output_tokens: number
+          status: string
+          summary: string
+          task: string
+        }
+        Insert: {
+          admin_id?: string | null
+          at?: string
+          cost_usd?: number
+          details?: Json | null
+          id?: never
+          input_tokens?: number
+          model?: string | null
+          output_tokens?: number
+          status: string
+          summary: string
+          task: string
+        }
+        Update: {
+          admin_id?: string | null
+          at?: string
+          cost_usd?: number
+          details?: Json | null
+          id?: never
+          input_tokens?: number
+          model?: string | null
+          output_tokens?: number
+          status?: string
+          summary?: string
+          task?: string
+        }
+        Relationships: []
+      }
+      ai_knowledge_checks: {
+        Row: {
+          checked_at: string
+          checked_by: string
+          phrase: string
+          reason: string | null
+          verdict: string
+        }
+        Insert: {
+          checked_at?: string
+          checked_by: string
+          phrase: string
+          reason?: string | null
+          verdict: string
+        }
+        Update: {
+          checked_at?: string
+          checked_by?: string
+          phrase?: string
+          reason?: string | null
+          verdict?: string
+        }
+        Relationships: []
+      }
       ai_knowledge_phrases: {
         Row: {
           brand_id: string | null
@@ -136,6 +202,8 @@ export interface Database {
           created_by: string | null
           id: number
           kind: string
+          reason: string | null
+          source: string
           text: string
           updated_at: string
         }
@@ -144,6 +212,8 @@ export interface Database {
           created_by?: string | null
           id?: never
           kind: string
+          reason?: string | null
+          source?: string
           text: string
           updated_at?: string
         }
@@ -152,6 +222,8 @@ export interface Database {
           created_by?: string | null
           id?: never
           kind?: string
+          reason?: string | null
+          source?: string
           text?: string
           updated_at?: string
         }
