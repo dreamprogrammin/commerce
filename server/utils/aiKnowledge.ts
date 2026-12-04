@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
 import type { OfferDemandTopic } from '~/utils/offerDemand'
 import { AK_STALE_HOURS, akEntities, akMerge, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
+import { aiKnowledgeCleanupState } from './aiKnowledgeCleanup'
 import { searchConsoleKey, searchConsoleQueryPages, searchConsoleSite } from './searchConsole'
 
 /**
@@ -82,9 +83,14 @@ async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo 
 }
 
 async function rulesOf(db: SupabaseClient): Promise<{ rules: AkRule[], stops: AkRule[], error: DbError }> {
-  const { data, error } = await db.from('ai_knowledge_rules').select('id, kind, text, created_at').order('created_at').order('id')
-  const rows = (data ?? []) as { id: number, kind: 'rule' | 'stop', text: string, created_at: string }[]
-  const to = (r: typeof rows[number]): AkRule => ({ id: Number(r.id), text: r.text, createdAt: r.created_at })
+  // Кто спрятал и почему — с миграции 20261204120000; без неё — как прежде
+  const query = (columns: string) => allRows<Record<string, unknown>>((from, to) => db.from('ai_knowledge_rules').select(columns).order('created_at').order('id').range(from, to) as unknown as PromiseLike<{ data: Record<string, unknown>[] | null, error: DbError }>)
+  let res = await query('id, kind, text, created_at, source, reason')
+  if (res.error?.code === '42703')
+    res = await query('id, kind, text, created_at')
+  const { error } = res
+  const rows = res.rows as { id: number, kind: 'rule' | 'stop', text: string, created_at: string, source?: AkRule['source'], reason?: string | null }[]
+  const to = (r: typeof rows[number]): AkRule => ({ id: Number(r.id), text: r.text, createdAt: r.created_at, source: r.source ?? 'owner', reason: r.reason ?? null })
   return { rules: rows.filter(r => r.kind === 'rule').map(to), stops: rows.filter(r => r.kind === 'stop').map(to), error }
 }
 
@@ -149,6 +155,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
     rules: rules.rules,
     stops: rules.stops,
     demand: { phrases: all.count ?? 0, withVolume: withVolume.count ?? 0 },
+    cleanup: await aiKnowledgeCleanupState(db, now),
   }
 }
 

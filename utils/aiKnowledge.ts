@@ -1,3 +1,4 @@
+import type { AkCleanupState } from './aiKnowledgeCleanup'
 import type { OfferDemandTopic } from './offerDemand'
 import type { ScApiRow, ScPageKind } from './searchConsole'
 import { topicMatches } from './offerDemand'
@@ -368,6 +369,10 @@ export interface AkRule {
   id: number
   text: string
   createdAt: string
+  /** Кто спрятал запрос: владелец, правило агента, модель агента (4.12.2026); нет — владелец */
+  source?: 'owner' | 'auto' | 'ai'
+  /** Почему спрятал агент */
+  reason?: string | null
 }
 
 /**
@@ -388,6 +393,8 @@ export type AkPanel
       stops: AkRule[]
       /** «Спрос на рынке»: фраз в базе и фраз с числом поисков */
       demand: { phrases: number, withVolume: number }
+      /** Чистка запросов агентом (4.12.2026); null — миграции 20261204120000 нет */
+      cleanup?: AkCleanupState | null
     }
 
 export const AK_SCOPE_LABEL: Record<AkScope, string> = { category: 'Разделы', brand: 'Бренды', product: 'Товары' }
