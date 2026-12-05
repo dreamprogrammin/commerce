@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
 import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
+import { randomUUID } from 'node:crypto'
 import {
   agentDayStart,
   agentQueue,
@@ -41,6 +42,39 @@ import { writerBudget } from './usageMeters'
 type DbError = { code?: string, message: string } | null
 const PAGE = 1000
 const WRITE_TIMEOUT_MS = 90_000
+
+/*
+ * Один пишущий за раз. 6.12.2026 на бою дашборд и «На одобрение» писали
+ * разом: оба звали модель для одной страницы, второй черновик база отвергала
+ * как дубль — 4 оплаченных вызова мимо журнала агента и его бюджета. Аренда —
+ * строка ai_settings: занять — UPDATE с условием «прежняя истекла» (атомарно
+ * на строке), отпустить — сдвинуть срок в прошлое. Срок — с запасом на
+ * вызов модели: упавший процесс не держит агента дольше.
+ */
+const LEASE_KEY = 'ai_agent_draft_lease'
+const LEASE_MS = WRITE_TIMEOUT_MS + 60_000
+const LEASE_FREE = '1970-01-01T00:00:00Z'
+
+async function takeLease(db: SupabaseClient): Promise<string | null> {
+  const { error: seed } = await db.from('ai_settings').upsert({ key: LEASE_KEY, value: { token: null }, updated_at: LEASE_FREE }, { onConflict: 'key', ignoreDuplicates: true })
+  if (seed)
+    fail(seed)
+  const token = randomUUID()
+  const { data, error } = await db.from('ai_settings')
+    .update({ value: { token }, updated_at: new Date().toISOString() })
+    .eq('key', LEASE_KEY)
+    .lt('updated_at', new Date(Date.now() - LEASE_MS).toISOString())
+    .select('key')
+  if (error)
+    fail(error)
+  return data?.length ? token : null
+}
+
+async function releaseLease(db: SupabaseClient, token: string) {
+  const { error } = await db.from('ai_settings').update({ value: { token: null }, updated_at: LEASE_FREE }).eq('key', LEASE_KEY).eq('value->>token', token)
+  if (error)
+    console.error('[ai-agent] аренда не отпущена:', error.message)
+}
 const MAX_TOKENS = 8000
 /** Как у «Текстов для сайта»: описание по готовым правилам — не задача на долгие раздумья */
 const EFFORT = 'low'
@@ -285,9 +319,22 @@ async function categoryPage(db: SupabaseClient, id: string): Promise<PageText | 
  * нет, сегодня уже 5, кончились деньги агента, нет ключа или очередь пуста.
  */
 export async function runAgentDraft(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<AgentRunResult> {
-  const result = (off: AgentRunResult['off'], error: string | null = null): AgentRunResult => ({ made: 0, draftId: null, more: false, off, error })
   if (draftsNotInstalled(await expireOld(db, now)))
-    return result('migration')
+    return { made: 0, draftId: null, more: false, off: 'migration', error: null }
+  // Пишет уже другой проход — не звать модель второй раз для той же страницы
+  const lease = await takeLease(db)
+  if (!lease)
+    return { made: 0, draftId: null, more: false, off: 'busy', error: null }
+  try {
+    return await writeOne(db, adminId, now)
+  }
+  finally {
+    await releaseLease(db, lease)
+  }
+}
+
+async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): Promise<AgentRunResult> {
+  const result = (off: AgentRunResult['off'], error: string | null = null): AgentRunResult => ({ made: 0, draftId: null, more: false, off, error })
   const today = await todayCount(db, now)
   if (today >= DRAFTS_PER_DAY)
     return result('limit')
@@ -378,11 +425,14 @@ export async function runAgentDraft(db: SupabaseClient, adminId: string | null, 
     cost_usd: Math.round(cost * 10_000) / 10_000,
     expires_at: new Date(now.getTime() + DRAFT_TTL_DAYS * 86_400_000).toISOString(),
   }).select('id').single()
-  // Тот же черновик в те же секунды написал второй проход (дашборд и страница открыты разом) — не ошибка
-  if (error?.code === '23505')
-    return { made: 0, draftId: null, more: true, off: null, error: null }
-  if (error)
+  // Черновик не лёг (аренда истекла посреди долгого вызова и страницу взял другой, или база отказала),
+  // а модель оплачена — в журнал с ценой, иначе бюджет агента её не увидит
+  if (error) {
+    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}» не сохранён: ${error.code === '23505' ? 'эту страницу уже написал другой проход' : error.message}`.slice(0, 500), model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
+    if (error.code === '23505')
+      return { made: 0, draftId: null, more: true, off: null, error: null }
     fail(error)
+  }
   await logEntry(db, {
     task: 'draft',
     status: 'done',
