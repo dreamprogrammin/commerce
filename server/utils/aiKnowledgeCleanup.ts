@@ -91,16 +91,26 @@ async function known(db: SupabaseClient): Promise<{ checked: Set<string>, stops:
 }
 
 /** Расход агента с начала месяца по Алматы, $ */
-async function agentSpent(db: SupabaseClient, now: Date): Promise<number> {
+export async function agentSpent(db: SupabaseClient, now: Date): Promise<number> {
   const res = await allRows<{ cost_usd: number | string }>((from, to) => db.from('ai_agent_log').select('cost_usd').gte('at', agentMonthStart(now)).order('id').range(from, to))
   if (res.error)
     fail(res.error)
   return res.rows.reduce((s, r) => s + Number(r.cost_usd), 0)
 }
 
-async function logEntry(db: SupabaseClient, entry: { status: 'done' | 'skipped' | 'failed', summary: string, details?: object, model?: string | null, input?: number, output?: number, cost?: number, adminId?: string | null }) {
+export async function logEntry(db: SupabaseClient, entry: {
+  task?: string
+  status: 'done' | 'skipped' | 'failed'
+  summary: string
+  details?: object
+  model?: string | null
+  input?: number
+  output?: number
+  cost?: number
+  adminId?: string | null
+}) {
   const { error } = await db.from('ai_agent_log').insert({
-    task: 'cleanup',
+    task: entry.task ?? 'cleanup',
     status: entry.status,
     summary: entry.summary.slice(0, 500),
     details: entry.details ?? null,

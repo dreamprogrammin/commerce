@@ -56,6 +56,90 @@ export interface Database {
         }
         Relationships: []
       }
+      ai_agent_drafts: {
+        Row: {
+          after: Json
+          before: Json
+          category_id: string | null
+          cost_usd: number
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          expires_at: string
+          id: number
+          impressions: number
+          input_tokens: number
+          model: string
+          output_tokens: number
+          page: string
+          page_kind: string
+          position: number
+          product_id: string | null
+          queries: Json
+          status: string
+          warnings: Json
+        }
+        Insert: {
+          after: Json
+          before: Json
+          category_id?: string | null
+          cost_usd?: number
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expires_at?: string
+          id?: never
+          impressions: number
+          input_tokens?: number
+          model: string
+          output_tokens?: number
+          page: string
+          page_kind: string
+          position: number
+          product_id?: string | null
+          queries?: Json
+          status?: string
+          warnings?: Json
+        }
+        Update: {
+          after?: Json
+          before?: Json
+          category_id?: string | null
+          cost_usd?: number
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expires_at?: string
+          id?: never
+          impressions?: number
+          input_tokens?: number
+          model?: string
+          output_tokens?: number
+          page?: string
+          page_kind?: string
+          position?: number
+          product_id?: string | null
+          queries?: Json
+          status?: string
+          warnings?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'ai_agent_drafts_category_id_fkey'
+            columns: ['category_id']
+            isOneToOne: false
+            referencedRelation: 'categories'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'ai_agent_drafts_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       ai_knowledge_checks: {
         Row: {
           checked_at: string
@@ -3753,6 +3837,10 @@ export interface Database {
           p_task_id: string
         }
         Returns: Json
+      }
+      ai_agent_draft_decide: {
+        Args: { p_admin: string, p_approve: boolean, p_id: number }
+        Returns: string
       }
       ai_knowledge_save_search_console: {
         Args: {

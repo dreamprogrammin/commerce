@@ -397,7 +397,7 @@ export function parseProductReply(raw: string, categories: WriterCategory[], bra
 
 // ---------- запрос к Claude ----------
 
-interface Claude {
+export interface Claude {
   client: Anthropic
   /** «anthropic/claude-sonnet-5-5» — для журнала расхода */
   spec: string
@@ -405,7 +405,7 @@ interface Claude {
   effort: boolean
 }
 
-async function claudeFor(db: SupabaseClient, timeout: number): Promise<Claude> {
+export async function claudeFor(db: SupabaseClient, timeout: number): Promise<Claude> {
   const [spec, core, AnthropicSdk] = await Promise.all([aiTaskModel(db, 'content_writer_model'), loadCore(), loadAnthropic()])
   const { provider, model } = core.parseModelSpec(spec)
   if (provider !== 'anthropic')

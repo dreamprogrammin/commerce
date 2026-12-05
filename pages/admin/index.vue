@@ -130,6 +130,9 @@ function getProductImage(imageUrl: string | null): string | undefined {
     -->
     <AdminSiteHealthStrip />
 
+    <!-- Агент «Прокачать ИИ» (5.12.2026): что сделано сегодня и сколько ждёт одобрения -->
+    <AdminAiAgentToday />
+
     <!-- Скелетоны -->
     <template v-if="isLoading">
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
