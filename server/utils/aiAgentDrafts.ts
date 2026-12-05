@@ -5,6 +5,7 @@ import {
   agentDayStart,
   agentQueue,
   categoryData,
+  categoryDemand,
   DRAFT_SCHEMA,
   DRAFT_TTL_DAYS,
   DRAFTS_PER_DAY,
@@ -80,6 +81,7 @@ interface DraftRow {
   queries: AgentDraft['queries']
   impressions: number
   position: number | string
+  search_volume?: number | null
   warnings: string[]
   cost_usd: number | string
   decided_at: string | null
@@ -94,7 +96,53 @@ async function expireOld(db: SupabaseClient, now: Date) {
 }
 
 /** Очередь: запросы последнего обновления → страницы на 8–25 месте, без пропущенных */
-async function buildQueue(db: SupabaseClient, now: Date): Promise<QueuePage[]> {
+// ---------- спрос у товаров (шаг 4, 6.12.2026) ----------
+
+interface DemandState {
+  /** Миграция 20261206120000 есть */
+  installed: boolean
+  /** Товар → поисков в месяц */
+  byProduct: Map<string, number | null>
+  refreshedAt: string | null
+  withVolume: number
+}
+
+/**
+ * Спрос товаров — из кеша product_search_volume; пересчёт раз в день по
+ * Алматы (бесплатно: считает база по уже собранным цифрам «Спроса»), с
+ * записью в журнал агента. Миграции нет — пусто, очередь как в шаге 2.
+ */
+async function demandState(db: SupabaseClient, now: Date, adminId: string | null): Promise<DemandState> {
+  const empty: DemandState = { installed: false, byProduct: new Map(), refreshedAt: null, withVolume: 0 }
+  const read = () => allRows<{ product_id: string, search_volume: number | null, refreshed_at: string }>((from, to) => db.from('product_search_volume').select('product_id, search_volume, refreshed_at').order('product_id').range(from, to))
+  let res = await read()
+  if (draftsNotInstalled(res.error))
+    return empty
+  if (res.error)
+    fail(res.error)
+  const last = res.rows.reduce<string | null>((m, r) => (!m || r.refreshed_at > m ? r.refreshed_at : m), null)
+  if (!last || new Date(last).getTime() < new Date(agentDayStart(now)).getTime()) {
+    const { data, error } = await db.rpc('product_search_volume_refresh')
+    if (error)
+      fail(error)
+    const r = data as { products: number, matched: number, with_volume: number }
+    // Два открытия разом пересчитают дважды — в журнал одну строку за день
+    const { data: logged } = await db.from('ai_agent_log').select('id').eq('task', 'demand').gte('at', agentDayStart(now)).limit(1)
+    if (!logged?.length)
+      await logEntry(db, { task: 'demand', status: 'done', summary: `Спрос товаров пересчитан: у ${r.matched} из ${r.products} есть тема «Спроса», с числом поисков — ${r.with_volume}`, adminId })
+    res = await read()
+    if (res.error)
+      fail(res.error)
+  }
+  return {
+    installed: true,
+    byProduct: new Map(res.rows.map(r => [r.product_id, r.search_volume === null ? null : Number(r.search_volume)])),
+    refreshedAt: res.rows.reduce<string | null>((m, r) => (!m || r.refreshed_at > m ? r.refreshed_at : m), null),
+    withVolume: res.rows.filter(r => r.search_volume !== null).length,
+  }
+}
+
+async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): Promise<QueuePage[]> {
   const knowledge = await aiKnowledgeForWriter(db)
   if (!knowledge.refreshId)
     return []
@@ -109,7 +157,7 @@ async function buildQueue(db: SupabaseClient, now: Date): Promise<QueuePage[]> {
       .select('page_kind, product_id, category_id, status, decided_at')
       .order('id')
       .range(from, to)),
-    allRows<{ id: string, is_active: boolean, stock_quantity: number | null }>((from, to) => db.from('products').select('id, is_active, stock_quantity').order('id').range(from, to)),
+    allRows<{ id: string, is_active: boolean, stock_quantity: number | null, category_id: string | null }>((from, to) => db.from('products').select('id, is_active, stock_quantity, category_id').order('id').range(from, to)),
   ])
   for (const r of [phrases, drafts, stock]) {
     if (r.error)
@@ -121,7 +169,19 @@ async function buildQueue(db: SupabaseClient, now: Date): Promise<QueuePage[]> {
     if (!p.is_active || !(Number(p.stock_quantity) > 0))
       skip.add(pageKey('product', p.id))
   }
-  return agentQueue(phrases.rows, skip, knowledge.stops)
+  // Спрос страницы: у товара — его темы, у раздела — наибольший у товаров в наличии в нём и в подразделах
+  const pageDemand = new Map<string, number | null>()
+  if (demand.installed) {
+    for (const [id, v] of demand.byProduct)
+      pageDemand.set(pageKey('product', id), v)
+    const { data: cats, error } = await db.from('categories').select('id, parent_id')
+    if (error)
+      fail(error)
+    const inStock = stock.rows.filter(p => p.is_active && Number(p.stock_quantity) > 0)
+    for (const [id, v] of categoryDemand(cats ?? [], inStock, demand.byProduct))
+      pageDemand.set(pageKey('category', id), v)
+  }
+  return agentQueue(phrases.rows, skip, knowledge.stops, pageDemand)
 }
 
 /** Расход агента и общий бюджет ИИ: можно ли звать модель */
@@ -231,7 +291,8 @@ export async function runAgentDraft(db: SupabaseClient, adminId: string | null, 
   const today = await todayCount(db, now)
   if (today >= DRAFTS_PER_DAY)
     return result('limit')
-  const queue = await buildQueue(db, now)
+  const demand = await demandState(db, now, adminId)
+  const queue = await buildQueue(db, now, demand)
   const target = queue[0]
   if (!target)
     return result('empty')
@@ -306,6 +367,8 @@ export async function runAgentDraft(db: SupabaseClient, adminId: string | null, 
     before,
     after,
     queries: target.phrases,
+    // Колонка — с миграции 20261206120000
+    ...(demand.installed ? { search_volume: target.demand } : {}),
     impressions: target.impressions,
     position: target.position,
     warnings,
@@ -378,6 +441,7 @@ function toDraft(r: DraftRow, name: Map<string, string>): AgentDraft {
     queries: r.queries ?? [],
     impressions: Number(r.impressions),
     position: Number(r.position),
+    searchVolume: r.search_volume == null ? null : Number(r.search_volume),
     warnings: r.warnings ?? [],
     costUsd: Number(r.cost_usd),
     decidedAt: r.decided_at,
@@ -389,11 +453,13 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
   if (draftsNotInstalled(await expireOld(db, now)))
     return null
   const since = new Date(now.getTime() - DRAFT_TTL_DAYS * 86_400_000).toISOString()
+  const demand = await demandState(db, now, null)
+  const columns = demand.installed ? `${DRAFT_COLUMNS}, search_volume` : DRAFT_COLUMNS
   const [pending, recent, today, queue, money, key, log] = await Promise.all([
-    db.from('ai_agent_drafts').select(DRAFT_COLUMNS).eq('status', 'pending').order('id', { ascending: false }),
-    db.from('ai_agent_drafts').select(DRAFT_COLUMNS).neq('status', 'pending').gte('created_at', since).order('id', { ascending: false }).limit(50),
+    db.from('ai_agent_drafts').select(columns).eq('status', 'pending').order('id', { ascending: false }),
+    db.from('ai_agent_drafts').select(columns).neq('status', 'pending').gte('created_at', since).order('id', { ascending: false }).limit(50),
     todayCount(db, now),
-    buildQueue(db, now),
+    buildQueue(db, now, demand),
     moneyLeft(db, now),
     anthropicKey(db),
     db.from('ai_agent_log').select('at, task, status, summary, cost_usd').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
@@ -413,6 +479,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     spentUsd: money.spentUsd,
     budgetUsd: AGENT_BUDGET_USD,
     key,
+    demand: demand.installed ? { refreshedAt: demand.refreshedAt, products: demand.byProduct.size, withVolume: demand.withVolume } : null,
     log: ((log.data ?? []) as { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, cost_usd: number | string }[])
       .map(l => ({ at: l.at, task: l.task, status: l.status, summary: l.summary, costUsd: Number(l.cost_usd) })),
   }

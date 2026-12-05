@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentDayStart, agentQueue, draftSystem, pageKey, parseDraftReply, productData, skippedPages } from '../../utils/aiAgentDrafts'
+import { agentDayStart, agentQueue, categoryDemand, draftSystem, pageKey, parseDraftReply, productData, skippedPages } from '../../utils/aiAgentDrafts'
 
 /** Агент «Прокачать ИИ», шаг 2 (5.12.2026): очередь «что переписать» и черновики */
 
@@ -33,6 +33,24 @@ describe('agentQueue — страницы на 8–25 месте, частые �
   })
   it('пропущенные страницы не берёт', () => {
     expect(agentQueue(rows, new Set([pageKey('category', 'c1')]), new Set()).map(p => p.id)).toEqual(['p1'])
+  })
+})
+
+describe('спрос (шаг 4)', () => {
+  const rows = [
+    row('толокар', '/catalog/products/t', 'product', 'p1', 300, 10),
+    row('кукла', '/catalog/products/k', 'product', 'p2', 50, 12),
+    row('мяч', '/catalog/products/m', 'product', 'p3', 900, 12),
+    row('машинки', '/catalog/boys/mashinki', 'category', 'c1', 100, 18),
+  ]
+  it('вперёд — с бо́льшим спросом, без цифры — после, при равном — по показам', () => {
+    const demand = new Map([['product:p1', 1200], ['product:p2', 5000], ['category:c1', 1200]])
+    expect(agentQueue(rows, new Set(), new Set(), demand).map(p => `${p.id}:${p.demand}`)).toEqual(['p2:5000', 'p1:1200', 'c1:1200', 'p3:null'])
+  })
+  it('спрос раздела — наибольший у товаров в нём и в подразделах', () => {
+    const cats = [{ id: 'root', parent_id: null }, { id: 'child', parent_id: 'root' }, { id: 'other', parent_id: null }]
+    const d = categoryDemand(cats, [{ id: 'a', category_id: 'child' }, { id: 'b', category_id: 'root' }, { id: 'c', category_id: 'other' }], new Map([['a', 900], ['b', 300], ['c', null]]))
+    expect([...d.entries()].sort()).toEqual([['child', 900], ['root', 900]])
   })
 })
 

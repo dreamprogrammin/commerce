@@ -108,7 +108,7 @@ const showRecent = ref(false)
           На одобрение
         </h1>
         <p class="text-sm text-muted-foreground text-pretty">
-          Черновики агента для страниц, которые Google показывает на 8–25 месте. Пока вы не одобрили, сайт не меняется
+          Черновики агента для страниц, которые Google показывает на 8–25 месте, — сначала с бо́льшим спросом. Пока вы не одобрили, сайт не меняется
         </p>
       </div>
       <Button v-if="state" variant="outline" :disabled="writing || !canWrite" data-testid="ad-write" @click="write(true)">
@@ -138,6 +138,16 @@ const showRecent = ref(false)
           <li data-testid="ad-today">
             Написано черновиков: <span class="font-medium tabular-nums">{{ state.today }} из {{ state.perDay }}</span>
             <span class="text-muted-foreground"> · в очереди {{ num(state.queue) }} {{ plural(state.queue, 'страница', 'страницы', 'страниц') }}</span>
+          </li>
+          <li v-if="state.demand" class="text-muted-foreground" data-testid="ad-demand">
+            <template v-if="state.demand.withVolume">
+              Спрос в Google известен у {{ num(state.demand.withVolume) }} {{ plural(state.demand.withVolume, 'товара', 'товаров', 'товаров') }} — очередь берёт их первыми
+            </template>
+            <template v-else>
+              Спрос в Google пока не известен ни у одного товара — очередь по показам
+            </template><template v-if="state.demand.refreshedAt">
+              · пересчитан {{ when(state.demand.refreshedAt) }}
+            </template>
           </li>
           <li class="text-muted-foreground" data-testid="ad-budget">
             Расход агента за месяц — {{ usd(state.spentUsd) }} из {{ usd(state.budgetUsd) }}
@@ -187,7 +197,9 @@ const showRecent = ref(false)
               </a>
             </div>
             <span class="text-[13px] text-muted-foreground" data-testid="ad-draft-meta">
-              {{ Math.round(d.position) }}-е место в Google · {{ num(d.impressions) }} {{ plural(d.impressions, 'показ', 'показа', 'показов') }} за 3 месяца · ждёт до {{ dayMonth(d.expiresAt) }}
+              {{ Math.round(d.position) }}-е место в Google · {{ num(d.impressions) }} {{ plural(d.impressions, 'показ', 'показа', 'показов') }} за 3 месяца<template v-if="d.searchVolume != null">
+                · спрос {{ num(d.searchVolume) }} в месяц
+              </template> · ждёт до {{ dayMonth(d.expiresAt) }}
             </span>
           </div>
           <div class="flex gap-2">

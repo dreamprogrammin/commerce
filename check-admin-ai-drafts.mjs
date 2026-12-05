@@ -153,8 +153,10 @@ async function main() {
   await new Promise(r => aiStub.listen(8788, '127.0.0.1', r))
   if (psql(`SELECT to_regprocedure('public.ai_agent_draft_decide(bigint, boolean, uuid)') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет миграции 20261205120000_ai_agent_drafts')
-  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model'));`) !== '0')
-    throw new Error('На локальной базе уже есть черновики, журнал агента, знания ИИ, ключ или настройки ИИ — страж их не трогает')
+  if (psql(`SELECT to_regprocedure('public.product_search_volume_refresh()') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет миграции 20261206120000_product_search_volume')
+  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model'));`) !== '0')
+    throw new Error('На локальной базе уже есть черновики, журнал агента, спрос товаров, знания ИИ, ключ или настройки ИИ — страж их не трогает')
   started = true
 
   ids.root = psql(`INSERT INTO public.categories (name, slug, href) VALUES (:'n', :'s', :'h') RETURNING id;`, { n: ROOT_NAME, s: ROOT, h: `/catalog/${ROOT}` }).split('\n')[0]
@@ -207,6 +209,12 @@ async function main() {
   // 2) без ключа Anthropic — не пишет, говорит почему
   const noKey = await api('/api/admin/ai-agent/drafts', adminToken)
   check(noKey.json?.state?.key === false && noKey.json.state.queue === 7 && noKey.json.state.today === 0, `без ключа: key ${noKey.json?.state?.key}, в очереди ${noKey.json?.state?.queue} (6 товаров и раздел)`)
+  // Спрос (шаг 4): первое открытие за день пересчитывает и пишет в журнал
+  const probeIds = Object.values(ids.products)
+  check(noKey.json.state.demand?.refreshedAt && psql(`SELECT count(*) || '|' || min(summary) FROM public.ai_agent_log WHERE task = 'demand';`).startsWith('1|Спрос товаров пересчитан: у ')
+    && psql(`SELECT count(*) FROM public.product_search_volume WHERE product_id = ANY (:'p'::uuid[]);`, { p: `{${probeIds.join(',')}}` }) === '8', `спрос пересчитан при открытии, в журнале: ${psql(`SELECT summary FROM public.ai_agent_log WHERE task = 'demand';`)}`)
+  // Дальше — спрос проб не известен, очередь по показам (как в шаге 2); местные темы «Спроса» не мешают
+  psql(`UPDATE public.product_search_volume SET search_volume = NULL WHERE product_id = ANY (:'p'::uuid[]);`, { p: `{${probeIds.join(',')}}` })
   const runNoKey = await api('/api/admin/ai-agent/run', adminToken, {})
   check(runNoKey.json?.off === 'key' && ai.calls.length === 0, `без ключа — off key, модель не звали: ${runNoKey.text}`)
 
@@ -320,6 +328,8 @@ async function main() {
 
     // 8) назавтра: одобренные 4 недели не берутся, отклонённый — никогда, «устаревший» — снова
     psql(`UPDATE public.ai_agent_drafts SET created_at = created_at - interval '1 day';`)
+    // …и у «Е» стал известен спрос — встаёт первым, хоть показов у него меньше всех
+    psql(`UPDATE public.product_search_volume SET search_volume = 3000 WHERE product_id = :'p';`, { p: ids.products.f })
     const next = []
     for (let i = 0; i < 6; i++) {
       const r = await api('/api/admin/ai-agent/run', adminToken, {})
@@ -327,7 +337,14 @@ async function main() {
       if (!r.json?.more)
         break
     }
-    check(ai.calls.slice(5).map(c => c.name).join(' | ') === 'Толокар проба А | Толокар проба Д | Толокар проба Е', `назавтра — правленый «А» снова и оставшиеся; одобренные и отклонённый — нет: ${ai.calls.slice(5).map(c => c.name).join(' | ')}`)
+    check(ai.calls.slice(5).map(c => c.name).join(' | ') === 'Толокар проба Е | Толокар проба А | Толокар проба Д', `назавтра — «Е» со спросом первым, правленый «А» снова; одобренные и отклонённый — нет: ${ai.calls.slice(5).map(c => c.name).join(' | ')}`)
+    check(psql(`SELECT search_volume FROM public.ai_agent_drafts WHERE product_id = :'p' ORDER BY id DESC LIMIT 1;`, { p: ids.products.f }) === '3000'
+      && psql(`SELECT search_volume IS NULL FROM public.ai_agent_drafts WHERE product_id = :'p' ORDER BY id DESC LIMIT 1;`, { p: ids.products.a }) === 't', 'спрос страницы — в черновике')
+    await page.goto(`${BASE}/admin/ai-drafts`, { waitUntil: 'load' })
+    const draftE = page.locator('[data-testid=ad-draft]').filter({ hasText: 'Толокар проба Е' })
+    await draftE.waitFor({ timeout: 30000 })
+    check(/ · спрос 3\s000 в месяц · /.test(await textOf(draftE.locator('[data-testid=ad-draft-meta]'))) && !(await textOf(page.locator('[data-testid=ad-draft]').filter({ hasText: 'Толокар проба Д' }).locator('[data-testid=ad-draft-meta]'))).includes('спрос'), `строка черновика — спрос, где известен: «${await textOf(draftE.locator('[data-testid=ad-draft-meta]'))}»`)
+    check(/^Спрос в Google известен у \d+ товар/.test(await textOf(page.locator('[data-testid=ad-demand]'))), `карточка — спрос: «${await textOf(page.locator('[data-testid=ad-demand]'))}»`)
     check(next.at(-1)?.off === null && next.at(-1)?.more === false && (await api('/api/admin/ai-agent/run', adminToken, {})).json?.off === 'empty', `очередь кончилась — empty: ${JSON.stringify(next.at(-1))}`)
 
     // 9) 2 недели без решения — просрочен, страница снова в очереди
@@ -380,7 +397,7 @@ finally {
   if (started) {
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
-DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';
+DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume;
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.brands WHERE slug = :'b';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-ad-%-${stamp}`, b: BRAND, c: CHILD, r: ROOT })

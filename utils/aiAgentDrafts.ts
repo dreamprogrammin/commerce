@@ -48,15 +48,18 @@ export interface QueuePage {
   /** Среднее место по показам */
   position: number
   phrases: QueuePhrase[]
+  /** Спрос темы в Google по Казахстану, поисков в месяц (шаг 4, 6.12.2026); null — неизвестен */
+  demand: number | null
 }
 
 /**
- * Очередь: товары и разделы, у которых место по показам от 8 до 25, —
- * частые первыми. skip — страницы, которые не берём (ждут решения, одобрены
- * меньше 4 недель назад, отклонены; товары не в наличии); stops — «Не
- * использовать».
+ * Очередь: товары и разделы, у которых место по показам от 8 до 25. skip —
+ * страницы, которые не берём (ждут решения, одобрены меньше 4 недель назад,
+ * отклонены; товары не в наличии); stops — «Не использовать»; demand — спрос
+ * страницы (шаг 4, 6.12.2026): вперёд — с бо́льшим спросом, страницы без
+ * цифры спроса — после них; при равном спросе — по показам.
  */
-export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: ReadonlySet<string>): QueuePage[] {
+export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: ReadonlySet<string>, demand: ReadonlyMap<string, number | null> = new Map()): QueuePage[] {
   const pages = new Map<string, QueuePage & { weighted: number }>()
   for (const r of rows) {
     const kind: DraftKind | null = r.page_kind === 'product' && r.product_id ? 'product' : r.page_kind === 'category' && r.category_id ? 'category' : null
@@ -69,7 +72,7 @@ export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: R
     const shows = Number(r.impressions) || 0
     let p = pages.get(key)
     if (!p) {
-      p = { kind, id, page: r.page, impressions: 0, position: 0, phrases: [], weighted: 0 }
+      p = { kind, id, page: r.page, impressions: 0, position: 0, phrases: [], demand: demand.get(key) ?? null, weighted: 0 }
       pages.set(key, p)
     }
     p.impressions += shows
@@ -85,7 +88,25 @@ export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: R
       phrases: mergePhrases(p.phrases).slice(0, DRAFT_PHRASES),
     }))
     .filter(p => p.position >= QUEUE_POS_MIN && p.position <= QUEUE_POS_MAX && p.phrases.length > 0)
-    .sort((a, b) => b.impressions - a.impressions || a.page.localeCompare(b.page))
+    .sort((a, b) => (b.demand ?? -1) - (a.demand ?? -1) || b.impressions - a.impressions || a.page.localeCompare(b.page))
+}
+
+/**
+ * Спрос раздела — наибольший у товаров в нём и в подразделах: по разделу
+ * ищут то, что в нём продаётся. productDemand — товар → поисков в месяц.
+ */
+export function categoryDemand(categories: { id: string, parent_id: string | null }[], productCategory: { id: string, category_id: string | null }[], productDemand: ReadonlyMap<string, number | null>): Map<string, number> {
+  const parent = new Map(categories.map(c => [c.id, c.parent_id]))
+  const out = new Map<string, number>()
+  for (const p of productCategory) {
+    const v = productDemand.get(p.id)
+    if (v == null)
+      continue
+    // Вверх по дереву: товар подраздела — и в разделе выше; guard — от петли в данных
+    for (let c = p.category_id, guard = 0; c && guard < 20; c = parent.get(c) ?? null, guard++)
+      out.set(c, Math.max(out.get(c) ?? 0, v))
+  }
+  return out
 }
 
 /** Один запрос на нескольких адресах страницы — показы суммой, место по показам */
@@ -265,6 +286,8 @@ export interface AgentDraft {
   queries: QueuePhrase[]
   impressions: number
   position: number
+  /** Спрос страницы на момент черновика (шаг 4); null — неизвестен или до миграции 20261206120000 */
+  searchVolume: number | null
   warnings: string[]
   costUsd: number
   decidedAt: string | null
@@ -284,6 +307,8 @@ export interface AgentDraftsState {
   budgetUsd: number
   /** Ключ Anthropic есть — иначе агент не пишет */
   key: boolean
+  /** Спрос товаров (шаг 4): когда пересчитан и сколько товаров с цифрой; null — миграции 20261206120000 нет */
+  demand: { refreshedAt: string | null, products: number, withVolume: number } | null
   /** Записи журнала агента за сегодня */
   log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, costUsd: number }[]
 }

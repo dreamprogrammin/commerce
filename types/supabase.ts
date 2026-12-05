@@ -76,6 +76,7 @@ export interface Database {
           position: number
           product_id: string | null
           queries: Json
+          search_volume: number | null
           status: string
           warnings: Json
         }
@@ -98,6 +99,7 @@ export interface Database {
           position: number
           product_id?: string | null
           queries?: Json
+          search_volume?: number | null
           status?: string
           warnings?: Json
         }
@@ -120,6 +122,7 @@ export interface Database {
           position?: number
           product_id?: string | null
           queries?: Json
+          search_volume?: number | null
           status?: string
           warnings?: Json
         }
@@ -2408,6 +2411,45 @@ export interface Database {
           },
         ]
       }
+      product_search_volume: {
+        Row: {
+          product_id: string
+          refreshed_at: string
+          search_volume: number | null
+          topic_id: string | null
+          topic_name: string
+        }
+        Insert: {
+          product_id: string
+          refreshed_at?: string
+          search_volume?: number | null
+          topic_id?: string | null
+          topic_name: string
+        }
+        Update: {
+          product_id?: string
+          refreshed_at?: string
+          search_volume?: number | null
+          topic_id?: string | null
+          topic_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'product_search_volume_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: true
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'product_search_volume_topic_id_fkey'
+            columns: ['topic_id']
+            isOneToOne: false
+            referencedRelation: 'market_demand_topics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       product_types: {
         Row: {
           custom_fields_schema: Json | null
@@ -4653,6 +4695,7 @@ export interface Database {
         Returns: Json
       }
       recalculate_pending_balances: { Args: never, Returns: string }
+      product_search_volume_refresh: { Args: never, Returns: Json }
       safe_upsert_category_brand_seo: {
         Args: {
           p_brand_id: string
