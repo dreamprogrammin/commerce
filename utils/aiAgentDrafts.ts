@@ -319,8 +319,8 @@ export interface AgentRunResult {
   draftId: number | null
   /** Ещё можно сегодня и есть страницы — страница зовёт ещё раз */
   more: boolean
-  /** Почему не писал: нет миграции, ключа, денег, лимит на сегодня, очередь пуста */
-  off: 'migration' | 'key' | 'budget' | 'limit' | 'empty' | null
+  /** Почему не писал: нет миграции, ключа, денег, лимит на сегодня, очередь пуста, пишет другой проход */
+  off: 'migration' | 'key' | 'budget' | 'limit' | 'empty' | 'busy' | null
   error: string | null
 }
 

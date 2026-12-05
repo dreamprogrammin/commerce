@@ -109,7 +109,7 @@ const slugOf = k => `probe-ad-${k}-${stamp}`
 // ---------- подставная модель ----------
 
 const AI_KEY = `sk-ant-proba-${stamp}`
-const ai = { calls: [], fail: new Set() }
+const ai = { calls: [], fail: new Set(), delay: 0 }
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = []
@@ -133,6 +133,8 @@ const aiStub = http.createServer(async (req, res) => {
   const name = /- (?:Название товара \(не менять\)|Название раздела): ([^\n]+)/.exec(user)?.[1] ?? '?'
   const product = system.includes('ЗАДАНИЕ: тексты для карточки товара')
   ai.calls.push({ name, product, model: body.model, effort: body.output_config?.effort, format: body.output_config?.format?.type, cache: body.system?.[0]?.cache_control?.type ?? null, ownerRules: system.includes('- Пиши «толокар», а не «каталка»'), queries: /ЗАПРОСЫ СТРАНИЦЫ[^\n]*\n((?:- [^\n]*\n?)*)/.exec(user)?.[1]?.trim().split('\n') ?? [], user })
+  if (ai.delay)
+    await new Promise(r => setTimeout(r, ai.delay))
   if (ai.fail.has(name))
     return send(500, { type: 'error', error: { type: 'api_error', message: 'Internal server error' } })
   const reply = product
@@ -330,6 +332,13 @@ async function main() {
     psql(`UPDATE public.ai_agent_drafts SET created_at = created_at - interval '1 day';`)
     // …и у «Е» стал известен спрос — встаёт первым, хоть показов у него меньше всех
     psql(`UPDATE public.product_search_volume SET search_volume = 3000 WHERE product_id = :'p';`, { p: ids.products.f })
+    // Два прохода разом (дашборд и «На одобрение» открыты вместе; бой 6.12 — 4 лишних вызова модели):
+    // модель зовёт один, второй сразу уходит — «занято»
+    ai.delay = 1500
+    const before2 = ai.calls.length
+    const pair = await Promise.all([api('/api/admin/ai-agent/run', adminToken, {}), api('/api/admin/ai-agent/run', adminToken, {})])
+    ai.delay = 0
+    check(ai.calls.length - before2 === 1 && pair.map(r => r.json?.made).sort().join() === '0,1' && pair.some(r => r.json?.off === 'busy'), `два прохода разом — модель позвана один раз, второй «занято»: вызовов ${ai.calls.length - before2}, ${pair.map(r => r.text).join(' ')}`)
     const next = []
     for (let i = 0; i < 6; i++) {
       const r = await api('/api/admin/ai-agent/run', adminToken, {})
@@ -397,7 +406,7 @@ finally {
   if (started) {
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
-DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume;
+DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.brands WHERE slug = :'b';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-ad-%-${stamp}`, b: BRAND, c: CHILD, r: ROOT })

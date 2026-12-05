@@ -42,6 +42,8 @@ export function useAgentDrafts(key: string) {
         toast.success(`Агент написал ${made} ${plural(made, 'черновик', 'черновика', 'черновиков')}`, { description: 'Ждут вашего решения в «На одобрение»' })
       else if (manual && last?.off === 'limit')
         toast.info('На сегодня уже написано 5 черновиков', { description: 'Следующие — завтра' })
+      else if (manual && last?.off === 'busy')
+        toast.info('Агент уже пишет черновик', { description: 'В другой вкладке или на дашборде — появится здесь, когда допишет' })
       else if (manual && last?.off === 'empty')
         toast.info('Очередь пуста', { description: 'Нет страниц на 8–25 месте, которые можно переписать' })
       if (last?.off === 'budget')
