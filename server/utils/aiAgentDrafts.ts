@@ -1,0 +1,448 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { H3Event } from 'h3'
+import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
+import {
+  agentDayStart,
+  agentQueue,
+  categoryData,
+  DRAFT_SCHEMA,
+  DRAFT_TTL_DAYS,
+  DRAFTS_PER_DAY,
+  draftSystem,
+  pageKey,
+  pagePhrasesBlock,
+  parseDraftReply,
+  productData,
+  skippedPages,
+} from '~/utils/aiAgentDrafts'
+import { aiRequestUsd } from '~/utils/aiCost'
+import { AGENT_BUDGET_USD } from '~/utils/aiKnowledgeCleanup'
+import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
+import { aiKnowledgeForWriter } from './aiKnowledge'
+import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
+import { claudeFor } from './contentWriter'
+import { runRevalidation } from './runRevalidation'
+import { readFailure } from './supplierVision'
+import { writerBudget } from './usageMeters'
+
+/**
+ * «Прокачать ИИ», агент, шаг 2 (5 декабря 2026): черновики «На одобрение» —
+ * миграция 20261205120000. Очередь, задание и разбор — utils/aiAgentDrafts.ts.
+ *
+ * Черновик пишется по одному на запрос: страница «На одобрение» и дашборд
+ * зовут POST /api/admin/ai-agent/run, пока `more`. Не больше 5 в день по
+ * Алматы; перед каждым — остаток бюджета агента ($10 в месяц) и общего
+ * бюджета ИИ. Модель — «Тексты для сайта» со страницы «Модели ИИ» (Claude
+ * Sonnet по умолчанию). Одобрение пишет текст на страницу функцией базы
+ * ai_agent_draft_decide и сбрасывает кеш страницы на Vercel.
+ */
+
+type DbError = { code?: string, message: string } | null
+const PAGE = 1000
+const WRITE_TIMEOUT_MS = 90_000
+const MAX_TOKENS = 8000
+/** Как у «Текстов для сайта»: описание по готовым правилам — не задача на долгие раздумья */
+const EFFORT = 'low'
+const DRAFT_COLUMNS = 'id, created_at, expires_at, page_kind, product_id, category_id, page, status, before, after, queries, impressions, position, warnings, cost_usd, decided_at'
+
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null, error: DbError }>): Promise<{ rows: T[], error: DbError }> {
+  const rows: T[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await page(from, from + PAGE - 1)
+    if (error)
+      return { rows, error }
+    rows.push(...(data ?? []))
+    if (!data || data.length < PAGE)
+      return { rows, error: null }
+  }
+}
+
+function fail(error: { message: string }): never {
+  throw createError({ statusCode: 500, message: error.message })
+}
+
+/** Миграции 20261205120000 нет */
+export function draftsNotInstalled(error: { code?: string } | null | undefined): boolean {
+  return cleanupNotInstalled(error) || ['PGRST202', '42883'].includes(error?.code ?? '')
+}
+
+interface DraftRow {
+  id: number
+  created_at: string
+  expires_at: string
+  page_kind: DraftKind
+  product_id: string | null
+  category_id: string | null
+  page: string
+  status: DraftStatus
+  before: Record<string, string | null>
+  after: Record<string, string>
+  queries: AgentDraft['queries']
+  impressions: number
+  position: number | string
+  warnings: string[]
+  cost_usd: number | string
+  decided_at: string | null
+}
+
+/** Ждущие решения дольше 2 недель — в expired: страница снова может встать в очередь */
+async function expireOld(db: SupabaseClient, now: Date) {
+  const { error } = await db.from('ai_agent_drafts').update({ status: 'expired' }).eq('status', 'pending').lt('expires_at', now.toISOString())
+  if (error && !draftsNotInstalled(error))
+    fail(error)
+  return error
+}
+
+/** Очередь: запросы последнего обновления → страницы на 8–25 месте, без пропущенных */
+async function buildQueue(db: SupabaseClient, now: Date): Promise<QueuePage[]> {
+  const knowledge = await aiKnowledgeForWriter(db)
+  if (!knowledge.refreshId)
+    return []
+  const [phrases, drafts, stock] = await Promise.all([
+    allRows<QueueRow>((from, to) => db.from('ai_knowledge_phrases')
+      .select('phrase, page, page_kind, product_id, category_id, impressions, position')
+      .eq('refresh_id', knowledge.refreshId!)
+      .in('page_kind', ['product', 'category'])
+      .order('id')
+      .range(from, to)),
+    allRows<{ page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null }>((from, to) => db.from('ai_agent_drafts')
+      .select('page_kind, product_id, category_id, status, decided_at')
+      .order('id')
+      .range(from, to)),
+    allRows<{ id: string, is_active: boolean, stock_quantity: number | null }>((from, to) => db.from('products').select('id, is_active, stock_quantity').order('id').range(from, to)),
+  ])
+  for (const r of [phrases, drafts, stock]) {
+    if (r.error)
+      fail(r.error)
+  }
+  const skip = skippedPages(drafts.rows, now)
+  // Товары не в наличии и скрытые — не переписываем: покупатель их всё равно не купит
+  for (const p of stock.rows) {
+    if (!p.is_active || !(Number(p.stock_quantity) > 0))
+      skip.add(pageKey('product', p.id))
+  }
+  return agentQueue(phrases.rows, skip, knowledge.stops)
+}
+
+/** Расход агента и общий бюджет ИИ: можно ли звать модель */
+async function moneyLeft(db: SupabaseClient, now: Date): Promise<{ ok: boolean, spentUsd: number }> {
+  const [spentUsd, global] = await Promise.all([agentSpent(db, now), writerBudget(db, '', now)])
+  const globalOut = global?.budgetUsd != null && global.spentUsd != null && global.spentUsd >= global.budgetUsd
+  return { ok: spentUsd < AGENT_BUDGET_USD && !globalOut, spentUsd }
+}
+
+async function todayCount(db: SupabaseClient, now: Date): Promise<number> {
+  const { count, error } = await db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).gte('created_at', agentDayStart(now))
+  if (error)
+    fail(error)
+  return count ?? 0
+}
+
+/** Пропуск пишем в журнал раз в день: страница зовёт агента при каждом открытии */
+async function logSkipOnce(db: SupabaseClient, now: Date, summary: string, adminId: string | null) {
+  const { data } = await db.from('ai_agent_log').select('id').eq('task', 'draft').eq('summary', summary).gte('at', agentDayStart(now)).limit(1)
+  if (!data?.length)
+    await logEntry(db, { task: 'draft', status: 'skipped', summary, adminId })
+}
+
+// ---------- данные страницы ----------
+
+interface PageText {
+  name: string
+  data: string
+  /** Колонки, которые пишет черновик, с текущими значениями */
+  before: Record<string, string | null>
+}
+
+/** Поле SEO-описания (заголовка), которое сайт реально показывает: ручное, если заполнено */
+const shownColumn = (manual: string | null, manualColumn: string, column: string) => (manual?.trim() ? manualColumn : column)
+
+async function productPage(db: SupabaseClient, id: string): Promise<PageText | null> {
+  const { data: p, error } = await db.from('products')
+    .select('name, sku, price, min_age_years, max_age_years, color_name, description, seo_description, meta_description, brands(name), categories(name)')
+    .eq('id', id)
+    .maybeSingle()
+  if (error)
+    fail(error)
+  if (!p)
+    return null
+  const row = p as unknown as { name: string, sku: string | null, price: number | null, min_age_years: number | null, max_age_years: number | null, color_name: string | null, description: string | null, seo_description: string | null, meta_description: string | null, brands: { name: string } | null, categories: { name: string } | null }
+  const age = row.min_age_years != null ? (row.max_age_years != null && row.max_age_years !== row.min_age_years ? `${row.min_age_years}–${row.max_age_years} лет` : `от ${row.min_age_years} лет`) : null
+  const seoColumn = shownColumn(row.meta_description, 'meta_description', 'seo_description')
+  return {
+    name: row.name,
+    data: productData({ name: row.name, brand: row.brands?.name ?? null, category: row.categories?.name ?? null, sku: row.sku, price: row.price === null ? null : Number(row.price), age, color: row.color_name, description: row.description }),
+    before: { description: row.description, [seoColumn]: seoColumn === 'meta_description' ? row.meta_description : row.seo_description },
+  }
+}
+
+async function categoryPage(db: SupabaseClient, id: string): Promise<PageText | null> {
+  const { data: all, error } = await db.from('categories').select('id, name, parent_id, seo_text, seo_title, meta_title')
+  if (error)
+    fail(error)
+  const cats = (all ?? []) as { id: string, name: string, parent_id: string | null, seo_text: string | null, seo_title: string | null, meta_title: string | null }[]
+  const c = cats.find(x => x.id === id)
+  if (!c)
+    return null
+  // Раздел со всеми подразделами — товары в нём
+  const ids = new Set([id])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const x of cats) {
+      if (x.parent_id && ids.has(x.parent_id) && !ids.has(x.id)) {
+        ids.add(x.id)
+        grew = true
+      }
+    }
+  }
+  const { data: products, error: pError } = await db.from('products')
+    .select('name, brands(name)')
+    .in('category_id', [...ids])
+    .eq('is_active', true)
+    .gt('stock_quantity', 0)
+    .order('sales_count', { ascending: false })
+    .limit(60)
+  if (pError)
+    fail(pError)
+  const titleColumn = shownColumn(c.meta_title, 'meta_title', 'seo_title')
+  return {
+    name: c.name,
+    data: categoryData({
+      name: c.name,
+      parent: cats.find(x => x.id === c.parent_id)?.name ?? null,
+      children: cats.filter(x => x.parent_id === id).map(x => x.name),
+      products: ((products ?? []) as unknown as { name: string, brands: { name: string } | null }[]).map(p => ({ name: p.name, brand: p.brands?.name ?? null })),
+      seoText: c.seo_text,
+    }),
+    before: { seo_text: c.seo_text, [titleColumn]: titleColumn === 'meta_title' ? c.meta_title : c.seo_title },
+  }
+}
+
+// ---------- один черновик ----------
+
+/**
+ * Написать один черновик: первая страница очереди. Не пишет, если миграции
+ * нет, сегодня уже 5, кончились деньги агента, нет ключа или очередь пуста.
+ */
+export async function runAgentDraft(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<AgentRunResult> {
+  const result = (off: AgentRunResult['off'], error: string | null = null): AgentRunResult => ({ made: 0, draftId: null, more: false, off, error })
+  if (draftsNotInstalled(await expireOld(db, now)))
+    return result('migration')
+  const today = await todayCount(db, now)
+  if (today >= DRAFTS_PER_DAY)
+    return result('limit')
+  const queue = await buildQueue(db, now)
+  const target = queue[0]
+  if (!target)
+    return result('empty')
+  const money = await moneyLeft(db, now)
+  if (!money.ok) {
+    await logSkipOnce(db, now, 'Черновики: не писал — кончился бюджет агента на месяц', adminId)
+    return result('budget')
+  }
+  let claude
+  try {
+    claude = await claudeFor(db, WRITE_TIMEOUT_MS)
+  }
+  catch (e) {
+    const status = (e as { statusCode?: number }).statusCode
+    if (status === 409)
+      return result('key', (e as Error).message)
+    throw e
+  }
+
+  const page = target.kind === 'product' ? await productPage(db, target.id) : await categoryPage(db, target.id)
+  if (!page)
+    return result('empty')
+  const knowledge = await aiKnowledgeForWriter(db)
+  const usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }
+  let fields: Record<string, string>
+  let warnings: string[]
+  try {
+    const reply = await claude.client.messages.create({
+      model: claude.model,
+      max_tokens: MAX_TOKENS,
+      system: [{ type: 'text', text: draftSystem(target.kind, knowledge.rules), cache_control: { type: 'ephemeral' } }],
+      output_config: { format: { type: 'json_schema', schema: DRAFT_SCHEMA[target.kind] }, ...(claude.effort ? { effort: EFFORT } : {}) },
+      messages: [{ role: 'user', content: `${page.data}\n\n${pagePhrasesBlock(target.phrases)}` }],
+    })
+    usage.input = reply.usage.input_tokens
+    usage.output = reply.usage.output_tokens
+    usage.cacheWrite = reply.usage.cache_creation_input_tokens ?? 0
+    usage.cacheRead = reply.usage.cache_read_input_tokens ?? 0
+    if (reply.stop_reason === 'refusal')
+      throw new Error('Модель отказалась писать текст')
+    if (reply.stop_reason === 'max_tokens')
+      throw new Error(`Ответ не поместился в ${MAX_TOKENS} токенов`)
+    const text = reply.content.find(b => b.type === 'text')?.text
+    if (!text)
+      throw new Error('Пустой ответ модели')
+    const parsed = parseDraftReply(target.kind, text, sanitizeBrandHtml)
+    fields = parsed.fields
+    warnings = parsed.warnings
+  }
+  catch (e) {
+    const cost = aiRequestUsd(claude.spec, usage) ?? 0
+    await recordUsage(db, claude.spec, usage)
+    const text = e instanceof Error && /^(?:Модель|Ответ|Пустой)/.test(e.message) ? e.message : (await readFailure(e)).text
+    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}»: ${text}`.slice(0, 500), model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
+    return { ...result(null, text), more: false }
+  }
+  const cost = aiRequestUsd(claude.spec, usage) ?? 0
+  await recordUsage(db, claude.spec, usage)
+
+  // SEO-описание (заголовок) — в то поле, которое сайт показывает
+  const after: Record<string, string> = {}
+  for (const [k, v] of Object.entries(fields)) {
+    const column = k === 'seo_description' && 'meta_description' in page.before ? 'meta_description' : k === 'seo_title' && 'meta_title' in page.before ? 'meta_title' : k
+    after[column] = v
+  }
+  const before = Object.fromEntries(Object.keys(after).map(k => [k, page.before[k] ?? null]))
+  const { data, error } = await db.from('ai_agent_drafts').insert({
+    page_kind: target.kind,
+    product_id: target.kind === 'product' ? target.id : null,
+    category_id: target.kind === 'category' ? target.id : null,
+    page: target.page,
+    before,
+    after,
+    queries: target.phrases,
+    impressions: target.impressions,
+    position: target.position,
+    warnings,
+    model: claude.spec,
+    input_tokens: usage.input + usage.cacheWrite + usage.cacheRead,
+    output_tokens: usage.output,
+    cost_usd: Math.round(cost * 10_000) / 10_000,
+    expires_at: new Date(now.getTime() + DRAFT_TTL_DAYS * 86_400_000).toISOString(),
+  }).select('id').single()
+  // Тот же черновик в те же секунды написал второй проход (дашборд и страница открыты разом) — не ошибка
+  if (error?.code === '23505')
+    return { made: 0, draftId: null, more: true, off: null, error: null }
+  if (error)
+    fail(error)
+  await logEntry(db, {
+    task: 'draft',
+    status: 'done',
+    summary: `Черновик «${page.name}» — ${target.kind === 'product' ? 'товар' : 'раздел'}, ${Math.round(target.position)}-е место, ${target.impressions} показов`.slice(0, 500),
+    details: { draft: data.id, page: target.page },
+    model: claude.spec,
+    input: usage.input + usage.cacheWrite + usage.cacheRead,
+    output: usage.output,
+    cost,
+    adminId,
+  })
+  return { made: 1, draftId: Number(data.id), more: today + 1 < DRAFTS_PER_DAY && queue.length > 1, off: null, error: null }
+}
+
+async function recordUsage(db: SupabaseClient, spec: string, u: { input: number, output: number, cacheWrite: number, cacheRead: number }) {
+  const input = u.input + u.cacheWrite + u.cacheRead
+  if (!input && !u.output)
+    return
+  const { error } = await db.rpc('ai_usage_add', { p_model: spec, p_input: input, p_output: u.output, p_posts: 0 })
+  if (error && !['PGRST202', '42883'].includes(error.code ?? ''))
+    console.error('[ai-agent] расход не записался:', error.message)
+}
+
+// ---------- для страницы ----------
+
+async function names(db: SupabaseClient, rows: DraftRow[]): Promise<Map<string, string>> {
+  const productIds = [...new Set(rows.map(r => r.product_id).filter(Boolean))] as string[]
+  const categoryIds = [...new Set(rows.map(r => r.category_id).filter(Boolean))] as string[]
+  const out = new Map<string, string>()
+  for (let i = 0; i < productIds.length; i += 100) {
+    const { data } = await db.from('products').select('id, name').in('id', productIds.slice(i, i + 100))
+    for (const p of data ?? [])
+      out.set(p.id, p.name)
+  }
+  if (categoryIds.length) {
+    const { data } = await db.from('categories').select('id, name').in('id', categoryIds)
+    for (const c of data ?? [])
+      out.set(c.id, c.name)
+  }
+  return out
+}
+
+function toDraft(r: DraftRow, name: Map<string, string>): AgentDraft {
+  const targetId = (r.page_kind === 'product' ? r.product_id : r.category_id)!
+  return {
+    id: Number(r.id),
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    kind: r.page_kind,
+    targetId,
+    name: name.get(targetId) ?? r.page,
+    page: r.page,
+    status: r.status,
+    before: r.before,
+    after: r.after,
+    queries: r.queries ?? [],
+    impressions: Number(r.impressions),
+    position: Number(r.position),
+    warnings: r.warnings ?? [],
+    costUsd: Number(r.cost_usd),
+    decidedAt: r.decided_at,
+  }
+}
+
+/** «На одобрение»: ждущие, решённые за 2 недели, счётчики. null — миграции нет */
+export async function agentDraftsState(db: SupabaseClient, now = new Date()): Promise<AgentDraftsState | null> {
+  if (draftsNotInstalled(await expireOld(db, now)))
+    return null
+  const since = new Date(now.getTime() - DRAFT_TTL_DAYS * 86_400_000).toISOString()
+  const [pending, recent, today, queue, money, key, log] = await Promise.all([
+    db.from('ai_agent_drafts').select(DRAFT_COLUMNS).eq('status', 'pending').order('id', { ascending: false }),
+    db.from('ai_agent_drafts').select(DRAFT_COLUMNS).neq('status', 'pending').gte('created_at', since).order('id', { ascending: false }).limit(50),
+    todayCount(db, now),
+    buildQueue(db, now),
+    moneyLeft(db, now),
+    anthropicKey(db),
+    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
+  ])
+  for (const r of [pending, recent, log]) {
+    if (r.error)
+      fail(r.error)
+  }
+  const rows = [...(pending.data ?? []), ...(recent.data ?? [])] as unknown as DraftRow[]
+  const name = await names(db, rows)
+  return {
+    pending: ((pending.data ?? []) as unknown as DraftRow[]).map(r => toDraft(r, name)),
+    recent: ((recent.data ?? []) as unknown as DraftRow[]).map(r => toDraft(r, name)),
+    today,
+    perDay: DRAFTS_PER_DAY,
+    queue: queue.length,
+    spentUsd: money.spentUsd,
+    budgetUsd: AGENT_BUDGET_USD,
+    key,
+    log: ((log.data ?? []) as { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, cost_usd: number | string }[])
+      .map(l => ({ at: l.at, task: l.task, status: l.status, summary: l.summary, costUsd: Number(l.cost_usd) })),
+  }
+}
+
+/** Есть ли ключ Anthropic: агент пишет только Claude */
+async function anthropicKey(db: SupabaseClient): Promise<boolean> {
+  const { data, error } = await db.rpc('ai_key_get', { p_provider: 'anthropic' })
+  return !error && typeof data === 'string' && data.length > 0
+}
+
+export type DecideOutcome = 'approved' | 'rejected' | 'outdated' | 'expired' | 'not-pending' | 'not-found'
+
+/** Одобрить или отклонить; одобренное — сброс кеша страницы на Vercel */
+export async function decideAgentDraft(event: H3Event, db: SupabaseClient, id: number, approve: boolean, adminId: string | null): Promise<DecideOutcome> {
+  const { data, error } = await db.rpc('ai_agent_draft_decide', { p_id: id, p_approve: approve, p_admin: adminId })
+  if (error) {
+    if (draftsNotInstalled(error))
+      throw createError({ statusCode: 409, message: 'Сначала миграция 20261205120000_ai_agent_drafts' })
+    fail(error)
+  }
+  const outcome = data as DecideOutcome
+  if (outcome === 'approved') {
+    const { data: d } = await db.from('ai_agent_drafts').select('product_id, category_id').eq('id', id).single()
+    try {
+      await runRevalidation(event, db, d?.product_id ? { productIds: [d.product_id] } : { categoryIds: [d!.category_id!] })
+    }
+    catch (e) {
+      console.error('[ai-agent] кеш страницы не сброшен:', (e as Error).message)
+    }
+  }
+  return outcome
+}
