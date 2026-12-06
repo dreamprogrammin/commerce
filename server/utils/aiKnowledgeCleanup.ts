@@ -4,7 +4,9 @@ import { aiRequestUsd } from '~/utils/aiCost'
 import {
   AGENT_BUDGET_USD,
   agentMonthStart,
+  AK_LETTERS_REASON,
   akJunkReason,
+  akPageWords,
   CLEANUP_PER_CALL,
   CLEANUP_PER_PASS,
   CLEANUP_PROMPT,
@@ -28,6 +30,12 @@ import { writerBudget } from './usageMeters'
  * ai_knowledge_checks, второй раз его не берём. Перед моделью — остаток
  * бюджета агента ($10 в месяц) и общего бюджета ИИ: не хватает — модель не
  * спрашиваем, правила работают, запись в журнале.
+ *
+ * 6.12.2026: запрос, у которого слово или код есть в названии его страницы
+ * (akPageWords), не прячут ни правило «набор букв», ни модель, и модели он
+ * не уходит — на бою модель прятала «5566y», «кейкап антистресс»,
+ * «косметика для девочек 10 лет». Это правило, как и прочие: работает без
+ * ключа и денег. Остальным модель видит страницу запроса.
  */
 
 type DbError = { code?: string, message: string } | null
@@ -56,16 +64,28 @@ function fail(error: { message: string }): never {
   throw createError({ statusCode: 500, message: error.message })
 }
 
-/** Запросы последнего обновления — по убыванию показов (сумма по страницам) */
-async function latestPhrases(db: SupabaseClient): Promise<{ refreshId: number | null, phrases: string[] }> {
+interface PhraseRow {
+  phrase: string
+  impressions: number
+  product_id: string | null
+  category_id: string | null
+  brand_id: string | null
+}
+
+/**
+ * Запросы последнего обновления — по убыванию показов (сумма по страницам).
+ * titles (если просили) — запрос → названия его страниц: товар, его раздел и
+ * бренд; раздел; бренд. Главная и прочие страницы названия не дают.
+ */
+async function latestPhrases(db: SupabaseClient, withTitles = false): Promise<{ refreshId: number | null, phrases: string[], titles: Map<string, string[]> }> {
   const last = await db.from('ai_knowledge_refreshes').select('id').order('id', { ascending: false }).limit(1)
   if (last.error)
     fail(last.error)
   const refreshId = last.data?.[0] ? Number(last.data[0].id) : null
   if (!refreshId)
-    return { refreshId: null, phrases: [] }
-  const res = await allRows<{ phrase: string, impressions: number }>((from, to) => db.from('ai_knowledge_phrases')
-    .select('phrase, impressions')
+    return { refreshId: null, phrases: [], titles: new Map() }
+  const res = await allRows<PhraseRow>((from, to) => db.from('ai_knowledge_phrases')
+    .select('phrase, impressions, product_id, category_id, brand_id')
     .eq('refresh_id', refreshId)
     .order('id')
     .range(from, to))
@@ -74,7 +94,40 @@ async function latestPhrases(db: SupabaseClient): Promise<{ refreshId: number | 
   const shows = new Map<string, number>()
   for (const r of res.rows)
     shows.set(r.phrase, (shows.get(r.phrase) ?? 0) + Number(r.impressions))
-  return { refreshId, phrases: [...shows.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([p]) => p) }
+  return {
+    refreshId,
+    phrases: [...shows.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([p]) => p),
+    titles: withTitles ? await pageTitles(db, res.rows) : new Map(),
+  }
+}
+
+/** Названия страниц запросов: сначала страница, где у запроса больше показов */
+async function pageTitles(db: SupabaseClient, rows: PhraseRow[]): Promise<Map<string, string[]>> {
+  const names = new Map<string, string>()
+  const load = async (table: 'products' | 'categories' | 'brands', ids: (string | null)[]) => {
+    const list = [...new Set(ids.filter((x): x is string => Boolean(x)))]
+    // По 100 id — адрес запроса к базе не раздувается
+    for (let i = 0; i < list.length; i += 100) {
+      const { data, error } = await db.from(table).select('id, name').in('id', list.slice(i, i + 100))
+      if (error)
+        fail(error)
+      for (const r of (data ?? []) as { id: string, name: string }[])
+        names.set(`${table}:${r.id}`, r.name)
+    }
+  }
+  await Promise.all([load('products', rows.map(r => r.product_id)), load('categories', rows.map(r => r.category_id)), load('brands', rows.map(r => r.brand_id))])
+  const out = new Map<string, string[]>()
+  for (const r of [...rows].sort((a, b) => Number(b.impressions) - Number(a.impressions))) {
+    const list = out.get(r.phrase) ?? []
+    for (const key of [r.product_id && `products:${r.product_id}`, r.category_id && `categories:${r.category_id}`, r.brand_id && `brands:${r.brand_id}`]) {
+      const name = key ? names.get(key) : undefined
+      if (name && !list.includes(name))
+        list.push(name)
+    }
+    if (list.length)
+      out.set(r.phrase, list)
+  }
+  return out
 }
 
 /** Проверенные агентом и спрятанные (любым способом) запросы */
@@ -176,18 +229,23 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
     return { ...empty, off: 'migration' }
   if (k.error)
     fail(k.error)
-  const { phrases } = await latestPhrases(db)
+  const { phrases, titles } = await latestPhrases(db, true)
   const fresh = phrases.filter(p => !k.checked.has(p) && !k.stops.has(p))
   if (!fresh.length)
     return empty
 
-  // Правила — по всем новым сразу: это бесплатно
+  // Правила — по всем новым сразу: это бесплатно. Слово из названия своей страницы — запрос про
+  // свой товар: «набор букв» ему не приговор («hzjj» — код модели), модели он не уходит
   const hidden: { phrase: string, source: 'auto' | 'ai', reason: string }[] = []
+  const kept: { phrase: string, words: string[] }[] = []
   const toModel: string[] = []
   for (const p of fresh) {
     const reason = akJunkReason(p)
-    if (reason)
+    const words = reason && reason !== AK_LETTERS_REASON ? [] : akPageWords(p, titles.get(p) ?? [])
+    if (reason && !words.length)
       hidden.push({ phrase: p, source: 'auto', reason })
+    else if (words.length)
+      kept.push({ phrase: p, words })
     else
       toModel.push(p)
   }
@@ -215,7 +273,7 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
         for (let i = 0; i < batch.length && !failure; i += CLEANUP_PER_CALL) {
           const list = batch.slice(i, i + CLEANUP_PER_CALL)
           try {
-            const reply = await loaded.ask(cleanupMessage(list))
+            const reply = await loaded.ask(cleanupMessage(list.map(p => ({ phrase: p, pages: titles.get(p) }))))
             spent.input += reply.input
             spent.output += reply.output
             const flags = parseCleanupReply(reply.raw, list.length)
@@ -248,6 +306,7 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
   const checks = [
     ...hidden.map(h => ({ phrase: h.phrase, verdict: 'stop', checked_by: h.source, reason: h.reason.slice(0, 200) })),
     ...ok.map(p => ({ phrase: p, verdict: 'ok', checked_by: 'ai', reason: null })),
+    ...kept.map(x => ({ phrase: x.phrase, verdict: 'ok', checked_by: 'auto', reason: `в названии страницы: ${x.words.join(', ')}`.slice(0, 200) })),
   ]
   for (let i = 0; i < checks.length; i += PAGE) {
     const { error } = await db.from('ai_knowledge_checks').upsert(checks.slice(i, i + PAGE), { onConflict: 'phrase', ignoreDuplicates: true })
@@ -263,13 +322,15 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
 
   const hiddenAuto = hidden.filter(h => h.source === 'auto').length
   const hiddenAi = hidden.length - hiddenAuto
-  const checked = hidden.length + ok.length
+  const checked = hidden.length + ok.length + kept.length
   const left = fresh.length - checked
   const parts = [`проверено ${checked} ${plural(checked, 'запрос', 'запроса', 'запросов')}`]
   if (hiddenAuto)
     parts.push(`правилами убрано ${hiddenAuto}`)
   if (hiddenAi)
     parts.push(`ИИ убрал ${hiddenAi}`)
+  if (kept.length)
+    parts.push(`оставлено по названию страницы ${kept.length}`)
   if (off === 'budget')
     parts.push('ИИ не спрашивали — кончился бюджет агента на месяц')
   if (off === 'key')
@@ -282,7 +343,10 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
     await logEntry(db, {
       status: failure ? 'failed' : 'done',
       summary: `Чистка запросов: ${parts.join(', ')}`,
-      details: { hidden: hidden.slice(0, 200).map(h => ({ phrase: h.phrase, by: h.source, reason: h.reason })) },
+      details: {
+        hidden: hidden.slice(0, 200).map(h => ({ phrase: h.phrase, by: h.source, reason: h.reason })),
+        kept: kept.slice(0, 200).map(x => ({ phrase: x.phrase, words: x.words })),
+      },
       model,
       input: spent.input,
       output: spent.output,
