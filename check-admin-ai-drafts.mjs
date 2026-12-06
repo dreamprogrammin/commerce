@@ -361,12 +361,27 @@ async function main() {
     const afterExpire = (await api('/api/admin/ai-agent/drafts', adminToken)).json?.state
     check(afterExpire?.pending.length === 2 && afterExpire.queue === 1 && psql(`SELECT status FROM public.ai_agent_drafts WHERE product_id = :'p' ORDER BY id DESC LIMIT 1;`, { p: ids.products.f }) === 'expired', `просроченный — expired, страница снова в очереди: ждут ${afterExpire?.pending.length}, в очереди ${afterExpire?.queue}`)
 
-    // 10) модель сбоит — в журнал, черновика нет
+    // 10) модель сбоит — в журнал, черновика нет. Сбойная страница очередь не запирает: на бою 6.12 (стенд)
+    // «А» сбоила — три открытия, шесть вызовов модели, «Б» и «В» ждали. «Д» — снова в очередь, за «Е» со спросом
     psql(`UPDATE public.ai_agent_drafts SET created_at = created_at - interval '1 day';`)
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.e })
     ai.fail.add('Толокар проба Е')
     const broken = await api('/api/admin/ai-agent/run', adminToken, {})
-    check(broken.json?.made === 0 && broken.json.error && psql(`SELECT status || '|' || summary FROM public.ai_agent_log ORDER BY id DESC LIMIT 1;`).startsWith('failed|Черновик «Толокар проба Е»: '), `сбой модели — в журнал, черновика нет: ${broken.text}`)
+    const brokenLog = psql(`SELECT status || '|' || summary || '|' || coalesce(details->>'key', '-') FROM public.ai_agent_log ORDER BY id DESC LIMIT 1;`)
+    check(broken.json?.made === 0 && broken.json.error === 'Провайдер перегружен — страницу агент возьмёт завтра' && brokenLog === `failed|Черновик «Толокар проба Е»: Провайдер перегружен — страницу агент возьмёт завтра|product:${ids.products.f}`, `сбой модели — в журнал со страницей и словами агента, черновика нет: ${broken.text} / ${brokenLog}`)
+    const afterFail = ai.calls.length
+    const second = await api('/api/admin/ai-agent/run', adminToken, {})
+    check(second.json?.made === 1 && ai.calls.slice(afterFail).map(c => c.name).join() === 'Толокар проба Д', `сбойная страница сегодня — мимо, следующая пишется: ${ai.calls.slice(afterFail).map(c => c.name).join(' | ')}`)
+    const onlyFailed = await api('/api/admin/ai-agent/run', adminToken, {})
+    check(onlyFailed.json?.off === 'failing' && ai.calls.length === afterFail + 1, `в очереди только сбойная — до завтра, модель не звали: ${onlyFailed.text}`)
+    // Три сбоя за день — до завтра без модели, даже когда есть другие страницы («А» — снова в очереди)
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.a })
+    psql(`INSERT INTO public.ai_agent_log (task, status, summary, details) VALUES ('draft', 'failed', 'проба: сбой', '{"key": "product:x1"}'), ('draft', 'failed', 'проба: сбой', '{"key": "product:x2"}');`)
+    const capped = [await api('/api/admin/ai-agent/run', adminToken, {}), await api('/api/admin/ai-agent/run', adminToken, {})]
+    check(capped.every(r => r.json?.off === 'failing') && ai.calls.length === afterFail + 1 && psql(`SELECT count(*) FROM public.ai_agent_log WHERE status = 'skipped' AND summary = 'Черновики: не писал — сегодня уже 3 сбоя, агент продолжит завтра';`) === '1', `три сбоя за день — до завтра без модели, пропуск в журнал один раз: ${capped.map(r => r.text).join(' ')}`)
     ai.fail.clear()
+    // Назавтра сбои не в счёт — дальше бюджет
+    psql(`UPDATE public.ai_agent_log SET at = at - interval '1 day' WHERE status = 'failed';`)
 
     // 11) бюджет агента кончился — не пишет, в журнал раз в день
     psql(`INSERT INTO public.ai_agent_log (task, status, summary, cost_usd) VALUES ('cleanup', 'done', 'проба: потрачено до края', 9.9);`)

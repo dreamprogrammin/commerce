@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentMonthStart, akJunkReason, akPageWords, cleanupMessage, parseCleanupReply } from '../../utils/aiKnowledgeCleanup'
+import { agentFailureText, agentMonthStart, akJunkReason, akPageWords, cleanupMessage, parseCleanupReply } from '../../utils/aiKnowledgeCleanup'
 
 /** Агент «Прокачать ИИ», шаг 1 (4.12.2026): чистка запросов. Примеры — со снимка боя 3.12. */
 
@@ -76,6 +76,14 @@ describe('parseCleanupReply', () => {
   it('сообщение — запросы с номерами и страницей, куда привёл запрос (не больше двух названий)', () => {
     expect(cleanupMessage([{ phrase: 'lego' }, { phrase: 'que marca es', pages: ['MG Toys'] }, { phrase: 'тени для девочек', pages: ['Набор теней', 'Детская косметика', 'Бренд'] }]))
       .toBe('Запросы:\n0. lego\n1. que marca es → MG Toys\n2. тени для девочек → Набор теней; Детская косметика')
+  })
+})
+
+describe('agentFailureText — сбой модели словами агента (6.12.2026)', () => {
+  it('«прочитайте позже» из чтения постов — на то, что агент сделает сам', () => {
+    expect(agentFailureText('Провайдер перегружен — прочитайте позже', 'страницу агент возьмёт завтра')).toBe('Провайдер перегружен — страницу агент возьмёт завтра')
+    expect(agentFailureText('Модель не ответила вовремя — прочитайте позже', 'страницу агент возьмёт завтра')).toBe('Модель не ответила вовремя — страницу агент возьмёт завтра')
+    expect(agentFailureText('Ответ не поместился в 8000 токенов', 'страницу агент возьмёт завтра')).toBe('Ответ не поместился в 8000 токенов — страницу агент возьмёт завтра')
   })
 })
 

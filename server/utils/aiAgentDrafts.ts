@@ -7,6 +7,7 @@ import {
   agentQueue,
   categoryData,
   categoryDemand,
+  DRAFT_FAILS_PER_DAY,
   DRAFT_SCHEMA,
   DRAFT_TTL_DAYS,
   DRAFTS_PER_DAY,
@@ -18,7 +19,7 @@ import {
   skippedPages,
 } from '~/utils/aiAgentDrafts'
 import { aiRequestUsd } from '~/utils/aiCost'
-import { AGENT_BUDGET_USD } from '~/utils/aiKnowledgeCleanup'
+import { AGENT_BUDGET_USD, agentFailureText } from '~/utils/aiKnowledgeCleanup'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
 import { aiKnowledgeForWriter } from './aiKnowledge'
 import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
@@ -49,10 +50,12 @@ const WRITE_TIMEOUT_MS = 90_000
  * как дубль — 4 оплаченных вызова мимо журнала агента и его бюджета. Аренда —
  * строка ai_settings: занять — UPDATE с условием «прежняя истекла» (атомарно
  * на строке), отпустить — сдвинуть срок в прошлое. Срок — с запасом на
- * вызов модели: упавший процесс не держит агента дольше.
+ * вызов модели: упавший процесс не держит агента дольше. Вызов — до двух
+ * попыток по WRITE_TIMEOUT_MS (claudeFor: maxRetries 1) и пауза между ними;
+ * при сроке в одну попытку (150 с до 6.12) аренда истекала посреди повтора.
  */
 const LEASE_KEY = 'ai_agent_draft_lease'
-const LEASE_MS = WRITE_TIMEOUT_MS + 60_000
+const LEASE_MS = WRITE_TIMEOUT_MS * 2 + 60_000
 const LEASE_FREE = '1970-01-01T00:00:00Z'
 
 async function takeLease(db: SupabaseClient): Promise<string | null> {
@@ -232,6 +235,19 @@ async function todayCount(db: SupabaseClient, now: Date): Promise<number> {
   return count ?? 0
 }
 
+/**
+ * Сбои модели сегодня: страницы (details.key) и сколько всего. 6.12.2026: страница
+ * со сбоем оставалась первой в очереди — каждое открытие админки платило за неё
+ * заново (два вызова: SDK повторяет), остальные страницы стояли.
+ */
+async function failedToday(db: SupabaseClient, now: Date): Promise<{ pages: Set<string>, count: number }> {
+  const { data, error } = await db.from('ai_agent_log').select('details').eq('task', 'draft').eq('status', 'failed').gte('at', agentDayStart(now))
+  if (error)
+    fail(error)
+  const keys = ((data ?? []) as { details: { key?: unknown } | null }[]).map(r => r.details?.key).filter((k): k is string => typeof k === 'string')
+  return { pages: new Set(keys), count: keys.length }
+}
+
 /** Пропуск пишем в журнал раз в день: страница зовёт агента при каждом открытии */
 async function logSkipOnce(db: SupabaseClient, now: Date, summary: string, adminId: string | null) {
   const { data } = await db.from('ai_agent_log').select('id').eq('task', 'draft').eq('summary', summary).gte('at', agentDayStart(now)).limit(1)
@@ -338,11 +354,17 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
   const today = await todayCount(db, now)
   if (today >= DRAFTS_PER_DAY)
     return result('limit')
+  const fails = await failedToday(db, now)
+  if (fails.count >= DRAFT_FAILS_PER_DAY) {
+    await logSkipOnce(db, now, `Черновики: не писал — сегодня уже ${fails.count} ${fails.count < 5 ? 'сбоя' : 'сбоев'}, агент продолжит завтра`, adminId)
+    return result('failing')
+  }
   const demand = await demandState(db, now, adminId)
-  const queue = await buildQueue(db, now, demand)
+  // Страницы со сбоем сегодня — мимо до завтра: не запирают очередь
+  const queue = (await buildQueue(db, now, demand)).filter(p => !fails.pages.has(pageKey(p.kind, p.id)))
   const target = queue[0]
   if (!target)
-    return result('empty')
+    return result(fails.count ? 'failing' : 'empty')
   const money = await moneyLeft(db, now)
   if (!money.ok) {
     await logSkipOnce(db, now, 'Черновики: не писал — кончился бюджет агента на месяц', adminId)
@@ -392,8 +414,9 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
   catch (e) {
     const cost = aiRequestUsd(claude.spec, usage) ?? 0
     await recordUsage(db, claude.spec, usage)
-    const text = e instanceof Error && /^(?:Модель|Ответ|Пустой)/.test(e.message) ? e.message : (await readFailure(e)).text
-    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}»: ${text}`.slice(0, 500), model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
+    const reason = e instanceof Error && /^(?:Модель|Ответ|Пустой)/.test(e.message) ? e.message : (await readFailure(e)).text
+    const text = agentFailureText(reason, 'страницу агент возьмёт завтра')
+    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}»: ${text}`.slice(0, 500), details: { page: target.page, key: pageKey(target.kind, target.id) }, model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
     return { ...result(null, text), more: false }
   }
   const cost = aiRequestUsd(claude.spec, usage) ?? 0
@@ -428,7 +451,7 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
   // Черновик не лёг (аренда истекла посреди долгого вызова и страницу взял другой, или база отказала),
   // а модель оплачена — в журнал с ценой, иначе бюджет агента её не увидит
   if (error) {
-    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}» не сохранён: ${error.code === '23505' ? 'эту страницу уже написал другой проход' : error.message}`.slice(0, 500), model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
+    await logEntry(db, { task: 'draft', status: 'failed', summary: `Черновик «${page.name}» не сохранён: ${error.code === '23505' ? 'эту страницу уже написал другой проход' : error.message}`.slice(0, 500), details: { page: target.page, ...(error.code === '23505' ? {} : { key: pageKey(target.kind, target.id) }) }, model: claude.spec, input: usage.input + usage.cacheWrite + usage.cacheRead, output: usage.output, cost, adminId })
     if (error.code === '23505')
       return { made: 0, draftId: null, more: true, off: null, error: null }
     fail(error)

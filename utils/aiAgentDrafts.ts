@@ -22,6 +22,12 @@ export const REWRITE_GAP_DAYS = 28
 export const DRAFT_TTL_DAYS = 14
 /** Запросов страницы в задании и в карточке черновика */
 export const DRAFT_PHRASES = 12
+/**
+ * Сбоев модели за день, после которых агент ждёт завтра (6.12.2026). Сбойная
+ * страница и без того пропускается до завтра; предел — на случай, когда
+ * сбоит сам провайдер: иначе каждое открытие админки платило бы за новый сбой.
+ */
+export const DRAFT_FAILS_PER_DAY = 3
 
 export type DraftKind = 'product' | 'category'
 export type DraftStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'outdated'
@@ -319,8 +325,8 @@ export interface AgentRunResult {
   draftId: number | null
   /** Ещё можно сегодня и есть страницы — страница зовёт ещё раз */
   more: boolean
-  /** Почему не писал: нет миграции, ключа, денег, лимит на сегодня, очередь пуста, пишет другой проход */
-  off: 'migration' | 'key' | 'budget' | 'limit' | 'empty' | 'busy' | null
+  /** Почему не писал: нет миграции, ключа, денег, лимит на сегодня, очередь пуста, пишет другой проход, модель сегодня сбоила */
+  off: 'migration' | 'key' | 'budget' | 'limit' | 'empty' | 'busy' | 'failing' | null
   error: string | null
 }
 
