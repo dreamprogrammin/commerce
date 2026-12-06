@@ -210,6 +210,15 @@ export interface AkCleanupResult {
   costUsd: number
 }
 
+/**
+ * Сбой модели — для журнала агента и уведомления. Тексты readFailure писались
+ * для чтения постов поставщиков («— прочитайте позже»); у агента вместо этого —
+ * что он сделает сам (6.12.2026).
+ */
+export function agentFailureText(text: string, then: string): string {
+  return `${text.replace(/\s*—\s*прочитайте позже\.?$/, '')} — ${then}`
+}
+
 /** Начало месяца по Алматы — с него считается расход агента */
 export function agentMonthStart(now: Date): string {
   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Almaty' }).format(now)

@@ -46,6 +46,8 @@ export function useAgentDrafts(key: string) {
         toast.info('Агент уже пишет черновик', { description: 'В другой вкладке или на дашборде — появится здесь, когда допишет' })
       else if (manual && last?.off === 'empty')
         toast.info('Очередь пуста', { description: 'Нет страниц на 8–25 месте, которые можно переписать' })
+      else if (manual && last?.off === 'failing')
+        toast.warning('Сегодня модель сбоила', { description: 'Агент продолжит завтра — что случилось, видно в журнале «Агент сегодня»' })
       if (last?.off === 'budget')
         toast.warning('Бюджет агента на месяц кончился', { description: 'Черновики не пишутся до следующего месяца' })
       if (last?.off === 'key')

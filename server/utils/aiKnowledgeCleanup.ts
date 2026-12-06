@@ -3,6 +3,7 @@ import type { AkAgentLogEntry, AkCleanupResult, AkCleanupState } from '~/utils/a
 import { aiRequestUsd } from '~/utils/aiCost'
 import {
   AGENT_BUDGET_USD,
+  agentFailureText,
   agentMonthStart,
   AK_LETTERS_REASON,
   akJunkReason,
@@ -286,7 +287,7 @@ export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | n
             })
           }
           catch (e) {
-            failure = (await readFailure(e)).text
+            failure = agentFailureText((await readFailure(e)).text, 'непроверенные агент возьмёт при следующем открытии страницы')
           }
         }
         spent.cost = aiRequestUsd(loaded.model, { input: spent.input, output: spent.output, cacheRead: 0, cacheWrite: 0 }) ?? 0
