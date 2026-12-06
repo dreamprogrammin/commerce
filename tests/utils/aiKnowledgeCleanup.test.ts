@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentMonthStart, akJunkReason, cleanupMessage, parseCleanupReply } from '../../utils/aiKnowledgeCleanup'
+import { agentMonthStart, akJunkReason, akPageWords, cleanupMessage, parseCleanupReply } from '../../utils/aiKnowledgeCleanup'
 
 /** Агент «Прокачать ИИ», шаг 1 (4.12.2026): чистка запросов. Примеры — со снимка боя 3.12. */
 
@@ -26,6 +26,44 @@ describe('akJunkReason — правила без ИИ', () => {
   })
 })
 
+/**
+ * 6.12.2026: на бою агент спрятал 35 запросов про свои товары. Названия — с
+ * боя, запросы — те самые, что были спрятаны правилом «набор букв» и моделью.
+ */
+describe('akPageWords — запрос про свою страницу', () => {
+  const KEYCAP = 'Антистресс-брелок Кейкап HZJJ-9 — 9 механических клавиш, LED-подсветка, для детей от 6 лет'
+  const BATTERY = 'Батарейки СОНИ пальчиковые солевые тип АА 1.5V — 4 шт в упаковке для RC-игрушек'
+  it('коды моделей — целиком: «5566y», «hzjj», «2135», «yhc», «171-49»', () => {
+    expect(akPageWords('5566y', ['Толокар-машинка Sport 5566Y жёлтый, со звуковыми и световыми эффектами, 60х28х37 см', 'Толокар'])).toEqual(['5566y'])
+    expect(akPageWords('hzjj', [KEYCAP, 'Антистресс'])).toEqual(['hzjj'])
+    expect(akPageWords('2135', ['Радиоуправляемый экскаватор MOKA 2135 — подвижный ковш', 'MokaToys'])).toEqual(['2135'])
+    expect(akPageWords('yhc', ['Пистолет мыльных пузырей YHC-01 — 2 бутылочки раствора'])).toEqual(['yhc'])
+    expect(akPageWords('171-49', ['Детская кухня Modern Kitchen 922-171 — 49 предметов'])).toEqual(['171'])
+    expect(akPageWords('2136', ['Радиоуправляемый экскаватор MOKA 2135'])).toEqual([])
+  })
+  it('слова — в другой форме: падеж, число, ё', () => {
+    expect(akPageWords('кейкапы антистресс', [KEYCAP])).toEqual(['кейкапы', 'антистресс'])
+    expect(akPageWords('косметика для девочек 10 лет', ['Детская косметика'])).toEqual(['косметика'])
+    expect(akPageWords('пальчиковые батарейки аа', [BATTERY, 'Батарейки'])).toEqual(['пальчиковые', 'батарейки'])
+    expect(akPageWords('ионика инструмент купить', ['Музыкальные инструменты'])).toEqual(['инструмент'])
+    expect(akPageWords('тренажер божья коровка', ['Тренажёр «Божья коровка» LITTLE BESSN 4 в 1'])).toEqual(['тренажер', 'божья', 'коровка'])
+    expect(akPageWords('movier.lol', ['Набор-сюрприз L.O.L. Surprise Movie Magic 576471'])).toEqual(['movier'])
+  })
+  it('общие слова и чужое — не в счёт', () => {
+    expect(akPageWords('что это за игрушка', ['Развивающие игрушки', 'Hola Toys'])).toEqual([])
+    expect(akPageWords('игрушки игрушки', ['Девочкам'])).toEqual([])
+    expect(akPageWords('кактус на казахском', ['Музыкальный кактус HYXRZ 32 см — поёт на казахском'])).toEqual(['кактус'])
+    expect(akPageWords('this brand', ['MG Toys'])).toEqual([])
+    expect(akPageWords('que marca es', ['MG Toys'])).toEqual([])
+    expect(akPageWords('njkjrfh', ['Толокар'])).toEqual([])
+    expect(akPageWords('lol uh', ['Куклы L.O.L', 'L.O.L. Surprise'])).toEqual([])
+    expect(akPageWords('lego', ['Legoland'])).toEqual([])
+  })
+  it('страница без названия (главная, каталог) — не защищает', () => {
+    expect(akPageWords('косметика для девочек', [])).toEqual([])
+  })
+})
+
 describe('parseCleanupReply', () => {
   it('номера из пачки, вердикты typo/offtopic; чужие, повторы и пустая причина', () => {
     const raw = '```json\n{"flags":[{"i":0,"verdict":"offtopic","reason":"вопрос на испанском"},{"i":0,"verdict":"typo","reason":"повтор"},{"i":7,"verdict":"typo","reason":"чужой номер"},{"i":2,"verdict":"typo","reason":"  "},{"i":1,"verdict":"ok","reason":"x"}]}\n```'
@@ -35,8 +73,9 @@ describe('parseCleanupReply', () => {
     expect(() => parseCleanupReply('нет', 1)).toThrow()
     expect(() => parseCleanupReply('{"x":1}', 1)).toThrow('flags')
   })
-  it('сообщение — запросы с номерами', () => {
-    expect(cleanupMessage(['lego', 'que marca es'])).toBe('Запросы:\n0. lego\n1. que marca es')
+  it('сообщение — запросы с номерами и страницей, куда привёл запрос (не больше двух названий)', () => {
+    expect(cleanupMessage([{ phrase: 'lego' }, { phrase: 'que marca es', pages: ['MG Toys'] }, { phrase: 'тени для девочек', pages: ['Набор теней', 'Детская косметика', 'Бренд'] }]))
+      .toBe('Запросы:\n0. lego\n1. que marca es → MG Toys\n2. тени для девочек → Набор теней; Детская косметика')
   })
 })
 
