@@ -21,6 +21,7 @@ import {
 import { aiRequestUsd } from '~/utils/aiCost'
 import { AGENT_BUDGET_USD, agentFailureText } from '~/utils/aiKnowledgeCleanup'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
+import { agentExamplesBlock, agentResultsState, resultsNotInstalled, runAgentResults } from './aiAgentResults'
 import { aiKnowledgeForWriter } from './aiKnowledge'
 import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
 import { claudeFor } from './contentWriter'
@@ -193,10 +194,7 @@ async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): P
       .in('page_kind', ['product', 'category'])
       .order('id')
       .range(from, to)),
-    allRows<{ page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null }>((from, to) => db.from('ai_agent_drafts')
-      .select('page_kind, product_id, category_id, status, decided_at')
-      .order('id')
-      .range(from, to)),
+    draftHistory(db),
     allRows<{ id: string, is_active: boolean, stock_quantity: number | null, category_id: string | null }>((from, to) => db.from('products').select('id, is_active, stock_quantity, category_id').order('id').range(from, to)),
   ])
   for (const r of [phrases, drafts, stock]) {
@@ -222,6 +220,16 @@ async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): P
       pageDemand.set(pageKey('category', id), v)
   }
   return agentQueue(phrases.rows, skip, knowledge.stops, pageDemand)
+}
+
+interface DraftHistoryRow { page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null, result_verdict?: string | null, result_at?: string | null }
+
+/** Все черновики для очереди; с итогом проверки (шаг 3), если миграция 20261207120000 есть */
+async function draftHistory(db: SupabaseClient) {
+  const read = (columns: string) => allRows<DraftHistoryRow>((from, to) => db.from('ai_agent_drafts').select(columns).order('id').range(from, to) as unknown as PromiseLike<{ data: DraftHistoryRow[] | null, error: DbError }>)
+  const base = 'page_kind, product_id, category_id, status, decided_at'
+  const full = await read(`${base}, result_verdict, result_at`)
+  return resultsNotInstalled(full.error) ? read(base) : full
 }
 
 /** Расход агента и общий бюджет ИИ: можно ли звать модель */
@@ -388,6 +396,8 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
   if (!page)
     return result('empty')
   const knowledge = await aiKnowledgeForWriter(db)
+  // Шаг 3: сработавшие тексты того же вида страниц — образцами
+  const examples = await agentExamplesBlock(db, target.kind, now)
   const usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }
   let fields: Record<string, string>
   let warnings: string[]
@@ -395,7 +405,7 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
     const reply = await claude.client.messages.create({
       model: claude.model,
       max_tokens: MAX_TOKENS,
-      system: [{ type: 'text', text: draftSystem(target.kind, knowledge.rules), cache_control: { type: 'ephemeral' } }],
+      system: [{ type: 'text', text: draftSystem(target.kind, knowledge.rules, examples), cache_control: { type: 'ephemeral' } }],
       output_config: { format: { type: 'json_schema', schema: DRAFT_SCHEMA[target.kind] }, ...(claude.effort ? { effort: EFFORT } : {}) },
       messages: [{ role: 'user', content: `${page.data}\n\n${pagePhrasesBlock(target.phrases)}` }],
     })
@@ -529,9 +539,11 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
   if (draftsNotInstalled(await expireOld(db, now)))
     return null
   const since = new Date(now.getTime() - DRAFT_TTL_DAYS * 86_400_000).toISOString()
+  // Шаг 3: одобренные, чьё окно «после» уже есть в Search Console, — проверить (без модели, бесплатно)
+  await runAgentResults(db, null, now)
   const demand = await demandState(db, now, null)
   const columns = demand.installed ? `${DRAFT_COLUMNS}, search_volume` : DRAFT_COLUMNS
-  const [pending, recent, today, queue, money, key, log] = await Promise.all([
+  const [pending, recent, today, queue, money, key, log, results] = await Promise.all([
     db.from('ai_agent_drafts').select(columns).eq('status', 'pending').order('id', { ascending: false }),
     db.from('ai_agent_drafts').select(columns).neq('status', 'pending').gte('created_at', since).order('id', { ascending: false }).limit(50),
     todayCount(db, now),
@@ -539,6 +551,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     moneyLeft(db, now),
     anthropicKey(db),
     db.from('ai_agent_log').select('at, task, status, summary, cost_usd').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
+    agentResultsState(db),
   ])
   for (const r of [pending, recent, log]) {
     if (r.error)
@@ -556,6 +569,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     budgetUsd: AGENT_BUDGET_USD,
     key,
     demand: demand.installed ? { refreshedAt: demand.refreshedAt, products: demand.byProduct.size, withVolume: demand.withVolume } : null,
+    results,
     log: ((log.data ?? []) as { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, cost_usd: number | string }[])
       .map(l => ({ at: l.at, task: l.task, status: l.status, summary: l.summary, costUsd: Number(l.cost_usd) })),
   }

@@ -167,6 +167,26 @@ export async function searchConsoleQueryPages(key: ScKeyFile, site: string, star
   return out
 }
 
+/**
+ * По дням у одной страницы (измерения date и page) — проверка результата
+ * агента (server/utils/aiAgentResults.ts). Фильтр «содержит адрес» ловит и
+ * соседние адреса с тем же началом — точное совпадение отбирает вызывающий.
+ */
+export async function searchConsolePageDays(key: ScKeyFile, site: string, start: string, end: string, path: string): Promise<ScApiRow[]> {
+  return query(key, site, {
+    startDate: start,
+    endDate: end,
+    dimensions: ['date', 'page'],
+    dimensionFilterGroups: [{ filters: [{ dimension: 'page', operator: 'contains', expression: path }] }],
+    rowLimit: ROWS_PER_QUERY,
+  })
+}
+
+/** Весь сайт по дням — поправка на сезон при проверке результата */
+export async function searchConsoleSiteDays(key: ScKeyFile, site: string, start: string, end: string): Promise<ScApiRow[]> {
+  return query(key, site, { startDate: start, endDate: end, dimensions: ['date'], rowLimit: 1000 })
+}
+
 export interface SearchConsoleData {
   site: string
   period: ScPeriod

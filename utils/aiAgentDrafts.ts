@@ -9,6 +9,7 @@
  * Здесь — без базы: очередь из запросов Search Console, задание модели и
  * разбор ответа. База и модель — server/utils/aiAgentDrafts.ts.
  */
+import type { AgentResultsState } from './aiAgentResults'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
 import { akRulesBlock } from './aiKnowledge'
 
@@ -26,6 +27,8 @@ export const QUEUE_POS_MAX = 25
 export const QUEUE_MIN_IMPRESSIONS = 30
 /** Одобренную страницу не трогаем 4 недели — Google нужно время, чтобы пересчитать место */
 export const REWRITE_GAP_DAYS = 28
+/** Шаг 3: страница, которую текст поднял, не переписывается столько дней после проверки */
+export const RESULT_KEEP_DAYS = 90
 /** Черновик ждёт решения 2 недели (владелец 4.12.2026) */
 export const DRAFT_TTL_DAYS = 14
 /** Запросов страницы в задании и в карточке черновика */
@@ -164,14 +167,18 @@ export const pageKey = (kind: DraftKind, id: string) => `${kind}:${id}`
  * Какие страницы не брать: ждущие решения, одобренные меньше 4 недель назад,
  * отклонённые (владелец сказал «нет» — не настаиваем).
  */
-export function skippedPages(drafts: { page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null }[], now: Date): Set<string> {
+export function skippedPages(drafts: { page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null, result_verdict?: string | null, result_at?: string | null }[], now: Date): Set<string> {
   const gap = now.getTime() - REWRITE_GAP_DAYS * 86_400_000
+  const keep = now.getTime() - RESULT_KEEP_DAYS * 86_400_000
   const out = new Set<string>()
   for (const d of drafts) {
     const id = d.page_kind === 'product' ? d.product_id : d.category_id
     if (!id)
       continue
-    if (d.status === 'pending' || d.status === 'rejected' || (d.status === 'approved' && d.decided_at && new Date(d.decided_at).getTime() > gap))
+    const recent = d.status === 'approved' && d.decided_at && new Date(d.decided_at).getTime() > gap
+    // Шаг 3: текст поднял страницу — не трогаем 90 дней после проверки; не помог — страница снова в очереди
+    const working = d.status === 'approved' && d.result_verdict === 'better' && d.result_at && new Date(d.result_at).getTime() > keep
+    if (d.status === 'pending' || d.status === 'rejected' || recent || working)
       out.add(pageKey(d.page_kind, id))
   }
   return out
@@ -203,12 +210,13 @@ const ANSWER: Record<DraftKind, string> = {
 }
 
 /** Системный промпт черновика: правила магазина, задание вида, правила владельца */
-export function draftSystem(kind: DraftKind, rules: string[] = []): string {
+/** examples — блок «ПРИМЕРЫ, КОТОРЫЕ СРАБОТАЛИ» (шаг 3, utils/aiAgentResults.ts) */
+export function draftSystem(kind: DraftKind, rules: string[] = [], examples = ''): string {
   const owner = akRulesBlock(rules)
   return `${PROMPT_SHOP_RULES}
 
 ${adminPromptTask(kind)}
-${owner ? `\n${owner}\n` : ''}
+${owner ? `\n${owner}\n` : ''}${examples ? `\n${examples}\n` : ''}
 ${ANSWER[kind]}`
 }
 
@@ -343,6 +351,8 @@ export interface AgentDraftsState {
   key: boolean
   /** Спрос товаров (шаг 4): когда пересчитан и сколько товаров с цифрой; null — миграции 20261206120000 нет */
   demand: { refreshedAt: string | null, products: number, withVolume: number } | null
+  /** Шаг 3: результат одобренных через 4 недели; null — миграции 20261207120000 нет */
+  results: AgentResultsState | null
   /** Записи журнала агента за сегодня */
   log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, costUsd: number }[]
 }
