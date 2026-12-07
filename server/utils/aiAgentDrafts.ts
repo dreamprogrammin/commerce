@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
-import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
+import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, ProductTopic, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
 import { randomUUID } from 'node:crypto'
 import {
   agentDayStart,
@@ -132,7 +132,7 @@ async function expireOld(db: SupabaseClient, now: Date) {
   return error
 }
 
-/** Очередь: запросы последнего обновления → страницы на 8–25 месте, без пропущенных */
+/** Очередь: запросы последнего обновления → страницы на 8–25 месте от 30 показов, без пропущенных */
 // ---------- спрос у товаров (шаг 4, 6.12.2026) ----------
 
 interface DemandState {
@@ -140,6 +140,8 @@ interface DemandState {
   installed: boolean
   /** Товар → поисков в месяц */
   byProduct: Map<string, number | null>
+  /** Товар → его тема «Спроса»: спрос раздела — по теме большинства (7.12.2026) */
+  topics: Map<string, ProductTopic>
   refreshedAt: string | null
   withVolume: number
 }
@@ -150,8 +152,8 @@ interface DemandState {
  * записью в журнал агента. Миграции нет — пусто, очередь как в шаге 2.
  */
 async function demandState(db: SupabaseClient, now: Date, adminId: string | null): Promise<DemandState> {
-  const empty: DemandState = { installed: false, byProduct: new Map(), refreshedAt: null, withVolume: 0 }
-  const read = () => allRows<{ product_id: string, search_volume: number | null, refreshed_at: string }>((from, to) => db.from('product_search_volume').select('product_id, search_volume, refreshed_at').order('product_id').range(from, to))
+  const empty: DemandState = { installed: false, byProduct: new Map(), topics: new Map(), refreshedAt: null, withVolume: 0 }
+  const read = () => allRows<{ product_id: string, search_volume: number | null, topic_id: string | null, refreshed_at: string }>((from, to) => db.from('product_search_volume').select('product_id, search_volume, topic_id, refreshed_at').order('product_id').range(from, to))
   let res = await read()
   if (draftsNotInstalled(res.error))
     return empty
@@ -174,6 +176,7 @@ async function demandState(db: SupabaseClient, now: Date, adminId: string | null
   return {
     installed: true,
     byProduct: new Map(res.rows.map(r => [r.product_id, r.search_volume === null ? null : Number(r.search_volume)])),
+    topics: new Map(res.rows.filter(r => r.topic_id).map(r => [r.product_id, { topic: r.topic_id!, volume: r.search_volume === null ? null : Number(r.search_volume) }])),
     refreshedAt: res.rows.reduce<string | null>((m, r) => (!m || r.refreshed_at > m ? r.refreshed_at : m), null),
     withVolume: res.rows.filter(r => r.search_volume !== null).length,
   }
@@ -206,7 +209,7 @@ async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): P
     if (!p.is_active || !(Number(p.stock_quantity) > 0))
       skip.add(pageKey('product', p.id))
   }
-  // Спрос страницы: у товара — его темы, у раздела — наибольший у товаров в наличии в нём и в подразделах
+  // Спрос страницы: у товара — его темы, у раздела — темы большинства товаров в наличии в нём и в подразделах
   const pageDemand = new Map<string, number | null>()
   if (demand.installed) {
     for (const [id, v] of demand.byProduct)
@@ -215,7 +218,7 @@ async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): P
     if (error)
       fail(error)
     const inStock = stock.rows.filter(p => p.is_active && Number(p.stock_quantity) > 0)
-    for (const [id, v] of categoryDemand(cats ?? [], inStock, demand.byProduct))
+    for (const [id, v] of categoryDemand(cats ?? [], inStock, demand.topics))
       pageDemand.set(pageKey('category', id), v)
   }
   return agentQueue(phrases.rows, skip, knowledge.stops, pageDemand)
