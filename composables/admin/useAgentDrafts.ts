@@ -3,6 +3,11 @@ import { toast } from 'vue-sonner'
 import { adminFetch } from '@/utils/adminFetch'
 import { plural } from '@/utils/restockOrder'
 
+/** «Занято» — пишет другая вкладка или дашборд: ждём и обновляем список, до 3 минут (черновик — около минуты) */
+const BUSY_WAIT_MS = 4000
+const BUSY_WAITS = 45
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 /**
  * Агент «Прокачать ИИ», шаг 2 (5.12.2026): черновики «На одобрение» — общее
  * для страницы /admin/ai-drafts и карточки на дашборде. Агент пишет, когда
@@ -23,6 +28,11 @@ export function useAgentDrafts(key: string) {
     return Boolean(s && s.key && s.today < s.perDay && s.queue > 0 && s.spentUsd < s.budgetUsd)
   })
 
+  // Ушли со страницы — следующий черновик не начинаем. 6.12.2026: цикл карточки дашборда писал в фоне
+  // после перехода по её же ссылке, а «На одобрение» получала «занято» и показывала 0 черновиков.
+  // Страницы удерживаются (`<NuxtPage :keepalive>` в app.vue): уход — это onDeactivated, а не размонтирование
+  let away = false
+
   async function write(manual = false) {
     if (writing.value)
       return
@@ -30,14 +40,28 @@ export function useAgentDrafts(key: string) {
     let made = 0
     let last: AgentRunResult | null = null
     try {
-      for (let i = 0; i < 5; i++) {
+      // До 5 черновиков за раз; «занято» не в счёт — ждём, пока другой допишет, и показываем написанное
+      let runs = 0
+      let waits = 0
+      while (runs < 5) {
+        if (away)
+          break
         last = await adminFetch<AgentRunResult>('/api/admin/ai-agent/run', { method: 'POST' })
+        if (last.off === 'busy' && waits < BUSY_WAITS) {
+          waits++
+          await refresh()
+          await sleep(BUSY_WAIT_MS)
+          continue
+        }
+        runs++
         made += last.made
         if (last.made)
           await refresh()
         if (!last.more)
           break
       }
+      if (away && !made)
+        return
       if (made)
         toast.success(`Агент написал ${made} ${plural(made, 'черновик', 'черновика', 'черновиков')}`, { description: 'Ждут вашего решения в «На одобрение»' })
       else if (manual && last?.off === 'limit')
@@ -66,12 +90,30 @@ export function useAgentDrafts(key: string) {
 
   // Открыли админку — дописать сегодняшние, один раз за открытие
   let tried = false
-  watch(canWrite, (v) => {
-    if (v && !tried) {
+  const start = () => {
+    if (canWrite.value && !tried) {
       tried = true
       write()
     }
-  }, { immediate: true })
+  }
+  watch(canWrite, start, { immediate: true })
+
+  // Вернулись на удержанную страницу — это снова открытие: свежий список (его могли дописать дашборд
+  // или другая вкладка) и, если можно, дописать сегодняшние. Включение без ухода (первое, при
+  // открытии) пропускаем: список грузит useAsyncData, запуск — watch выше
+  onActivated(() => {
+    if (!away)
+      return
+    away = false
+    tried = false
+    refresh().then(start)
+  })
+  onDeactivated(() => {
+    away = true
+  })
+  onScopeDispose(() => {
+    away = true
+  })
 
   return { data, state, error, refresh, writing, canWrite, write }
 }
