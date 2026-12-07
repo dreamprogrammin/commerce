@@ -390,7 +390,75 @@ async function main() {
     check(broke.every(r => r.json?.off === 'budget') && ai.calls.length === calls, `бюджет $10 кончился — модель не звали: ${broke.map(r => r.text).join(' ')}`)
     check(psql(`SELECT count(*) FROM public.ai_agent_log WHERE status = 'skipped' AND summary = 'Черновики: не писал — кончился бюджет агента на месяц';`) === '1', 'пропуск в журнале — один раз, не на каждое открытие')
 
-    // 12) телефон
+    // 12) ушли с дашборда посреди записи. Проверка 6.12 (стенд): цикл карточки писал в фоне после перехода,
+    //     «На одобрение» получала «занято» и показывала 0 черновиков до перезагрузки (в базе — 3)
+    psql(`DELETE FROM public.ai_agent_log WHERE summary = 'проба: потрачено до края';`)
+    psql(`UPDATE public.ai_agent_drafts SET created_at = created_at - interval '1 day';`)
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.e })
+    // В очереди — «Е», «А», «Д»; модель отвечает 2,5 с
+    ai.delay = 2500
+    const writeStarted = async (from) => {
+      for (const end = Date.now() + 20000; Date.now() < end; await page.waitForTimeout(100)) {
+        if (ai.calls.length > from)
+          return true
+      }
+      return false
+    }
+    const awayFrom = ai.calls.length
+    const awayAt = psql(`SELECT now();`)
+    await toastsGone()
+    await page.goto(`${BASE}/admin`, { waitUntil: 'load' })
+    check(await writeStarted(awayFrom), 'дашборд начал писать')
+    await page.locator('a[href="/admin/products"]').first().click()
+    await page.waitForURL('**/admin/products')
+    // Фоновому циклу хватило бы на ещё два черновика
+    await page.waitForTimeout(9000)
+    const awayDrafts = psql(`SELECT string_agg(p.name, ', ' ORDER BY d.id) FROM public.ai_agent_drafts d JOIN public.products p ON p.id = d.product_id WHERE d.created_at > :'t';`, { t: awayAt })
+    check(ai.calls.length - awayFrom === 1 && awayDrafts === 'Толокар проба Е', `ушли с дашборда — начатый дописан, следующие не начаты: вызовов ${ai.calls.length - awayFrom}, черновики: ${awayDrafts}`)
+
+    // Снова дашборд — и по ссылке карточки в «На одобрение», пока пишется. Страница ждёт «занято» и дописывает очередь сама
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id IN (:'a', :'d');`, { a: ids.products.a, d: ids.products.e })
+    const linkFrom = ai.calls.length
+    await toastsGone()
+    await page.goto(`${BASE}/admin`, { waitUntil: 'load' })
+    check(await writeStarted(linkFrom), 'дашборд начал писать снова')
+    await page.locator('[data-testid=agent-today-pending]').click()
+    await page.waitForURL('**/admin/ai-drafts')
+    // Ждём, пока всё уляжется: на странице столько, сколько в базе, модель не звали 6 с, страница не пишет
+    const settled = async () => {
+      let shown = -1
+      let inDb = '-'
+      for (let end = Date.now() + 45000, seen = ai.calls.length, quietSince = Date.now(); Date.now() < end; await page.waitForTimeout(500)) {
+        if (ai.calls.length !== seen) {
+          seen = ai.calls.length
+          quietSince = Date.now()
+        }
+        shown = await page.locator('[data-testid=ad-draft]').count()
+        inDb = psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'pending';`)
+        if (String(shown) === inDb && Date.now() - quietSince > 6000 && !await page.locator('[data-testid=ad-write]').filter({ hasText: 'Агент пишет' }).count())
+          break
+      }
+      return { shown, inDb }
+    }
+    const linked = await settled()
+    const linkNames = ai.calls.slice(linkFrom).map(c => c.name).join(' | ')
+    check(String(linked.shown) === linked.inDb && linkNames === 'Толокар проба А | Толокар проба Д', `«На одобрение» после «занято» — все черновики без перезагрузки: на странице ${linked.shown}, в базе ${linked.inDb}; модель — ${linkNames}`)
+
+    // Ушли с «На одобрение» и вернулись «назад». Страницы удерживаются (keepalive в app.vue): вернувшись, страница
+    // показывает базу, а не то, что было, — и дописывает очередь (уходом её остановили, это снова открытие)
+    await page.locator('a[href="/admin/products"]').first().click()
+    await page.waitForURL('**/admin/products')
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.f })
+    await api('/api/admin/ai-agent/drafts', adminToken)
+    const backFrom = ai.calls.length
+    await page.goBack()
+    await page.waitForURL('**/admin/ai-drafts')
+    const back = await settled()
+    const backNames = ai.calls.slice(backFrom).map(c => c.name).join(' | ')
+    check(String(back.shown) === back.inDb && backNames === 'Толокар проба Е', `вернулись на «На одобрение» — список свежий, очередь дописана: на странице ${back.shown}, в базе ${back.inDb}; модель — ${backNames}`)
+    ai.delay = 0
+
+    // 13) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
     const p2 = await phone.newPage()
     p2.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`390: ${m.text()}`))
