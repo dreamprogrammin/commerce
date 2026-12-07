@@ -423,8 +423,58 @@ async function main() {
     const q1 = stubLog.queries.at(-1)
     check(stubLog.queries.length === 1 && q1?.dimensions?.join() === 'query,page' && q1.startDate === start && q1.endDate === end && q1.rowLimit === 25000 && q1.startRow === 0 && q1.type === 'web', `запрос к Google — запросы по страницам за 3 месяца по ${end}: ${JSON.stringify(q1)}`)
     await page.locator('[data-testid=ak-list]').waitFor({ timeout: 20000 })
-    check(await textOf(page.locator('[data-testid=ak-source-gsc-line]')) === `8 запросов по 7 страницам за ${dm(start)} — ${dm(end)}`, `источник: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
     check((await textOf(page.locator('[data-testid=ak-updated]'))).startsWith('Обновлено '), 'над разделом — когда обновлено')
+
+    // 5а) схема «Как это работает» (7.12.2026): канистры, склад, дорога — цифры те же, что в базе
+    {
+      const flowSeed = psql(`INSERT INTO public.ai_agent_drafts (page_kind, product_id, page, status, before, after, impressions, position, model, decided_at)
+        VALUES ('product', :'p', '/catalog/products/flow-a', 'pending', '{}', '{"description": "<p>Черновик схемы</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', NULL),
+               ('product', :'p', '/catalog/products/flow-b', 'approved', '{}', '{"description": "<p>Одобренный схемы</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', now() - interval '10 days')
+        RETURNING id;`, { p: ids.product }).split('\n').filter(Boolean)
+      try {
+        await page.reload({ waitUntil: 'networkidle' })
+        await page.locator('[data-testid=ak-flow]').waitFor({ timeout: 20000 })
+        const panel = (await api('/api/admin/ai-knowledge', adminToken)).json
+        check(panel?.flow && panel.flow.pending === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'pending';`)) && panel.flow.approved === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'approved';`)), `в ответе — тексты в пути, как в базе: ${JSON.stringify(panel?.flow && { pending: panel.flow.pending, approved: panel.flow.approved, waiting: panel.flow.waiting })}`)
+        check(await textOf(page.locator('[data-testid=ak-can-gsc-value]')) === '8 запросов' && (await textOf(page.locator('[data-testid=ak-can-gsc-note]'))).startsWith('налито '), `канистра Search Console — сколько налито и когда: «${await textOf(page.locator('[data-testid=ak-can-gsc-value]'))}», «${await textOf(page.locator('[data-testid=ak-can-gsc-note]'))}»`)
+        check(await page.locator('[data-testid=ak-can-gsc-level]').getAttribute('data-level') === '100', 'только что налили — канистра полная')
+        check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'подключим следующим шагом' && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '0', 'Merchant Center — пустая, «подключим следующим шагом»')
+        const dfsValue = await textOf(page.locator('[data-testid=ak-can-dfs-value]'))
+        check(panel.demand.withVolume ? dfsValue.startsWith(panel.demand.withVolume.toLocaleString('ru-RU')) : (dfsValue === '—' && await textOf(page.locator('[data-testid=ak-can-dfs-note]')) === 'не оплачено — цифр нет'), `DataForSEO — по цифрам «Спроса» (${panel.demand.withVolume} с числом): «${dfsValue}»`)
+        const shelf = async id => textOf(page.locator(`[data-testid=ak-shelf-${id}-count]`))
+        check(await shelf('phrases') === '8' && await shelf('rules') === String(panel.rules.length) && await shelf('stops') === String(panel.stops.length) && await shelf('approved') === String(panel.flow.approved) && await shelf('examples') === String(panel.flow.verdicts.better), `полки склада — как в базе: запросы ${await shelf('phrases')}, правила ${await shelf('rules')}/${panel.rules.length}, не использовать ${await shelf('stops')}/${panel.stops.length}, одобрено ${await shelf('approved')}/${panel.flow.approved}`)
+        check(await textOf(page.locator('[data-testid=ak-step-4-badge]')) === `ждут: ${panel.flow.pending}` && await page.locator('[data-testid=ak-step-4-dots] [data-testid=ak-dot]').count() === Math.min(panel.flow.pending, 12), `шаг 4 — ждут одобрения и точки: «${await textOf(page.locator('[data-testid=ak-step-4-badge]'))}»`)
+        const ourDot = page.locator('[data-testid=ak-step-5-dots] [data-testid=ak-dot][aria-label*="день 10 из 33"]')
+        check(await ourDot.count() >= 1, 'шаг 5 — одобренный 10 дней назад: «день 10 из 33»')
+        await ourDot.first().click()
+        check((await textOf(page.locator('[data-testid=ak-dot-line]'))).includes('на сайте, день 10 из 33; итог '), `точка нажата — что за текст и когда итог: «${await textOf(page.locator('[data-testid=ak-dot-line]'))}»`)
+
+        await page.locator('[data-testid=ak-can-gsc]').click()
+        check(await textOf(page.locator('[data-testid=ak-source-gsc-line]')) === `8 запросов по 7 страницам за ${dm(start)} — ${dm(end)}`, `канистра нажата — откуда запросы: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
+        check(await page.locator('[data-testid=ak-can-pour]').isVisible(), 'в канистре — кнопка «Налить свежее»')
+        await page.locator('[data-testid=ak-shelf-rules]').click()
+        check(await page.locator('[data-testid=ak-can-detail]').count() === 0 && (await textOf(page.locator('[data-testid=ak-shelf-detail]'))).includes('Пишете только вы'), 'полка нажата — пояснение полки вместо канистры')
+        await page.locator('[data-testid=ak-shelf-go]').click()
+        await page.waitForFunction(() => {
+          // К верху — если страница позволяет; короткая — прокручена до конца, раздел целиком виден под шапкой (64 px)
+          const t = document.getElementById('ak-rules')?.getBoundingClientRect().top
+          const atEnd = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight
+          return t !== undefined && t >= 64 && (t < 200 || (atEnd && t < innerHeight - 100))
+        }, null, { timeout: 5000 }).then(() => true, () => false)
+          .then(async ok => check(ok, `«Показать ниже» — прокрутка к «Правилам», шапка не закрывает: top ${await page.evaluate(() => [Math.round(document.getElementById('ak-rules')?.getBoundingClientRect().top), scrollY, innerHeight, document.documentElement.scrollHeight].join(' / '))}`))
+        if (SHOTS)
+          await page.locator('[data-testid=ak-flow]').screenshot({ path: `${SHOTS}/ak-flow-1366.png` })
+        await page.locator('[data-testid=ak-flow-toggle]').click()
+        await page.reload({ waitUntil: 'networkidle' })
+        await page.locator('[data-testid=ak-flow]').waitFor({ timeout: 20000 })
+        check(await page.locator('[data-testid=ak-cans]').count() === 0, 'свёрнутая схема остаётся свёрнутой после перезагрузки')
+        await page.locator('[data-testid=ak-flow-toggle]').click()
+        await page.locator('[data-testid=ak-cans]').waitFor()
+      }
+      finally {
+        psql(`DELETE FROM public.ai_agent_drafts WHERE id = ANY(string_to_array(:'ids', ',')::bigint[]);`, { ids: flowSeed.join(',') })
+      }
+    }
 
     const dbRows = psql(`SELECT page || '|' || phrase || '|' || page_kind || '|' || coalesce(category_id::text, '-') || '|' || coalesce(brand_id::text, '-') || '|' || coalesce(product_id::text, '-') || '|' || impressions || '|' || clicks || '|' || coalesce(position::text, '-') FROM public.ai_knowledge_phrases ORDER BY page, phrase;`).split('\n')
     const rowOf = (page, phrase) => dbRows.find(r => r.startsWith(`${page}|${phrase}|`))
@@ -557,6 +607,8 @@ async function main() {
     check(stubLog.queries.length === 1, 'обновлено меньше суток назад — само не обновляется')
     await page.locator('[data-testid=ak-refresh]').click()
     await toast('Знания обновлены из Search Console').waitFor({ timeout: 30000 })
+    if (!await page.locator('[data-testid=ak-source-gsc-line]').isVisible())
+      await page.locator('[data-testid=ak-can-gsc]').click()
     await page.waitForFunction(() => document.querySelector('[data-testid=ak-source-gsc-line]')?.textContent.includes('новых с прошлого раза'), null, { timeout: 20000 })
     check((await textOf(page.locator('[data-testid=ak-source-gsc-line]'))).endsWith('новых с прошлого раза — 1'), `второе обновление — один новый запрос: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
     const kept = psql(`SELECT (first_seen = current_date - 30) || '|' || (last_seen = current_date) || '|' || impressions FROM public.ai_knowledge_phrases WHERE page = :'p' AND phrase = 'толокар';`, { p: `/catalog/${ROOT}/${CHILD}` })

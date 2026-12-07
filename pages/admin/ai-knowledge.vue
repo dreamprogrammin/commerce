@@ -31,7 +31,6 @@ const ok = computed(() => data.value?.state === 'ok' ? data.value : null)
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
 
 const num = (n: number) => n.toLocaleString('ru-RU')
-const dayMonth = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${ymd}T00:00:00Z`))
 const when = (iso: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }).format(new Date(iso))
 const phrasesWord = (n: number) => `${num(n)} ${plural(n, 'запрос', 'запроса', 'запросов')}`
 
@@ -301,44 +300,23 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
     </p>
 
     <template v-else-if="ok">
-      <!-- Откуда знания -->
-      <section class="flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-sources">
-        <h2 class="text-base font-semibold">
-          Откуда знания
-        </h2>
-        <ul class="flex flex-col gap-3 text-sm">
-          <li class="flex flex-col gap-0.5" data-testid="ak-source-gsc">
-            <span class="font-medium">Search Console — по каким запросам Google уже показывает uhti.kz</span>
-            <span v-if="ok.refresh" class="text-[13px] text-muted-foreground" data-testid="ak-source-gsc-line">
-              {{ phrasesWord(ok.refresh.phrases) }} по {{ num(ok.refresh.pages) }} {{ plural(ok.refresh.pages, 'странице', 'страницам', 'страницам') }} за {{ dayMonth(ok.refresh.windowStart) }} — {{ dayMonth(ok.refresh.windowEnd) }}<template v-if="!ok.refresh.first">, новых с прошлого раза — {{ num(ok.refresh.newPhrases) }}</template>
-            </span>
-            <span v-if="ok.key === 'no-key'" class="text-[13px] text-amber-800" data-testid="ak-no-key">
-              Нужен ключ Search Console —
-              <NuxtLink to="/admin/purchasing" class="text-primary underline">карточка «Сайт в Google» на «Умном закупе»</NuxtLink>
-            </span>
-            <span v-else-if="ok.key === 'not-installed'" class="text-[13px] text-amber-800" data-testid="ak-no-key">
-              Нужна миграция 20261202120000 — ключ Search Console
-            </span>
-            <span v-else-if="!ok.refresh" class="text-[13px] text-muted-foreground">
-              Ещё не обновлялось — нажмите «Обновить»
-            </span>
-          </li>
-          <li class="flex flex-col gap-0.5" data-testid="ak-source-demand">
-            <span class="font-medium">Спрос на рынке — сколько раз в месяц ищут фразы в Google по Казахстану</span>
-            <span class="text-[13px] text-muted-foreground">
-              {{ num(ok.demand.phrases) }} {{ plural(ok.demand.phrases, 'фраза', 'фразы', 'фраз') }}, с числом поисков — {{ num(ok.demand.withVolume) }}.
-              <NuxtLink to="/admin/demand" class="text-primary hover:underline">Спрос на рынке</NuxtLink>
-            </span>
-          </li>
-        </ul>
-        <p class="text-xs text-muted-foreground text-pretty">
-          Куда уходит: «Тексты для сайта» у нового товара — запросы его темы и правила; кнопка «Промпт для нейросети» в формах товара, раздела и бренда — запросы этой страницы и правила. Что именно получил ИИ, видно в карточке «Тексты от ИИ» у товара.
-        </p>
-      </section>
+      <!-- Ключа нет — знаний не будет, сказать сразу -->
+      <p v-if="ok.key === 'no-key'" class="rounded-[20px] bg-amber-50 px-5 py-3 text-sm text-amber-900" data-testid="ak-no-key">
+        Нужен ключ Search Console —
+        <NuxtLink to="/admin/purchasing" class="text-primary underline">
+          карточка «Сайт в Google» на «Умном закупе»
+        </NuxtLink>
+      </p>
+      <p v-else-if="ok.key === 'not-installed'" class="rounded-[20px] bg-amber-50 px-5 py-3 text-sm text-amber-900" data-testid="ak-no-key">
+        Нужна миграция 20261202120000 — ключ Search Console
+      </p>
+
+      <!-- Как это работает: канистры, склад, дорога (7.12.2026); заменила «Откуда знания» -->
+      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" @refresh="refreshFromGoogle()" />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <!-- Что ИИ знает -->
-        <section class="flex min-w-0 flex-col gap-3 p-5" :class="CARD" data-testid="ak-known">
+        <section id="ak-known" class="scroll-mt-20 flex min-w-0 flex-col gap-3 p-5" :class="CARD" data-testid="ak-known">
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex min-w-0 flex-[1_1_220px] flex-col gap-0.5">
               <h2 class="text-base font-semibold">
@@ -476,7 +454,7 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
           </section>
 
           <!-- Правила -->
-          <section class="flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-rules">
+          <section id="ak-rules" class="scroll-mt-20 flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-rules">
             <div class="flex flex-col gap-0.5">
               <h2 class="text-base font-semibold">
                 Правила для текстов
@@ -532,7 +510,7 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
           </section>
 
           <!-- Не использовать -->
-          <section class="flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-stops">
+          <section id="ak-stops" class="scroll-mt-20 flex flex-col gap-3 p-5" :class="CARD" data-testid="ak-stops">
             <div class="flex flex-col gap-0.5">
               <h2 class="text-base font-semibold">
                 Не использовать
