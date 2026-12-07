@@ -3,7 +3,7 @@ import type { AkPanel } from '@/utils/aiKnowledge'
 import type { AkFlowDot } from '@/utils/aiKnowledgeFlow'
 import { useLocalStorage } from '@vueuse/core'
 import { ChevronDown, ExternalLink, RefreshCw } from 'lucide-vue-next'
-import { AK_FLOW_DOTS, akFreshLevel } from '@/utils/aiKnowledgeFlow'
+import { AK_FLOW_DOTS, akFreshLevel, akRobotMood, akRobotSay } from '@/utils/aiKnowledgeFlow'
 import { plural } from '@/utils/restockOrder'
 
 /*
@@ -15,7 +15,7 @@ import { plural } from '@/utils/restockOrder'
  */
 
 type Ok = Extract<AkPanel, { state: 'ok' }>
-const props = defineProps<{ panel: Ok, refreshing: boolean, merchantRefreshing?: boolean }>()
+const props = defineProps<{ panel: Ok, refreshing: boolean, merchantRefreshing?: boolean, cleaning?: boolean }>()
 const emit = defineEmits<{ refresh: [], refreshMerchant: [] }>()
 
 const open = useLocalStorage('admin-ak-flow-open', true)
@@ -134,6 +134,33 @@ const pickedShelf = computed(() => shelves.value.find(s => s.id === picked.value
 function goTo(anchor: string) {
   document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+// ---------- робот (7.12.2026) ----------
+
+const robotState = computed(() => {
+  const f = flow.value
+  const c = props.panel.cleanup
+  return {
+    pouring: props.refreshing || !!props.merchantRefreshing,
+    cleaning: !!props.cleaning,
+    aiKey: f?.aiKey ?? null,
+    spentUsd: c?.spentUsd ?? null,
+    budgetUsd: c?.budgetUsd ?? null,
+    today: f?.today ?? 0,
+    perDay: f?.perDay ?? 5,
+    pending: f?.pending ?? 0,
+    lastBetterAt: f?.lastBetterAt ?? null,
+  }
+})
+const mood = computed(() => akRobotMood(robotState.value))
+const robotTalk = ref(false)
+const robotLines = computed(() => akRobotSay(robotState.value, mood.value, {
+  phrases: props.panel.refresh?.phrases ?? 0,
+  shopping: merchantInfo.value?.products ?? null,
+  rules: props.panel.rules.length,
+  examples: flow.value?.verdicts.better ?? 0,
+}))
+const MOOD_LABEL: Record<typeof mood.value, string> = { drink: 'пьёт данные', clean: 'чистит запросы', sleep: 'спит', happy: 'радуется', wait: 'ждёт вас', ready: 'готов писать' }
 
 // ---------- дорога ----------
 
@@ -255,9 +282,34 @@ const steps = computed(() => {
 
       <!-- Склад -->
       <div class="flex flex-col gap-3 rounded-2xl border-2 border-emerald-600/40 bg-emerald-50/60 p-3 sm:p-4" data-testid="ak-store">
-        <div class="flex flex-wrap items-baseline gap-x-2">
-          <span class="text-sm font-semibold">Склад знаний</span>
-          <span class="text-xs text-muted-foreground">в базе сайта; всё, кроме запросов, копится</span>
+        <div class="flex items-center gap-3">
+          <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+            <span class="text-sm font-semibold">Склад знаний</span>
+            <span class="text-xs text-muted-foreground">в базе сайта; всё, кроме запросов, копится. Робот берёт отсюда — нажмите на него</span>
+          </div>
+          <button
+            type="button"
+            class="flex shrink-0 flex-col items-center gap-0.5 rounded-2xl p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-expanded="robotTalk"
+            :data-mood="mood"
+            data-testid="ak-robot"
+            @click="robotTalk = !robotTalk"
+          >
+            <span class="block h-20 w-[76px] sm:h-24 sm:w-[90px]"><AdminAkRobot :mood="mood" /></span>
+            <span class="rounded-full bg-background px-2 py-0.5 text-[11px] font-medium" data-testid="ak-robot-mood">{{ MOOD_LABEL[mood] }}</span>
+          </button>
+        </div>
+        <div v-if="robotTalk" class="relative rounded-2xl bg-background p-3 text-sm shadow-sm" data-testid="ak-robot-say">
+          <span class="absolute -top-2 right-10 h-4 w-4 rotate-45 bg-background" aria-hidden="true" />
+          <p v-for="(l, i) in robotLines" :key="i" class="relative text-pretty" :class="i === 0 ? 'font-medium' : 'text-muted-foreground'" data-testid="ak-robot-line">
+            {{ l }}
+          </p>
+          <NuxtLink v-if="mood === 'wait'" to="/admin/ai-drafts" class="relative mt-1 inline-block text-[13px] text-primary hover:underline">
+            Открыть «На одобрение»
+          </NuxtLink>
+          <NuxtLink v-else-if="mood === 'sleep' && robotState.aiKey === false" to="/admin/ai" class="relative mt-1 inline-block text-[13px] text-primary hover:underline" data-testid="ak-robot-key">
+            Открыть «Модели ИИ»
+          </NuxtLink>
         </div>
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           <button

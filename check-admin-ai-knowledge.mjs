@@ -245,6 +245,8 @@ const stub = http.createServer(async (req, res) => {
   if (url.pathname === `/merchantapi/reports/v1/accounts/${MC_ACCOUNT}/reports:search` && req.method === 'POST') {
     const body = JSON.parse(raw || '{}')
     stubLog.merchant.push(body.query)
+    // Налив не мгновенный — робот успевает «пить»
+    await new Promise(r => setTimeout(r, 700))
     if (!stubState.mcAccess)
       return send(403, { error: { code: 403, message: 'The caller does not have access to the accounts: [5757081769]', status: 'PERMISSION_DENIED' } })
     if (/FROM product_performance_view WHERE date BETWEEN '\d{4}-\d\d-\d\d' AND '\d{4}-\d\d-\d\d'$/.test(body.query)) {
@@ -483,6 +485,14 @@ async function main() {
         await ourDot.first().click()
         check((await textOf(page.locator('[data-testid=ak-dot-line]'))).includes('на сайте, день 10 из 33; итог '), `точка нажата — что за текст и когда итог: «${await textOf(page.locator('[data-testid=ak-dot-line]'))}»`)
 
+        // Робот (7.12.2026): ключа ИИ ещё нет — спит и зовёт на «Модели ИИ»; облачко — что знает
+        check(panel.flow.aiKey === false && await page.locator('[data-testid=ak-robot]').getAttribute('data-mood') === 'sleep' && await textOf(page.locator('[data-testid=ak-robot-mood]')) === 'спит', `робот без ключа ИИ — спит: ${await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')}`)
+        await page.locator('[data-testid=ak-robot]').click()
+        const said = await page.locator('[data-testid=ak-robot-line]').allTextContents()
+        check(said[0]?.includes('нет ключа ИИ') && said[1]?.trim().startsWith('Я знаю 8 запросов из Google') && said[2]?.trim().startsWith(`Сегодня написал ${panel.flow.today} из 5`) && await page.locator('[data-testid=ak-robot-key][href="/admin/ai"]').count() === 1, `облачко робота: ${JSON.stringify(said)}`)
+        await page.locator('[data-testid=ak-robot]').click()
+        check(await page.locator('[data-testid=ak-robot-say]').count() === 0, 'второе нажатие — облачко закрыто')
+
         await page.locator('[data-testid=ak-can-gsc]').click()
         check(await textOf(page.locator('[data-testid=ak-source-gsc-line]')) === `8 запросов по 7 страницам за ${dm(start)} — ${dm(end)}`, `канистра нажата — откуда запросы: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
         check(await page.locator('[data-testid=ak-can-pour]').isVisible(), 'в канистре — кнопка «Налить свежее»')
@@ -518,21 +528,23 @@ async function main() {
       const perfQuery = stubLog.merchant.find(qy => qy.includes('product_performance_view')) ?? ''
       const mcEnd = day(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), -2)
       check(perfQuery.endsWith(`BETWEEN '${day(mcEnd, -90)}' AND '${mcEnd}'`), `окно Merchant — 91 день по позавчера: «${perfQuery}»`)
-      check(psql(`SELECT string_agg(impressions || '/' || clicks || '/' || coalesce(status, '-'), ',' ORDER BY impressions DESC) FROM public.ai_merchant_products;`) === '400/1/ELIGIBLE,50/2/NOT_ELIGIBLE_OR_DISAPPROVED', 'в базе — товар × показы, клики, статус')
+      check(psql(`SELECT string_agg(impressions || '/' || clicks || '/' || coalesce(status, '-'), ',' ORDER BY impressions DESC) FROM public.ai_merchant_products WHERE refresh_id = (SELECT max(id) FROM public.ai_merchant_refreshes);`) === '400/1/ELIGIBLE,50/2/NOT_ELIGIBLE_OR_DISAPPROVED', 'в базе — товар × показы, клики, статус')
       check(await textOf(page.locator('[data-testid=ak-can-merchant-value]')) === '2 товара' && (await textOf(page.locator('[data-testid=ak-can-merchant-note]'))).startsWith('налито ') && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '100', `канистра Merchant — полная, «2 товара», когда налито: «${await textOf(page.locator('[data-testid=ak-can-merchant-note]'))}»`)
       check(await textOf(page.locator('[data-testid=ak-shelf-shopping-count]')) === '2', 'полка «Товары в «Покупках»» — 2')
       await page.locator('[data-testid=ak-can-merchant]').click()
       check(await textOf(page.locator('[data-testid=ak-merchant-line]')) === `450 показов и 3 клика в «Покупках» за ${dm(day(mcEnd, -90))} — ${dm(mcEnd)}; не допущено к показу — 1`, `канистра нажата — что налито: «${await textOf(page.locator('[data-testid=ak-merchant-line]'))}»`)
       const calls = stubLog.merchant.length
+      const pours = Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`))
       await page.locator('[data-testid=ak-merchant-pour]').click()
+      check(await page.waitForFunction(() => document.querySelector('[data-testid=ak-robot]')?.getAttribute('data-mood') === 'drink', null, { timeout: 5000 }).then(() => true, () => false), 'наливают — робот пьёт')
       await toast('Налито из Merchant Center').waitFor({ timeout: 30000 })
-      check(stubLog.merchant.length === calls + 2 && psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`) === '2', 'кнопка — второй налив, отдельной строкой')
+      check(stubLog.merchant.length === calls + 2 && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, 'кнопка — ещё один налив, отдельной строкой')
       stubState.mcAccess = false
       await toastsGone()
       await page.locator('[data-testid=ak-merchant-pour]').click()
       await toast('Не налилось').waitFor({ timeout: 30000 })
       const deny = sp(await page.locator('[data-sonner-toast]').filter({ hasText: 'Не налилось' }).locator('[data-description]').textContent())
-      check(deny.includes('нет доступа к Merchant Center') && deny.includes('Люди и доступ') && psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`) === '2', `Google не пускает — что сделать, канистра прежняя: «${deny}»`)
+      check(deny.includes('нет доступа к Merchant Center') && deny.includes('Люди и доступ') && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, `Google не пускает — что сделать, канистра прежняя: «${deny}»`)
       stubState.mcAccess = true
       // Отказ — нарочно
       failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '400 /api/admin/ai-knowledge/merchant'))
@@ -731,6 +743,27 @@ async function main() {
     check(leftToast === 'Агент проверил 1 запросМусора не нашёл', `открыли с ключом — непроверенные дочищены сами: «${leftToast}»`)
     check(aiLog.calls.length === 1 && aiLog.calls[0].model === 'claude-haiku-5-5' && aiLog.calls[0].format === 'json_schema' && aiLog.calls[0].system.startsWith('Ты помогаешь детскому магазину') && aiLog.calls[0].list.join() === 'игрушки алматы', `модель — Haiku по умолчанию, со схемой; ей — только то, что без неё не решить: ${JSON.stringify(aiLog.calls)}`)
     await page.locator('[data-testid=ak-agent-checked]').filter({ hasText: 'проверены' }).waitFor({ timeout: 20000 })
+    // Робот с ключом: свежий итог «поднял» — радуется; без него — готов писать
+    if (psql(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'ai_agent_drafts' AND column_name = 'result_at';`) === '1') {
+      const better = psql(`INSERT INTO public.ai_agent_drafts (page_kind, product_id, page, status, before, after, impressions, position, model, decided_at, result, result_verdict, result_at)
+        VALUES ('product', :'p', '/catalog/products/robot', 'approved', '{}', '{"description": "<p>Поднял</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', now() - interval '40 days', '{}', 'better', now() - interval '1 day') RETURNING id;`, { p: ids.product }).split('\n')[0]
+      try {
+        await page.reload({ waitUntil: 'networkidle' })
+        await page.locator('[data-testid=ak-robot]').waitFor({ timeout: 20000 })
+        check(await page.locator('[data-testid=ak-robot]').getAttribute('data-mood') === 'happy', `ключ есть, итог «поднял» вчера — робот радуется: ${await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')}`)
+        await page.locator('[data-testid=ak-robot]').click()
+        check((await textOf(page.locator('[data-testid=ak-robot-line]').first())).startsWith('Ура!') && (await page.locator('[data-testid=ak-robot-line]').nth(1).textContent()).includes('1 образец'), 'радуется — «Ура!», образец в счёте')
+        if (SHOTS)
+          await page.locator('[data-testid=ak-store]').screenshot({ path: `${SHOTS}/ak-robot-1366.png` })
+      }
+      finally {
+        psql(`DELETE FROM public.ai_agent_drafts WHERE id = :'id';`, { id: better })
+      }
+      await page.reload({ waitUntil: 'networkidle' })
+      await page.locator('[data-testid=ak-robot]').waitFor({ timeout: 20000 })
+      const m = await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')
+      check(m === 'ready' || m === 'clean', `итога нет, черновиков нет — робот готов писать: ${m}`)
+    }
     // Новое обновление — в нём мусор
     stubState.rows = ROWS_3
     await toastsGone()

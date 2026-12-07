@@ -347,7 +347,7 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
       </p>
 
       <!-- Как это работает: канистры, склад, дорога (7.12.2026); заменила «Откуда знания» -->
-      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
+      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" :cleaning="cleaning" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <!-- Что ИИ знает -->
