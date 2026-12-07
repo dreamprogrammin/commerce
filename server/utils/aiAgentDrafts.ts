@@ -589,7 +589,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
  */
 export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<AkFlow | null> {
   const read = (columns: string) => db.from('ai_agent_drafts').select(columns).in('status', ['pending', 'approved']).order('id')
-  let res = await read('id, page_kind, product_id, category_id, page, status, decided_at, result_verdict')
+  let res = await read('id, page_kind, product_id, category_id, page, status, decided_at, result_verdict, result_at')
   let resultsInstalled = true
   if (resultsNotInstalled(res.error)) {
     resultsInstalled = false
@@ -599,7 +599,7 @@ export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<A
     return null
   if (res.error)
     fail(res.error)
-  const rows = (res.data ?? []) as unknown as (DraftRow & { result_verdict?: AkFlowRow['result_verdict'] })[]
+  const rows = (res.data ?? []) as unknown as (DraftRow & { result_verdict?: AkFlowRow['result_verdict'], result_at?: string | null })[]
   // Имена нужны только точкам в пути: итог уже есть — имя не читаем
   const name = await names(db, rows.filter(r => r.status === 'pending' || !r.result_verdict))
   return akFlow(rows.map(r => ({
@@ -608,7 +608,8 @@ export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<A
     name: name.get((r.page_kind === 'product' ? r.product_id : r.category_id) ?? '') ?? r.page,
     decided_at: r.decided_at,
     result_verdict: r.result_verdict ?? null,
-  })), { today: await todayCount(db, now), perDay: DRAFTS_PER_DAY, resultsInstalled }, now)
+    result_at: r.result_at ?? null,
+  })), { today: await todayCount(db, now), perDay: DRAFTS_PER_DAY, resultsInstalled, aiKey: await anthropicKey(db) }, now)
 }
 
 /** Есть ли ключ Anthropic: агент пишет только Claude */
