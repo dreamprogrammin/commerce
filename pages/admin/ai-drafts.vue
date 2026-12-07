@@ -5,6 +5,7 @@ import { toast } from 'vue-sonner'
 import { useAgentDrafts } from '@/composables/admin/useAgentDrafts'
 import { adminFetch } from '@/utils/adminFetch'
 import { DRAFT_FIELD_LABEL } from '@/utils/aiAgentDrafts'
+import { VERDICT_LABEL } from '@/utils/aiAgentResults'
 import { plural } from '@/utils/restockOrder'
 
 /*
@@ -99,6 +100,19 @@ async function approveAll() {
 }
 
 const showRecent = ref(false)
+
+// ---------- шаг 3: результат через 4 недели ----------
+
+const VERDICT_CLASS: Record<string, string> = {
+  'better': 'bg-emerald-50 text-emerald-800',
+  'same': 'bg-muted text-muted-foreground',
+  'worse': 'bg-red-50 text-red-800',
+  'no-data': 'bg-muted text-muted-foreground',
+}
+const place = (p: number | null) => (p === null ? '—' : p.toLocaleString('ru-RU', { maximumFractionDigits: 1 }))
+/** «×1,3» — во сколько раз изменились клики сайта: сезон */
+const siteRatio = (b: number, a: number) => (b > 0 ? `×${(a / b).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}` : '—')
+const dayOnly = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${ymd}T00:00:00Z`))
 </script>
 
 <template>
@@ -253,6 +267,35 @@ const showRecent = ref(false)
         </div>
         <span class="text-xs text-muted-foreground">Написан {{ when(d.createdAt) }} · {{ usd(d.costUsd) }}</span>
       </article>
+
+      <!-- Шаг 3: результат через 4 недели -->
+      <section v-if="state.results && (state.results.checked.length || state.results.waiting)" class="flex flex-col gap-2 p-5" :class="CARD" data-testid="ad-results">
+        <h2 class="text-base font-semibold">
+          Результат через 4 недели
+        </h2>
+        <p class="text-xs text-muted-foreground">
+          Место и клики страницы в Google за 28 дней до одобрения и 28 дней после. Тексты, которые подняли страницу, агент берёт образцами для новых; не помогшие — страница снова в очереди.
+        </p>
+        <p v-if="state.results.waiting" class="text-sm" data-testid="ad-results-waiting">
+          Ждут проверки: {{ num(state.results.waiting) }}<template v-if="state.results.nextDay">
+            · ближайшая — {{ dayOnly(state.results.nextDay) }}
+          </template>
+        </p>
+        <p v-if="!state.results.key && state.results.waiting" class="text-sm text-amber-800" data-testid="ad-results-nokey">
+          Нет ключа Search Console — проверять нечем. Ключ задаётся в карточке «Сайт в Google» на «Умном закупе».
+        </p>
+        <ul v-if="state.results.checked.length" class="flex flex-col divide-y">
+          <li v-for="r in state.results.checked" :key="r.draftId" class="flex flex-col gap-1 py-2 text-sm" data-testid="ad-result">
+            <div class="flex flex-wrap items-baseline gap-x-2">
+              <span class="min-w-0 flex-[1_1_12rem] break-words">{{ r.name }}</span>
+              <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="VERDICT_CLASS[r.verdict]" data-testid="ad-result-verdict">{{ VERDICT_LABEL[r.verdict] }}</span>
+            </div>
+            <span class="text-xs text-muted-foreground tabular-nums" data-testid="ad-result-line">
+              место {{ place(r.result.before.position) }} → {{ place(r.result.after.position) }} · клики {{ num(r.result.before.clicks) }} → {{ num(r.result.after.clicks) }} · показы {{ num(r.result.before.impressions) }} → {{ num(r.result.after.impressions) }} · клики сайта {{ siteRatio(r.result.site.before.clicks, r.result.site.after.clicks) }}
+            </span>
+          </li>
+        </ul>
+      </section>
 
       <!-- Решённые -->
       <section v-if="state.recent.length" class="flex flex-col gap-2 p-5" :class="CARD" data-testid="ad-recent">
