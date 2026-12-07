@@ -1,5 +1,6 @@
 import type { AkCleanupState } from './aiKnowledgeCleanup'
 import type { AkFlow } from './aiKnowledgeFlow'
+import type { AkMerchantInfo } from './aiMerchant'
 import type { OfferDemandTopic } from './offerDemand'
 import type { ScApiRow, ScPageKind } from './searchConsole'
 import { topicMatches } from './offerDemand'
@@ -398,6 +399,10 @@ export type AkPanel
       cleanup?: AkCleanupState | null
       /** Схема «Как это работает»: тексты агента в пути (7.12.2026); null — миграции черновиков нет */
       flow?: AkFlow | null
+      /** Канистра Merchant Center (7.12.2026): последний налив; null — не наливали; 'not-installed' — миграции 20261207140000 нет */
+      merchant?: AkMerchantInfo | null | 'not-installed'
+      /** Налив старше суток или его нет, а ключ есть — страница нальёт сама */
+      merchantStale?: boolean
     }
 
 export const AK_SCOPE_LABEL: Record<AkScope, string> = { category: 'Разделы', brand: 'Бренды', product: 'Товары' }

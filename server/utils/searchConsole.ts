@@ -36,6 +36,10 @@ function tokenUrl() {
   const stub = stubBase()
   return stub ? `${stub}/token` : TOKEN_URL
 }
+/** Заглушка Google для стражей — общая: токен, Search Console, Merchant API */
+export function googleStubBase(): string | null {
+  return stubBase()
+}
 function apiBase() {
   const stub = stubBase()
   return stub ? `${stub}/webmasters/v3` : API
@@ -68,14 +72,18 @@ function b64url(input: string | Buffer) {
 
 const tokens = new Map<string, { value: string, expires: number }>()
 
-/** Токен доступа на час; Google не принял ключ — ScAccessError */
-export async function searchConsoleToken(key: ScKeyFile): Promise<string> {
-  const cached = tokens.get(key.email)
+/**
+ * Токен доступа на час; Google не принял ключ — ScAccessError. scope — для
+ * Merchant Center тот же ключ с другим доступом (7.12.2026), токены раздельно.
+ */
+export async function searchConsoleToken(key: ScKeyFile, scope = SCOPE): Promise<string> {
+  const cacheKey = `${key.email} ${scope}`
+  const cached = tokens.get(cacheKey)
   if (cached && cached.expires > Date.now() + 60_000)
     return cached.value
   const now = Math.floor(Date.now() / 1000)
   const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
-  const claims = b64url(JSON.stringify({ iss: key.email, scope: SCOPE, aud: TOKEN_URL, iat: now, exp: now + 3600 }))
+  const claims = b64url(JSON.stringify({ iss: key.email, scope, aud: TOKEN_URL, iat: now, exp: now + 3600 }))
   let signature: string
   try {
     signature = b64url(crypto.createSign('RSA-SHA256').update(`${head}.${claims}`).sign(key.privateKey))
@@ -102,7 +110,7 @@ export async function searchConsoleToken(key: ScKeyFile): Promise<string> {
       throw new ScAccessError(`Google не принял ключ (${body?.error_description || body?.error || res.status}): он удалён или отозван — скачайте новый`)
     throw new Error(`Google ответил ${res.status} на вход по ключу`)
   }
-  tokens.set(key.email, { value: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 })
+  tokens.set(cacheKey, { value: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 })
   return body.access_token
 }
 
@@ -126,7 +134,7 @@ async function google<T>(key: ScKeyFile, path: string, body?: unknown): Promise<
     return json
   const message = json?.error?.message ?? ''
   if (res.status === 401)
-    tokens.delete(key.email)
+    tokens.delete(`${key.email} ${SCOPE}`)
   if (res.status === 403 && (/has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(message) || json?.error?.details?.some(d => d.reason === 'SERVICE_DISABLED')))
     throw new ScAccessError('В проекте Google Cloud этого ключа выключен Search Console API: console.cloud.google.com → APIs & Services → Library → «Google Search Console API» → Enable')
   if (res.status === 403)
