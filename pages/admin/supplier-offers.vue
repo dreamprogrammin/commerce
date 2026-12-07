@@ -917,6 +917,12 @@ async function downloadOrder() {
                       </div>
                       <span v-if="topicOf(o)!.volume != null" class="text-muted-foreground" data-testid="offer-demand-volume">{{ formatVolume(topicOf(o)!.volume!) }} поисков в месяц{{ topicBelow(o) ? ' по теме' : '' }}</span>
                       <span v-else class="text-muted-foreground">цифр спроса ещё нет</span>
+                      <!-- Шаг 5 агента (7.12.2026): показы сайта в Google по запросам темы — Search Console, за 3 месяца -->
+                      <span v-if="topicOf(o)!.site" class="break-words text-muted-foreground" data-testid="offer-demand-site">
+                        Google показал сайт {{ formatVolume(topicOf(o)!.site!.impressions) }} {{ plural(topicOf(o)!.site!.impressions, 'раз', 'раза', 'раз') }} за 3 месяца<template v-if="topicOf(o)!.site!.top">
+                          · «{{ topicOf(o)!.site!.top }}»
+                        </template>
+                      </span>
                       <span :class="topicOf(o)!.ourTotal ? 'text-muted-foreground' : 'font-semibold text-red-700'" data-testid="offer-demand-ours">
                         {{ topicOf(o)!.ourTotal ? `На сайте ${topicOf(o)!.ourTotal}, в наличии ${topicOf(o)!.ourInStock}` : 'На сайте такого нет' }}{{ topicOf(o)!.seasonSoon ? ' · скоро сезон' : '' }}
                       </span>
