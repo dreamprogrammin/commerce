@@ -1,4 +1,5 @@
 import type { AkCleanupState } from './aiKnowledgeCleanup'
+import type { AkFlow } from './aiKnowledgeFlow'
 import type { OfferDemandTopic } from './offerDemand'
 import type { ScApiRow, ScPageKind } from './searchConsole'
 import { topicMatches } from './offerDemand'
@@ -395,6 +396,8 @@ export type AkPanel
       demand: { phrases: number, withVolume: number }
       /** Чистка запросов агентом (4.12.2026); null — миграции 20261204120000 нет */
       cleanup?: AkCleanupState | null
+      /** Схема «Как это работает»: тексты агента в пути (7.12.2026); null — миграции черновиков нет */
+      flow?: AkFlow | null
     }
 
 export const AK_SCOPE_LABEL: Record<AkScope, string> = { category: 'Разделы', brand: 'Бренды', product: 'Товары' }

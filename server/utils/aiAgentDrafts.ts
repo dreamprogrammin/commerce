@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
 import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, ProductTopic, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
+import type { AkFlow, AkFlowRow } from '~/utils/aiKnowledgeFlow'
 import { randomUUID } from 'node:crypto'
 import {
   agentDayStart,
@@ -20,6 +21,7 @@ import {
 } from '~/utils/aiAgentDrafts'
 import { aiRequestUsd } from '~/utils/aiCost'
 import { AGENT_BUDGET_USD, agentFailureText } from '~/utils/aiKnowledgeCleanup'
+import { akFlow } from '~/utils/aiKnowledgeFlow'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
 import { agentExamplesBlock, agentResultsState, resultsNotInstalled, runAgentResults } from './aiAgentResults'
 import { aiKnowledgeForWriter } from './aiKnowledge'
@@ -573,6 +575,35 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     log: ((log.data ?? []) as { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, cost_usd: number | string }[])
       .map(l => ({ at: l.at, task: l.task, status: l.status, summary: l.summary, costUsd: Number(l.cost_usd) })),
   }
+}
+
+/**
+ * Схема «Как это работает» на «Прокачать ИИ» (7.12.2026): где сейчас тексты
+ * агента. Без проверки итогов и очереди — только чтение: страница знаний
+ * открывается часто, а пересчёт очереди тяжёлый. null — черновиков ещё нет (миграция).
+ */
+export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<AkFlow | null> {
+  const read = (columns: string) => db.from('ai_agent_drafts').select(columns).in('status', ['pending', 'approved']).order('id')
+  let res = await read('id, page_kind, product_id, category_id, page, status, decided_at, result_verdict')
+  let resultsInstalled = true
+  if (resultsNotInstalled(res.error)) {
+    resultsInstalled = false
+    res = await read('id, page_kind, product_id, category_id, page, status, decided_at')
+  }
+  if (draftsNotInstalled(res.error))
+    return null
+  if (res.error)
+    fail(res.error)
+  const rows = (res.data ?? []) as unknown as (DraftRow & { result_verdict?: AkFlowRow['result_verdict'] })[]
+  // Имена нужны только точкам в пути: итог уже есть — имя не читаем
+  const name = await names(db, rows.filter(r => r.status === 'pending' || !r.result_verdict))
+  return akFlow(rows.map(r => ({
+    id: Number(r.id),
+    status: r.status as AkFlowRow['status'],
+    name: name.get((r.page_kind === 'product' ? r.product_id : r.category_id) ?? '') ?? r.page,
+    decided_at: r.decided_at,
+    result_verdict: r.result_verdict ?? null,
+  })), { today: await todayCount(db, now), perDay: DRAFTS_PER_DAY, resultsInstalled }, now)
 }
 
 /** Есть ли ключ Anthropic: агент пишет только Claude */
