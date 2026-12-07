@@ -132,6 +132,8 @@ function serviceKey(email) {
 }
 const GOOD = serviceKey('uhti-ak@proba-123456.iam.gserviceaccount.com')
 const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly'
+const MC_SCOPE = 'https://www.googleapis.com/auth/content'
+const MC_ACCOUNT = '5757081769'
 const SITE = 'sc-domain:uhti.kz'
 const PAGE_ROWS = 25_000
 
@@ -209,8 +211,10 @@ const aiStub = http.createServer(async (req, res) => {
   send(200, { id: `msg_${aiLog.calls.length}`, type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify({ flags }) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1_000_000, output_tokens: 100_000 } })
 })
 
-const stubState = { access: true, rows: ROWS_1, failQueries: false }
-const stubLog = { queries: [] }
+const ids = {}
+let mcInstalled = false
+const stubState = { access: true, rows: ROWS_1, failQueries: false, mcAccess: true }
+const stubLog = { queries: [], merchant: [] }
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -231,12 +235,34 @@ const stub = http.createServer(async (req, res) => {
     }
     catch {}
     const valid = claims.iss === GOOD.email && crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), GOOD.publicKey, Buffer.from(s ?? '', 'base64url'))
-    if (!valid || claims.scope !== SCOPE)
+    if (!valid || ![SCOPE, MC_SCOPE].includes(claims.scope))
       return send(400, { error: 'invalid_grant', error_description: 'Invalid JWT Signature.' })
     return send(200, { access_token: `tok-${claims.iss}`, expires_in: 3600, token_type: 'Bearer' })
   }
   if (req.headers.authorization !== `Bearer tok-${GOOD.email}`)
     return send(401, { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } })
+  // Merchant API (7.12.2026): отчёты MerchantQL — показы «Покупок» и статусы товаров
+  if (url.pathname === `/merchantapi/reports/v1/accounts/${MC_ACCOUNT}/reports:search` && req.method === 'POST') {
+    const body = JSON.parse(raw || '{}')
+    stubLog.merchant.push(body.query)
+    if (!stubState.mcAccess)
+      return send(403, { error: { code: 403, message: 'The caller does not have access to the accounts: [5757081769]', status: 'PERMISSION_DENIED' } })
+    if (/FROM product_performance_view WHERE date BETWEEN '\d{4}-\d\d-\d\d' AND '\d{4}-\d\d-\d\d'$/.test(body.query)) {
+      return send(200, { results: [
+        { productPerformanceView: { offerId: ids.product, impressions: '300', clicks: '1' } },
+        { productPerformanceView: { offerId: ids.product, impressions: '100', clicks: '0' } },
+        { productPerformanceView: { offerId: ids.keycap, impressions: '50', clicks: '2' } },
+        { productPerformanceView: { offerId: 'sku-chuzhoy', impressions: '999', clicks: '9' } },
+      ] })
+    }
+    if (body.query?.endsWith('FROM product_view')) {
+      return send(200, { results: [
+        { productView: { id: `online~ru~KZ~${ids.product}`, offerId: ids.product, aggregatedReportingContextStatus: 'ELIGIBLE' } },
+        { productView: { id: `online~ru~KZ~${ids.keycap}`, offerId: ids.keycap, aggregatedReportingContextStatus: 'NOT_ELIGIBLE_OR_DISAPPROVED' } },
+      ] })
+    }
+    return send(400, { error: { code: 400, message: `unexpected query: ${body.query}` } })
+  }
   if (url.pathname === '/webmasters/v3/sites' && req.method === 'GET')
     return send(200, { siteEntry: stubState.access ? [{ siteUrl: SITE, permissionLevel: 'siteRestrictedUser' }] : [] })
   if (url.pathname === `/webmasters/v3/sites/${encodeURIComponent(SITE)}/searchAnalytics/query` && req.method === 'POST') {
@@ -280,7 +306,6 @@ const errors = []
 const failedResponses = []
 const apiBodies = []
 let started = false
-const ids = {}
 
 async function main() {
   await new Promise(r => stub.listen(8792, '127.0.0.1', r))
@@ -297,6 +322,9 @@ async function main() {
   if (psql(`SELECT (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'supplier_vision_model')) + (SELECT count(*) FROM public.ai_usage_daily);`) !== '0')
     throw new Error('На локальной базе уже есть журнал агента, ключ ИИ или его настройки — страж их не трогает')
   started = true
+  mcInstalled = psql(`SELECT to_regclass('public.ai_merchant_refreshes') IS NOT NULL;`) === 't'
+  if (mcInstalled)
+    psql(`DELETE FROM public.ai_merchant_refreshes WHERE true;`)
 
   ids.root = psql(`INSERT INTO public.categories (name, slug, href) VALUES (:'n', :'s', :'h') RETURNING id;`, { n: ROOT_NAME, s: ROOT, h: `/catalog/${ROOT}` }).split('\n')[0]
   ids.child = psql(`INSERT INTO public.categories (name, slug, href, parent_id) VALUES (:'n', :'s', :'h', :'p') RETURNING id;`, { n: CHILD_NAME, s: CHILD, h: `/catalog/${ROOT}/${CHILD}`, p: ids.root }).split('\n')[0]
@@ -408,6 +436,11 @@ async function main() {
     check(await page.locator('[data-testid=ak-no-key] a[href="/admin/purchasing"]').count() === 1, 'без ключа — ссылка на «Умный закуп», где его задать')
     check(await page.locator('[data-testid=ak-refresh]').isDisabled(), 'без ключа «Обновить» не нажать')
     check(stubLog.queries.length === 0, 'без ключа к Google не ходили')
+    if (mcInstalled) {
+      check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'нет ключа' && stubLog.merchant.length === 0, `без ключа канистра Merchant — «нет ключа», к Merchant не ходили: «${await textOf(page.locator('[data-testid=ak-can-merchant-note]'))}»`)
+      const mcNoKey = await api('/api/admin/ai-knowledge/merchant', adminToken, {})
+      check(mcNoKey.status === 409 && (mcNoKey.json?.message ?? '').includes('тем же ключом'), `налить Merchant без ключа — 409 «${mcNoKey.json?.message}»`)
+    }
 
     // 5) ключ — через карточку «Сайт в Google»; открытие раздела обновляет знания само
     const key = await api('/api/admin/search-console/key', adminToken, { file: GOOD.file })
@@ -438,7 +471,8 @@ async function main() {
         check(panel?.flow && panel.flow.pending === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'pending';`)) && panel.flow.approved === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'approved';`)), `в ответе — тексты в пути, как в базе: ${JSON.stringify(panel?.flow && { pending: panel.flow.pending, approved: panel.flow.approved, waiting: panel.flow.waiting })}`)
         check(await textOf(page.locator('[data-testid=ak-can-gsc-value]')) === '8 запросов' && (await textOf(page.locator('[data-testid=ak-can-gsc-note]'))).startsWith('налито '), `канистра Search Console — сколько налито и когда: «${await textOf(page.locator('[data-testid=ak-can-gsc-value]'))}», «${await textOf(page.locator('[data-testid=ak-can-gsc-note]'))}»`)
         check(await page.locator('[data-testid=ak-can-gsc-level]').getAttribute('data-level') === '100', 'только что налили — канистра полная')
-        check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'подключим следующим шагом' && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '0', 'Merchant Center — пустая, «подключим следующим шагом»')
+        if (!mcInstalled)
+          check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'нужна миграция' && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '0', 'Merchant Center без миграции — пустая, «нужна миграция»')
         const dfsValue = await textOf(page.locator('[data-testid=ak-can-dfs-value]'))
         check(panel.demand.withVolume ? dfsValue.startsWith(panel.demand.withVolume.toLocaleString('ru-RU')) : (dfsValue === '—' && await textOf(page.locator('[data-testid=ak-can-dfs-note]')) === 'не оплачено — цифр нет'), `DataForSEO — по цифрам «Спроса» (${panel.demand.withVolume} с числом): «${dfsValue}»`)
         const shelf = async id => textOf(page.locator(`[data-testid=ak-shelf-${id}-count]`))
@@ -455,13 +489,13 @@ async function main() {
         await page.locator('[data-testid=ak-shelf-rules]').click()
         check(await page.locator('[data-testid=ak-can-detail]').count() === 0 && (await textOf(page.locator('[data-testid=ak-shelf-detail]'))).includes('Пишете только вы'), 'полка нажата — пояснение полки вместо канистры')
         await page.locator('[data-testid=ak-shelf-go]').click()
-        await page.waitForFunction(() => {
+        const scrolled = await page.waitForFunction(() => {
           // К верху — если страница позволяет; короткая — прокручена до конца, раздел целиком виден под шапкой (64 px)
           const t = document.getElementById('ak-rules')?.getBoundingClientRect().top
           const atEnd = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight
           return t !== undefined && t >= 64 && (t < 200 || (atEnd && t < innerHeight - 100))
         }, null, { timeout: 5000 }).then(() => true, () => false)
-          .then(async ok => check(ok, `«Показать ниже» — прокрутка к «Правилам», шапка не закрывает: top ${await page.evaluate(() => [Math.round(document.getElementById('ak-rules')?.getBoundingClientRect().top), scrollY, innerHeight, document.documentElement.scrollHeight].join(' / '))}`))
+        check(scrolled, `«Показать ниже» — прокрутка к «Правилам», шапка не закрывает: top ${await page.evaluate(() => [Math.round(document.getElementById('ak-rules')?.getBoundingClientRect().top), scrollY, innerHeight, document.documentElement.scrollHeight].join(' / '))}`)
         if (SHOTS)
           await page.locator('[data-testid=ak-flow]').screenshot({ path: `${SHOTS}/ak-flow-1366.png` })
         await page.locator('[data-testid=ak-flow-toggle]').click()
@@ -474,6 +508,38 @@ async function main() {
       finally {
         psql(`DELETE FROM public.ai_agent_drafts WHERE id = ANY(string_to_array(:'ids', ',')::bigint[]);`, { ids: flowSeed.join(',') })
       }
+    }
+
+    // 5б) канистра Merchant Center (7.12.2026): налилась сама при открытии, кнопкой — ещё раз, отказ Google — причина
+    if (mcInstalled) {
+      await page.waitForFunction(() => document.querySelector('[data-testid=ak-can-merchant-value]')?.textContent.includes('товар'), null, { timeout: 30000 })
+      const m1 = (await api('/api/admin/ai-knowledge', adminToken)).json?.merchant
+      check(m1?.products === 2 && m1.impressions === 450 && m1.clicks === 3 && m1.notEligible === 1, `налилось само при открытии: чужой товар мимо, показы сложены, недопущенный посчитан: ${JSON.stringify(m1 && { products: m1.products, impressions: m1.impressions, clicks: m1.clicks, notEligible: m1.notEligible })}`)
+      const perfQuery = stubLog.merchant.find(qy => qy.includes('product_performance_view')) ?? ''
+      const mcEnd = day(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), -2)
+      check(perfQuery.endsWith(`BETWEEN '${day(mcEnd, -90)}' AND '${mcEnd}'`), `окно Merchant — 91 день по позавчера: «${perfQuery}»`)
+      check(psql(`SELECT string_agg(impressions || '/' || clicks || '/' || coalesce(status, '-'), ',' ORDER BY impressions DESC) FROM public.ai_merchant_products;`) === '400/1/ELIGIBLE,50/2/NOT_ELIGIBLE_OR_DISAPPROVED', 'в базе — товар × показы, клики, статус')
+      check(await textOf(page.locator('[data-testid=ak-can-merchant-value]')) === '2 товара' && (await textOf(page.locator('[data-testid=ak-can-merchant-note]'))).startsWith('налито ') && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '100', `канистра Merchant — полная, «2 товара», когда налито: «${await textOf(page.locator('[data-testid=ak-can-merchant-note]'))}»`)
+      check(await textOf(page.locator('[data-testid=ak-shelf-shopping-count]')) === '2', 'полка «Товары в «Покупках»» — 2')
+      await page.locator('[data-testid=ak-can-merchant]').click()
+      check(await textOf(page.locator('[data-testid=ak-merchant-line]')) === `450 показов и 3 клика в «Покупках» за ${dm(day(mcEnd, -90))} — ${dm(mcEnd)}; не допущено к показу — 1`, `канистра нажата — что налито: «${await textOf(page.locator('[data-testid=ak-merchant-line]'))}»`)
+      const calls = stubLog.merchant.length
+      await page.locator('[data-testid=ak-merchant-pour]').click()
+      await toast('Налито из Merchant Center').waitFor({ timeout: 30000 })
+      check(stubLog.merchant.length === calls + 2 && psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`) === '2', 'кнопка — второй налив, отдельной строкой')
+      stubState.mcAccess = false
+      await toastsGone()
+      await page.locator('[data-testid=ak-merchant-pour]').click()
+      await toast('Не налилось').waitFor({ timeout: 30000 })
+      const deny = sp(await page.locator('[data-sonner-toast]').filter({ hasText: 'Не налилось' }).locator('[data-description]').textContent())
+      check(deny.includes('нет доступа к Merchant Center') && deny.includes('Люди и доступ') && psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`) === '2', `Google не пускает — что сделать, канистра прежняя: «${deny}»`)
+      stubState.mcAccess = true
+      // Отказ — нарочно
+      failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '400 /api/admin/ai-knowledge/merchant'))
+      await toastsGone()
+      if (SHOTS)
+        await page.locator('[data-testid=ak-flow]').screenshot({ path: `${SHOTS}/ak-merchant-1366.png` })
+      check((await api('/api/admin/ai-knowledge/merchant', buyerToken, {})).status === 403, 'налить Merchant покупателю — 403')
     }
 
     const dbRows = psql(`SELECT page || '|' || phrase || '|' || page_kind || '|' || coalesce(category_id::text, '-') || '|' || coalesce(brand_id::text, '-') || '|' || coalesce(product_id::text, '-') || '|' || impressions || '|' || clicks || '|' || coalesce(position::text, '-') FROM public.ai_knowledge_phrases ORDER BY page, phrase;`).split('\n')
@@ -756,6 +822,7 @@ finally {
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 DELETE FROM public.ai_knowledge_checks; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic');
+DO $$ BEGIN IF to_regclass('public.ai_merchant_refreshes') IS NOT NULL THEN DELETE FROM public.ai_merchant_refreshes WHERE true; END IF; END $$;
 DELETE FROM public.products WHERE slug IN (:'p', :'k');
 DELETE FROM public.brands WHERE slug = :'b';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: PRODUCT, k: KEYCAP, b: BRAND, c: CHILD, r: ROOT })

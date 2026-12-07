@@ -12,6 +12,7 @@
 import type { AgentResultsState } from './aiAgentResults'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
 import { akRulesBlock } from './aiKnowledge'
+import { mcLowCtr } from './aiMerchant'
 
 /** Черновиков в день — решение владельца 4.12.2026 */
 export const DRAFTS_PER_DAY = 5
@@ -67,6 +68,8 @@ export interface QueuePage {
   phrases: QueuePhrase[]
   /** Спрос темы в Google по Казахстану, поисков в месяц (шаг 4, 6.12.2026); null — неизвестен */
   demand: number | null
+  /** Показы и клики товара во вкладке «Покупки» (Merchant Center, 7.12.2026); null — нет данных */
+  shopping?: { impressions: number, clicks: number } | null
 }
 
 /**
@@ -75,9 +78,11 @@ export interface QueuePage {
  * страницы, которые не берём (ждут решения, одобрены меньше 4 недель назад,
  * отклонены; товары не в наличии); stops — «Не использовать»; demand — спрос
  * страницы (шаг 4, 6.12.2026): вперёд — с бо́льшим спросом, страницы без
- * цифры спроса — после них; при равном спросе — по показам.
+ * цифры спроса — после них; при равном спросе — по показам. shopping —
+ * показы и клики товаров в «Покупках» (7.12.2026): товары, которые Google
+ * показывает, а покупатель не нажимает (mcLowCtr), — первыми.
  */
-export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: ReadonlySet<string>, demand: ReadonlyMap<string, number | null> = new Map()): QueuePage[] {
+export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: ReadonlySet<string>, demand: ReadonlyMap<string, number | null> = new Map(), shopping: ReadonlyMap<string, { impressions: number, clicks: number }> = new Map()): QueuePage[] {
   const pages = new Map<string, QueuePage & { weighted: number }>()
   for (const r of rows) {
     const kind: DraftKind | null = r.page_kind === 'product' && r.product_id ? 'product' : r.page_kind === 'category' && r.category_id ? 'category' : null
@@ -90,7 +95,7 @@ export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: R
     const shows = Number(r.impressions) || 0
     let p = pages.get(key)
     if (!p) {
-      p = { kind, id, page: r.page, impressions: 0, position: 0, phrases: [], demand: demand.get(key) ?? null, weighted: 0 }
+      p = { kind, id, page: r.page, impressions: 0, position: 0, phrases: [], demand: demand.get(key) ?? null, shopping: shopping.get(key) ?? null, weighted: 0 }
       pages.set(key, p)
     }
     p.impressions += shows
@@ -106,7 +111,7 @@ export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: R
       phrases: mergePhrases(p.phrases).slice(0, DRAFT_PHRASES),
     }))
     .filter(p => p.position >= QUEUE_POS_MIN && p.position <= QUEUE_POS_MAX && p.impressions >= QUEUE_MIN_IMPRESSIONS && p.phrases.length > 0)
-    .sort((a, b) => (b.demand ?? -1) - (a.demand ?? -1) || b.impressions - a.impressions || a.page.localeCompare(b.page))
+    .sort((a, b) => Number(mcLowCtr(b.shopping)) - Number(mcLowCtr(a.shopping)) || (b.demand ?? -1) - (a.demand ?? -1) || b.impressions - a.impressions || a.page.localeCompare(b.page))
 }
 
 /** Тема «Спроса» товара и её поисков в месяц (null — числа нет) */

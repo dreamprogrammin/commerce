@@ -67,6 +67,41 @@ watch(ok, (v) => {
   }
 }, { immediate: true })
 
+// ---------- канистра Merchant Center (7.12.2026) ----------
+
+const merchantRefreshing = ref(false)
+async function refreshMerchant(manual = true) {
+  if (merchantRefreshing.value)
+    return
+  merchantRefreshing.value = true
+  try {
+    const r = await adminFetch<{ products: number, impressions: number, clicks: number, notEligible: number }>('/api/admin/ai-knowledge/merchant', { method: 'POST' })
+    if (manual) {
+      toast.success('Налито из Merchant Center', {
+        description: `${num(r.products)} ${plural(r.products, 'товар', 'товара', 'товаров')}: ${num(r.impressions)} ${plural(r.impressions, 'показ', 'показа', 'показов')}, ${num(r.clicks)} ${plural(r.clicks, 'клик', 'клика', 'кликов')} в «Покупках»`,
+      })
+    }
+    await refresh()
+  }
+  catch (err) {
+    // Сам при открытии — молча: причина видна в канистре по кнопке
+    if (manual)
+      toast.error('Не налилось', { description: errorText(err, 'Merchant Center не ответил') })
+  }
+  finally {
+    merchantRefreshing.value = false
+  }
+}
+
+// Старше суток или ещё не было, а ключ есть — налить самой, один раз за открытие
+let merchantTried = false
+watch(ok, (v) => {
+  if (v?.merchantStale && !merchantTried) {
+    merchantTried = true
+    refreshMerchant(false)
+  }
+}, { immediate: true })
+
 // ---------- агент: чистка запросов (4.12.2026) ----------
 // План владельца 4.12: новые запросы после обновления проходят правила и
 // дешёвую модель; мусор — сразу в «Не использовать» с пометкой, вернуть — кнопкой
@@ -312,7 +347,7 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
       </p>
 
       <!-- Как это работает: канистры, склад, дорога (7.12.2026); заменила «Откуда знания» -->
-      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" @refresh="refreshFromGoogle()" />
+      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <!-- Что ИИ знает -->

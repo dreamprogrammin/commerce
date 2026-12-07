@@ -26,6 +26,7 @@ import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/v
 import { agentExamplesBlock, agentResultsState, resultsNotInstalled, runAgentResults } from './aiAgentResults'
 import { aiKnowledgeForWriter } from './aiKnowledge'
 import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
+import { aiMerchantByProduct } from './aiMerchant'
 import { claudeFor } from './contentWriter'
 import { runRevalidation } from './runRevalidation'
 import { readFailure } from './supplierVision'
@@ -221,7 +222,11 @@ async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): P
     for (const [id, v] of categoryDemand(cats ?? [], inStock, demand.topics))
       pageDemand.set(pageKey('category', id), v)
   }
-  return agentQueue(phrases.rows, skip, knowledge.stops, pageDemand)
+  // Merchant Center (7.12.2026): показы и клики товаров в «Покупках» — «показывают, но не нажимают» первыми
+  const shopping = new Map<string, { impressions: number, clicks: number }>()
+  for (const [id, m] of await aiMerchantByProduct(db))
+    shopping.set(pageKey('product', id), m)
+  return agentQueue(phrases.rows, skip, knowledge.stops, pageDemand, shopping)
 }
 
 interface DraftHistoryRow { page_kind: DraftKind, product_id: string | null, category_id: string | null, status: DraftStatus, decided_at: string | null, result_verdict?: string | null, result_at?: string | null }

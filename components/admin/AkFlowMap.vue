@@ -15,8 +15,8 @@ import { plural } from '@/utils/restockOrder'
  */
 
 type Ok = Extract<AkPanel, { state: 'ok' }>
-const props = defineProps<{ panel: Ok, refreshing: boolean }>()
-const emit = defineEmits<{ refresh: [] }>()
+const props = defineProps<{ panel: Ok, refreshing: boolean, merchantRefreshing?: boolean }>()
+const emit = defineEmits<{ refresh: [], refreshMerchant: [] }>()
 
 const open = useLocalStorage('admin-ak-flow-open', true)
 const num = (n: number) => n.toLocaleString('ru-RU')
@@ -24,6 +24,7 @@ const dayMonth = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numer
 const when = (iso: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }).format(new Date(iso))
 
 const flow = computed(() => props.panel.flow ?? null)
+const merchantInfo = computed(() => props.panel.merchant && props.panel.merchant !== 'not-installed' ? props.panel.merchant : null)
 
 // ---------- канистры ----------
 
@@ -44,6 +45,11 @@ interface Can {
 const cans = computed<Can[]>(() => {
   const p = props.panel
   const r = p.refresh
+  const m = p.merchant
+  const mInfo = m && m !== 'not-installed' ? m : null
+  const merchantNote = m === 'not-installed' || m === undefined
+    ? 'нужна миграция'
+    : p.key !== 'ok' ? 'нет ключа' : mInfo ? `налито ${when(mInfo.at)}` : props.merchantRefreshing ? 'наливаю…' : 'ещё не наливали'
   const gscNote = p.key === 'no-key'
     ? 'нет ключа'
     : p.key === 'not-installed' ? 'нужна миграция ключа' : r ? `налито ${when(r.at)}` : 'ещё не наливали'
@@ -63,12 +69,12 @@ const cans = computed<Can[]>(() => {
       id: 'merchant',
       title: 'Merchant Center',
       what: 'Показы товаров во вкладке «Покупки»',
-      level: 0,
-      value: '—',
-      note: 'подключим следующим шагом',
+      level: akFreshLevel(mInfo?.at),
+      value: mInfo ? `${num(mInfo.products)} ${plural(mInfo.products, 'товар', 'товара', 'товаров')}` : '—',
+      note: merchantNote,
       tone: 'green',
-      off: true,
-      flowing: false,
+      off: !mInfo,
+      flowing: !!props.merchantRefreshing,
     },
     {
       id: 'dfs',
@@ -92,14 +98,14 @@ const pick = (id: Can['id'] | Shelf['id']) => picked.value = picked.value === id
 
 const CAN_TEXT: Record<Can['id'], string> = {
   gsc: 'Зеркало назад: что уже было. По каким словам люди видели наш сайт за 3 месяца, сколько раз Google показал страницу и на каком месте. Бесплатно. Наливается само, если старше суток, или кнопкой.',
-  merchant: 'Сколько раз Google показал каждый товар во вкладке «Покупки» и сколько кликнули, какие товары отклонены. Агент поставит в очередь первыми товары с показами, но без кликов. Подключим следующим шагом.',
+  merchant: 'Сколько раз Google показал каждый товар во вкладке «Покупки» и сколько кликнули, допущен ли товар к показу. Товары, которые Google показывает, а покупатели не нажимают (от 100 показов и кликов меньше 1 %), агент ставит в очередь первыми. Бесплатно, тем же ключом, что Search Console. Наливается само, если старше суток, или кнопкой.',
   dfs: 'Зеркало вперёд: сколько раз в месяц ищут фразу по всему Казахстану, у всех магазинов, — и то, чего у нас ещё нет. По этим цифрам агент выбирает, какую страницу улучшать первой. Платно; пока цифр нет, их заменяют показы Search Console.',
 }
 
 // ---------- склад ----------
 
 interface Shelf {
-  id: 'phrases' | 'demand' | 'rules' | 'stops' | 'approved' | 'examples'
+  id: 'phrases' | 'shopping' | 'demand' | 'rules' | 'stops' | 'approved' | 'examples'
   title: string
   count: number | null
   grows: boolean
@@ -113,6 +119,7 @@ const shelves = computed<Shelf[]>(() => {
   const f = flow.value
   return [
     { id: 'phrases', title: 'Запросы из Google', count: p.refresh?.phrases ?? 0, grows: false, text: 'Слова по каждой странице из Search Console. При каждом наливе заменяются целиком: ИИ видит только свежий налив.', anchor: 'ak-known' },
+    { id: 'shopping', title: 'Товары в «Покупках»', count: merchantInfo.value?.products ?? null, grows: true, text: 'Показы и клики каждого товара во вкладке Google «Покупки» из Merchant Center. Наливы копятся, ИИ берёт последний: товары с показами без кликов — первыми в очередь.' },
     { id: 'demand', title: 'Цифры спроса', count: p.demand.withVolume, grows: true, text: 'Поиски в месяц из DataForSEO. Копятся на «Спросе» и обновляются, только когда вы нажимаете «Узнать спрос».', to: '/admin/demand' },
     { id: 'rules', title: 'Ваши правила', count: p.rules.length, grows: true, text: 'Указания как копирайтеру: «Пиши „толокар“, а не „каталка“». ИИ получает их с каждым заданием. Пишете только вы.', anchor: 'ak-rules' },
     { id: 'stops', title: 'Не использовать', count: p.stops.length, grows: true, text: 'Мусор и чужие магазины: ваши запросы и те, что спрятал агент. ИИ их не видит. Ошибочно спрятанное возвращается кнопкой.', anchor: 'ak-stops' },
@@ -148,7 +155,7 @@ const steps = computed(() => {
   const v = f?.verdicts
   const checked = v ? v.better + v.same + v.worse + v['no-data'] : 0
   return [
-    { n: 1, title: 'Агент выбирает страницу', text: 'Где спрос большой, а место в Google плохое', badge: null, you: false },
+    { n: 1, title: 'Агент выбирает страницу', text: 'Где спрос большой, а место в Google плохое; первыми — товары, которые в «Покупках» показывают, но не нажимают', badge: null, you: false },
     { n: 2, title: 'Берёт со склада', text: 'Слова этой страницы, правила, образцы', badge: null, you: false },
     { n: 3, title: 'ИИ пишет черновик', text: 'Описание и SEO-заголовок', badge: f ? `сегодня ${f.today} из ${f.perDay}` : null, you: false },
     { n: 4, title: 'Вы одобряете', text: 'Только после этого текст попадает на сайт', badge: f ? (f.pending ? `ждут: ${num(f.pending)}` : 'никто не ждёт') : null, you: true },
@@ -229,6 +236,18 @@ const steps = computed(() => {
             {{ refreshing ? 'Наливаю…' : 'Налить свежее' }}
           </Button>
         </template>
+        <template v-if="pickedCan.id === 'merchant'">
+          <span v-if="merchantInfo" class="text-[13px] text-muted-foreground" data-testid="ak-merchant-line">
+            {{ num(merchantInfo.impressions) }} {{ plural(merchantInfo.impressions, 'показ', 'показа', 'показов') }} и {{ num(merchantInfo.clicks) }} {{ plural(merchantInfo.clicks, 'клик', 'клика', 'кликов') }} в «Покупках» за {{ dayMonth(merchantInfo.windowStart) }} — {{ dayMonth(merchantInfo.windowEnd) }}<template v-if="merchantInfo.notEligible">; не допущено к показу — {{ num(merchantInfo.notEligible) }}</template>
+          </span>
+          <span v-if="panel.merchant === 'not-installed'" class="text-[13px] text-amber-800" data-testid="ak-merchant-migration">
+            Нужна миграция 20261207140000 (CI «Миграции Supabase», APPLY)
+          </span>
+          <Button v-else-if="panel.key === 'ok'" size="sm" class="self-start" :disabled="merchantRefreshing" data-testid="ak-merchant-pour" @click="emit('refreshMerchant')">
+            <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': merchantRefreshing }" />
+            {{ merchantRefreshing ? 'Наливаю…' : 'Налить свежее' }}
+          </Button>
+        </template>
         <NuxtLink v-if="pickedCan.id === 'dfs'" to="/admin/demand" class="self-start text-[13px] text-primary hover:underline">
           Открыть «Спрос»
         </NuxtLink>
@@ -240,13 +259,13 @@ const steps = computed(() => {
           <span class="text-sm font-semibold">Склад знаний</span>
           <span class="text-xs text-muted-foreground">в базе сайта; всё, кроме запросов, копится</span>
         </div>
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           <button
             v-for="s in shelves"
             :key="s.id"
             type="button"
             class="flex min-w-0 flex-col gap-0.5 rounded-xl bg-background p-2.5 text-left outline-none ring-primary transition-shadow hover:shadow-sm focus-visible:ring-2"
-            :class="{ 'ring-2': picked === s.id }"
+            :class="{ 'ring-2': picked === s.id, 'col-span-2 sm:col-span-1': s.id === 'examples' }"
             :aria-pressed="picked === s.id"
             :data-testid="`ak-shelf-${s.id}`"
             @click="pick(s.id)"
