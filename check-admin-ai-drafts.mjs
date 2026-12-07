@@ -1,7 +1,8 @@
 /**
  * Страж «На одобрение» (5.12.2026) — агент «Прокачать ИИ», шаг 2: каждый
- * день страницы на 8–25 месте в Google с наибольшими показами получают
- * черновик текста (Claude Sonnet), владелец одобряет или отклоняет. План
+ * день страницы на 8–25 месте в Google с наибольшими показами (с 7.12 — от 30
+ * показов, вперёд с бо́льшим спросом) получают черновик текста (Claude
+ * Sonnet), владелец одобряет или отклоняет. План
  * согласован владельцем 4.12: 5 черновиков в день, черновик ждёт 2 недели,
  * бюджет агента $10 в месяц.
  *
@@ -91,7 +92,8 @@ const ROOT_NAME = 'Проба черновиков'
 const CHILD_NAME = 'Толокары (проба черновиков)'
 /*
  * Товары: [слаг, название, в наличии, показы, место]. В очередь — 6 товаров
- * в наличии и раздел на 8–25 месте; «нет в наличии» и «первое место» — мимо.
+ * в наличии и раздел на 8–25 месте; «нет в наличии», «первое место» и «Ж»
+ * (20 показов за 3 месяца — меньше 30, хоть спрос и наибольший) — мимо.
  */
 const PRODUCTS = [
   ['a', 'Толокар проба А', true, 900, 11],
@@ -100,6 +102,7 @@ const PRODUCTS = [
   ['d', 'Толокар проба Г', true, 300, 20],
   ['e', 'Толокар проба Д', true, 150, 24],
   ['f', 'Толокар проба Е', true, 100, 12],
+  ['i', 'Толокар проба Ж', true, 20, 12],
   ['g', 'Толокар нет в наличии', false, 5000, 10],
   ['h', 'Толокар на первом месте', true, 4000, 2],
 ]
@@ -210,13 +213,16 @@ async function main() {
 
   // 2) без ключа Anthropic — не пишет, говорит почему
   const noKey = await api('/api/admin/ai-agent/drafts', adminToken)
-  check(noKey.json?.state?.key === false && noKey.json.state.queue === 7 && noKey.json.state.today === 0, `без ключа: key ${noKey.json?.state?.key}, в очереди ${noKey.json?.state?.queue} (6 товаров и раздел)`)
+  check(noKey.json?.state?.key === false && noKey.json.state.queue === 7 && noKey.json.state.today === 0, `без ключа: key ${noKey.json?.state?.key}, в очереди ${noKey.json?.state?.queue} (6 товаров и раздел; «Ж» — меньше 30 показов)`)
   // Спрос (шаг 4): первое открытие за день пересчитывает и пишет в журнал
   const probeIds = Object.values(ids.products)
   check(noKey.json.state.demand?.refreshedAt && psql(`SELECT count(*) || '|' || min(summary) FROM public.ai_agent_log WHERE task = 'demand';`).startsWith('1|Спрос товаров пересчитан: у ')
-    && psql(`SELECT count(*) FROM public.product_search_volume WHERE product_id = ANY (:'p'::uuid[]);`, { p: `{${probeIds.join(',')}}` }) === '8', `спрос пересчитан при открытии, в журнале: ${psql(`SELECT summary FROM public.ai_agent_log WHERE task = 'demand';`)}`)
+    && psql(`SELECT count(*) FROM public.product_search_volume WHERE product_id = ANY (:'p'::uuid[]);`, { p: `{${probeIds.join(',')}}` }) === '9', `спрос пересчитан при открытии, в журнале: ${psql(`SELECT summary FROM public.ai_agent_log WHERE task = 'demand';`)}`)
   // Дальше — спрос проб не известен, очередь по показам (как в шаге 2); местные темы «Спроса» не мешают
   psql(`UPDATE public.product_search_volume SET search_volume = NULL WHERE product_id = ANY (:'p'::uuid[]);`, { p: `{${probeIds.join(',')}}` })
+  // «Ж» — спрос наибольший, показов 20: проверка 6.12 — такие вставали впереди страниц с сотнями показов.
+  // Тема снята, как после её удаления (ON DELETE SET NULL): за спрос раздела «Ж» не голосует
+  psql(`UPDATE public.product_search_volume SET search_volume = 9000, topic_id = NULL WHERE product_id = :'p';`, { p: ids.products.i })
   const runNoKey = await api('/api/admin/ai-agent/run', adminToken, {})
   check(runNoKey.json?.off === 'key' && ai.calls.length === 0, `без ключа — off key, модель не звали: ${runNoKey.text}`)
 
@@ -256,7 +262,7 @@ async function main() {
     await toastTitle(/^Агент написал 5 черновиков$/).waitFor({ timeout: 60000 })
     await page.locator('[data-testid=agent-today-pending]').filter({ hasText: 'На одобрение: 5 черновиков' }).waitFor({ timeout: 20000 })
     check(ai.calls.length === 5, `открыли дашборд — агент написал 5 черновиков (вызовов модели: ${ai.calls.length})`)
-    check(ai.calls.map(c => c.name).join(' | ') === 'Толокар проба А | Толокар проба Б | Толокары (проба черновиков) | Толокар проба В | Толокар проба Г', `очередь — частые первыми, без «нет в наличии» и «первого места»: ${ai.calls.map(c => c.name).join(' | ')}`)
+    check(ai.calls.map(c => c.name).join(' | ') === 'Толокар проба А | Толокар проба Б | Толокары (проба черновиков) | Толокар проба В | Толокар проба Г', `очередь — частые первыми, без «нет в наличии», «первого места» и «Ж» (20 показов, спрос 9 000): ${ai.calls.map(c => c.name).join(' | ')}`)
     check(ai.calls.every(c => c.model === 'claude-sonnet-5-5' && c.format === 'json_schema' && c.effort === 'low' && c.cache === 'ephemeral' && c.ownerRules), `модель — Sonnet «Текстов для сайта», схема, низкий уровень рассуждений, кеш промпта, правила владельца: ${JSON.stringify(ai.calls.map(({ user, queries, ...c }) => c)[0])}`)
     const catCall = ai.calls.find(c => !c.product)
     check(catCall?.queries.join(' | ') === '- толокары для детей — 550, место 15' && catCall.user.includes('Товары в разделе сейчас (примеры): ') && catCall.user.includes('Толокар проба А') && !catCall.user.includes('Толокар нет в наличии'), `разделу — его запросы без «не использовать» и товары в наличии: ${catCall?.queries.join(' | ')}`)

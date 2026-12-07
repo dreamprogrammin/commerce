@@ -47,10 +47,24 @@ describe('спрос (шаг 4)', () => {
     const demand = new Map([['product:p1', 1200], ['product:p2', 5000], ['category:c1', 1200]])
     expect(agentQueue(rows, new Set(), new Set(), demand).map(p => `${p.id}:${p.demand}`)).toEqual(['p2:5000', 'p1:1200', 'c1:1200', 'p3:null'])
   })
-  it('спрос раздела — наибольший у товаров в нём и в подразделах', () => {
+  it('страница меньше 30 показов за 3 месяца — мимо, какой бы ни был спрос (проверка 6.12)', () => {
+    // Бой 6.12: поезд с 2 показами и спросом 22 520 стоял впереди «Машинок» с 509
+    const few = [row('поезд', '/catalog/products/p', 'product', 'tiny', 2, 10), row('машинки', '/catalog/boys/mashinki', 'category', 'big', 509, 24), row('кукла', '/catalog/products/k', 'product', 'edge', 30, 12)]
+    const demand = new Map([['product:tiny', 22520], ['category:big', 13200], ['product:edge', 100]])
+    expect(agentQueue(few, new Set(), new Set(), demand).map(p => p.id)).toEqual(['big', 'edge'])
+  })
+  it('спрос раздела — тема большинства товаров в нём и в подразделах, а не наибольший', () => {
     const cats = [{ id: 'root', parent_id: null }, { id: 'child', parent_id: 'root' }, { id: 'other', parent_id: null }]
-    const d = categoryDemand(cats, [{ id: 'a', category_id: 'child' }, { id: 'b', category_id: 'root' }, { id: 'c', category_id: 'other' }], new Map([['a', 900], ['b', 300], ['c', null]]))
-    expect([...d.entries()].sort()).toEqual([['child', 900], ['root', 900]])
+    // Бой 6.12: один поезд-трансформер с темой «Трансформеры» отдавал «Конструкторам» 22 520
+    const topics = new Map([['a', { topic: 'constructor', volume: 3780 }], ['b', { topic: 'constructor', volume: 3780 }], ['c', { topic: 'transformers', volume: 22520 }], ['d', { topic: 'doll', volume: 19800 }]])
+    const d = categoryDemand(cats, [{ id: 'a', category_id: 'child' }, { id: 'b', category_id: 'child' }, { id: 'c', category_id: 'child' }, { id: 'd', category_id: 'root' }, { id: 'e', category_id: 'other' }], topics)
+    expect([...d.entries()].sort()).toEqual([['child', 3780], ['root', 3780]])
+  })
+  it('поровну — тема с бо́льшим спросом; у темы большинства нет числа — спрос раздела неизвестен', () => {
+    const cats = [{ id: 'c1', parent_id: null }, { id: 'c2', parent_id: null }]
+    const topics = new Map([['a', { topic: 't1', volume: 500 }], ['b', { topic: 't2', volume: 900 }], ['x', { topic: 't3', volume: null }], ['y', { topic: 't3', volume: null }], ['z', { topic: 't4', volume: 7000 }]])
+    const d = categoryDemand(cats, [{ id: 'a', category_id: 'c1' }, { id: 'b', category_id: 'c1' }, { id: 'x', category_id: 'c2' }, { id: 'y', category_id: 'c2' }, { id: 'z', category_id: 'c2' }], topics)
+    expect([...d.entries()].sort()).toEqual([['c1', 900], ['c2', null]])
   })
 })
 

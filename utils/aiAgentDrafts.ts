@@ -3,7 +3,8 @@
  * черновики «На одобрение». План согласован владельцем 4.12: каждый день
  * агент берёт страницы на 8–25 месте в Google с наибольшими показами — товары
  * и разделы, — пишет черновик моделью «Текстов для сайта» (Claude Sonnet) и
- * кладёт в список «На одобрение». Без «Одобрить» сайт не меняется.
+ * кладёт в список «На одобрение». Без «Одобрить» сайт не меняется. С 7.12 —
+ * от 30 показов за 3 месяца, среди них вперёд с бо́льшим спросом (шаг 4).
  *
  * Здесь — без базы: очередь из запросов Search Console, задание модели и
  * разбор ответа. База и модель — server/utils/aiAgentDrafts.ts.
@@ -16,6 +17,13 @@ export const DRAFTS_PER_DAY = 5
 /** Место в Google: выше 8 — и так хорошо, ниже 25 — текст не главное */
 export const QUEUE_POS_MIN = 8
 export const QUEUE_POS_MAX = 25
+/**
+ * Показов за 3 месяца, с которых страница идёт в очередь (7.12.2026, по проверке
+ * 6.12): спрос — главный ключ очереди, и вперёд вставали страницы с 1–12
+ * показами, а «Машинки» с 509 ждали. Переписанный текст таким почти некому
+ * показать.
+ */
+export const QUEUE_MIN_IMPRESSIONS = 30
 /** Одобренную страницу не трогаем 4 недели — Google нужно время, чтобы пересчитать место */
 export const REWRITE_GAP_DAYS = 28
 /** Черновик ждёт решения 2 недели (владелец 4.12.2026) */
@@ -59,7 +67,8 @@ export interface QueuePage {
 }
 
 /**
- * Очередь: товары и разделы, у которых место по показам от 8 до 25. skip —
+ * Очередь: товары и разделы, у которых место по показам от 8 до 25 и от 30
+ * показов за 3 месяца (QUEUE_MIN_IMPRESSIONS). skip —
  * страницы, которые не берём (ждут решения, одобрены меньше 4 недель назад,
  * отклонены; товары не в наличии); stops — «Не использовать»; demand — спрос
  * страницы (шаг 4, 6.12.2026): вперёд — с бо́льшим спросом, страницы без
@@ -93,24 +102,43 @@ export function agentQueue(rows: QueueRow[], skip: ReadonlySet<string>, stops: R
       position: p.impressions ? Math.round(weighted / p.impressions * 100) / 100 : 0,
       phrases: mergePhrases(p.phrases).slice(0, DRAFT_PHRASES),
     }))
-    .filter(p => p.position >= QUEUE_POS_MIN && p.position <= QUEUE_POS_MAX && p.phrases.length > 0)
+    .filter(p => p.position >= QUEUE_POS_MIN && p.position <= QUEUE_POS_MAX && p.impressions >= QUEUE_MIN_IMPRESSIONS && p.phrases.length > 0)
     .sort((a, b) => (b.demand ?? -1) - (a.demand ?? -1) || b.impressions - a.impressions || a.page.localeCompare(b.page))
 }
 
+/** Тема «Спроса» товара и её поисков в месяц (null — числа нет) */
+export interface ProductTopic { topic: string, volume: number | null }
+
 /**
- * Спрос раздела — наибольший у товаров в нём и в подразделах: по разделу
- * ищут то, что в нём продаётся. productDemand — товар → поисков в месяц.
+ * Спрос раздела — у темы, к которой относится больше всего товаров в нём и в
+ * подразделах (7.12.2026; было — наибольший у товаров). Проверка 6.12: один
+ * поезд-трансформер с темой «Трансформеры» (22 520) через максимум отдал свой
+ * спрос всем «Конструкторам», где остальные — «Конструктор» (3 780). При
+ * равном числе товаров — тема с бо́льшим спросом; товар без темы не голосует;
+ * у темы большинства нет числа — спрос раздела неизвестен.
  */
-export function categoryDemand(categories: { id: string, parent_id: string | null }[], productCategory: { id: string, category_id: string | null }[], productDemand: ReadonlyMap<string, number | null>): Map<string, number> {
+export function categoryDemand(categories: { id: string, parent_id: string | null }[], productCategory: { id: string, category_id: string | null }[], productTopic: ReadonlyMap<string, ProductTopic>): Map<string, number | null> {
   const parent = new Map(categories.map(c => [c.id, c.parent_id]))
-  const out = new Map<string, number>()
+  const votes = new Map<string, Map<string, { n: number, volume: number | null }>>()
   for (const p of productCategory) {
-    const v = productDemand.get(p.id)
-    if (v == null)
+    const t = productTopic.get(p.id)
+    if (!t)
       continue
     // Вверх по дереву: товар подраздела — и в разделе выше; guard — от петли в данных
-    for (let c = p.category_id, guard = 0; c && guard < 20; c = parent.get(c) ?? null, guard++)
-      out.set(c, Math.max(out.get(c) ?? 0, v))
+    for (let c = p.category_id, guard = 0; c && guard < 20; c = parent.get(c) ?? null, guard++) {
+      const byTopic = votes.get(c) ?? new Map<string, { n: number, volume: number | null }>()
+      const v = byTopic.get(t.topic) ?? { n: 0, volume: null }
+      v.n++
+      if (t.volume != null)
+        v.volume = Math.max(v.volume ?? 0, t.volume)
+      byTopic.set(t.topic, v)
+      votes.set(c, byTopic)
+    }
+  }
+  const out = new Map<string, number | null>()
+  for (const [c, byTopic] of votes) {
+    const best = [...byTopic.values()].sort((a, b) => b.n - a.n || (b.volume ?? -1) - (a.volume ?? -1))[0]
+    out.set(c, best?.volume ?? null)
   }
   return out
 }
