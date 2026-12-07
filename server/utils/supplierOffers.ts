@@ -16,6 +16,7 @@ import { demandCoverage, QUERIES_DUE_FILTER, queryLists } from '~/utils/offerQue
 import { stockIndex, stockMatchesFor } from '~/utils/offerStock'
 import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
+import { aiKnowledgeTopicSite } from './aiKnowledge'
 import { pgrstTableNotFound } from './pgrstErrors'
 import { loadVisionReader, offerItemsReader, readFailure, visionModel } from './supplierVision'
 import { meterNotInstalled } from './usageMeters'
@@ -328,6 +329,12 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
         our_total: t.our_total,
         our_in_stock: t.our_in_stock,
       }))
+  // Шаг 5 агента (7.12.2026): показы сайта в Google по запросам темы — свежий спрос, пока DataForSEO без денег
+  if (topics) {
+    const site = await aiKnowledgeTopicSite(db, topics)
+    for (const t of topics)
+      t.site = site.get(t.topic_id) ?? null
+  }
   if (narrowSummary.error && !supplierOffersNotInstalled(narrowSummary.error))
     throw dbError(narrowSummary.error)
   // guess_volumes и without_guess — с миграции 20261122120000

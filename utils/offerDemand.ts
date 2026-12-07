@@ -16,7 +16,18 @@ import { narrowLevel, offerNarrow } from './offerQueries'
  */
 
 /** Тема спроса — то, что нужно странице «Товары поставщиков» */
-export type OfferDemandTopic = Pick<DemandTopic, 'topic_id' | 'name' | 'kind' | 'keywords' | 'match_terms' | 'is_active' | 'volume_avg3' | 'trend_pct' | 'season_soon' | 'our_total' | 'our_in_stock'>
+export type OfferDemandTopic = Pick<DemandTopic, 'topic_id' | 'name' | 'kind' | 'keywords' | 'match_terms' | 'is_active' | 'volume_avg3' | 'trend_pct' | 'season_soon' | 'our_total' | 'our_in_stock'> & {
+  /** Агент, шаг 5 (7.12.2026): сколько раз Google показал uhti.kz по запросам темы за 3 месяца (Search Console); нет — знаний нет */
+  site?: TopicSite | null
+}
+
+/** Показы сайта в Google по запросам темы — из хранилища знаний ИИ (последнее обновление) */
+export interface TopicSite {
+  impressions: number
+  queries: number
+  /** Запрос темы с наибольшими показами */
+  top: string | null
+}
 
 export interface OfferDemand {
   topicId: string
@@ -28,6 +39,8 @@ export interface OfferDemand {
   /** Своих товаров темы на сайте и в наличии */
   ourTotal: number
   ourInStock: number
+  /** Показы сайта в Google по запросам темы (шаг 5); null — знаний нет или по теме не показывали */
+  site: TopicSite | null
 }
 
 /**
@@ -64,8 +77,11 @@ function bestTopic(topics: OfferDemandTopic[], fits: (t: OfferDemandTopic) => bo
   for (const t of topics) {
     if (!t.is_active || !fits(t))
       continue
-    if (!best || (t.volume_avg3 ?? -1) > (best.volume_avg3 ?? -1))
+    // Равный спрос (и у обеих тем цифр нет) — с бо́льшими показами сайта в Google
+    if (!best || (t.volume_avg3 ?? -1) > (best.volume_avg3 ?? -1)
+      || ((t.volume_avg3 ?? -1) === (best.volume_avg3 ?? -1) && (t.site?.impressions ?? 0) > (best.site?.impressions ?? 0))) {
       best = t
+    }
   }
   return best && {
     topicId: best.topic_id,
@@ -75,7 +91,49 @@ function bestTopic(topics: OfferDemandTopic[], fits: (t: OfferDemandTopic) => bo
     seasonSoon: best.season_soon,
     ourTotal: best.our_total,
     ourInStock: best.our_in_stock,
+    site: best.site?.impressions ? best.site : null,
   }
+}
+
+/**
+ * Шаг 5 агента «Прокачать ИИ» (7.12.2026): показы uhti.kz в Google по
+ * запросам каждой темы — те же признаки, что сверяют товары с темами.
+ * Один запрос на нескольких страницах сайта — показы складываются;
+ * «Не использовать» — мимо. Бесплатно и свежо, пока DataForSEO без денег.
+ */
+export function topicSiteDemand(topics: Pick<OfferDemandTopic, 'topic_id' | 'keywords' | 'match_terms' | 'is_active'>[], phrases: { phrase: string, impressions: number }[], stops: ReadonlySet<string> = new Set()): Map<string, TopicSite> {
+  const byPhrase = new Map<string, number>()
+  for (const p of phrases) {
+    if (!stops.has(p.phrase))
+      byPhrase.set(p.phrase, (byPhrase.get(p.phrase) ?? 0) + p.impressions)
+  }
+  const out = new Map<string, TopicSite>()
+  for (const t of topics) {
+    if (!t.is_active)
+      continue
+    const res = (t.match_terms.length ? t.match_terms : t.keywords).flatMap((term) => {
+      try {
+        return [termRegex(term)]
+      }
+      catch {
+        return []
+      }
+    })
+    let impressions = 0
+    let queries = 0
+    let top: [string, number] | null = null
+    for (const [phrase, n] of byPhrase) {
+      if (!res.some(r => r.test(phrase)))
+        continue
+      impressions += n
+      queries++
+      if (!top || n > top[1])
+        top = [phrase, n]
+    }
+    if (queries)
+      out.set(t.topic_id, { impressions, queries, top: top?.[0] ?? null })
+  }
+  return out
 }
 
 export function offerDemand(offer: Pick<Offer, 'caption' | 'items'>, topics: OfferDemandTopic[]): OfferDemand | null {
@@ -114,9 +172,9 @@ export type DemandOffer = Pick<Offer, 'caption' | 'items'> & { queries?: string[
  */
 export interface DemandEvidence {
   narrow: OfferNarrow | null
-  demand: Pick<OfferDemand, 'volume'> | null
+  demand: (Pick<OfferDemand, 'volume'> & { site?: TopicSite | null }) | null
   type?: OfferNarrow | null
-  meaning?: Pick<OfferDemand, 'volume'> | null
+  meaning?: (Pick<OfferDemand, 'volume'> & { site?: TopicSite | null }) | null
 }
 
 /**
@@ -140,14 +198,19 @@ type LevelBounds = { mid: number, high: number } | null
  */
 export interface DemandBounds {
   topic: LevelBounds
+  /** Трети тем по показам сайта в Google (шаг 5) */
+  site?: LevelBounds
 }
 
-export function demandBounds(topics: Pick<OfferDemandTopic, 'is_active' | 'volume_avg3'>[]): DemandBounds {
-  return { topic: demandLevelBounds(topics) }
+export function demandBounds(topics: Pick<OfferDemandTopic, 'is_active' | 'volume_avg3' | 'site'>[]): DemandBounds {
+  return {
+    topic: demandLevelBounds(topics),
+    site: demandLevelBounds(topics.map(t => ({ is_active: t.is_active, volume_avg3: t.site?.impressions ?? null }))),
+  }
 }
 
-/** Откуда уровень спроса товара */
-export type OfferDemandSource = 'narrow' | 'type' | 'topic' | 'meaning'
+/** Откуда уровень спроса товара; site — у темы нет цифр DataForSEO, уровень по показам сайта в Google */
+export type OfferDemandSource = 'narrow' | 'type' | 'topic' | 'meaning' | 'site'
 
 export interface DemandEstimate {
   level: DemandLevel
@@ -179,6 +242,9 @@ export function offerEstimate(e: DemandEvidence, b: DemandBounds): DemandEstimat
   const topic = e.demand ?? e.meaning ?? null
   if (topic?.volume != null)
     return { level: demandLevel(topic, b.topic), source: e.demand ? 'topic' : 'meaning', volume: topic.volume }
+  // Шаг 5 (7.12.2026): у темы нет цифр DataForSEO, а Google показывал сайт по её запросам — уровень по показам
+  if (topic?.site?.impressions && b.site !== undefined)
+    return { level: demandLevel({ volume: topic.site.impressions }, b.site), source: 'site', volume: topic.site.impressions }
   if (e.narrow?.checked || e.type?.checked)
     return { level: 'none', source: e.narrow?.checked ? 'narrow' : 'type', volume: 0 }
   return { level: 'unknown', source: null, volume: 0 }
@@ -189,7 +255,7 @@ export function offerLevel(narrow: OfferNarrow | null, demand: Pick<OfferDemand,
   return offerEstimate({ narrow, demand }, { topic: topicBounds }).level
 }
 
-const SOURCE_RANK: Record<OfferDemandSource, number> = { narrow: 0, type: 1, topic: 2, meaning: 3 }
+const SOURCE_RANK: Record<OfferDemandSource, number> = { narrow: 0, type: 1, topic: 2, meaning: 3, site: 4 }
 
 /**
  * Порядок по спросу: сначала то, что ближе к самому товару (точные фразы,
@@ -250,6 +316,8 @@ export const DEMAND_LEVEL_TEXT: Record<DemandLevel, string> = {
  * «по теме», чтобы её не путали со спросом самого товара.
  */
 export function demandLevelLabel(e: Pick<DemandEstimate, 'level' | 'source'>): string {
+  if (e.source === 'site')
+    return `${DEMAND_LEVEL_TEXT[e.level]} · по Google`
   const byTopic = e.source === 'topic' || e.source === 'meaning'
   return byTopic ? `${DEMAND_LEVEL_TEXT[e.level]} · по теме` : DEMAND_LEVEL_TEXT[e.level]
 }

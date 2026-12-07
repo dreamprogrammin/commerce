@@ -1,6 +1,6 @@
 import type { OfferDemandTopic } from '@/utils/offerDemand'
 import { describe, expect, it } from 'vitest'
-import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, demandLevelLabel, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches } from '@/utils/offerDemand'
+import { compareByDemand, demandBounds, demandLevel, demandLevelBounds, demandLevelLabel, filterByDemand, offerDemand, offerEstimate, offerEvidence, offerLevel, offerMeaning, termRegex, topicDraft, topicMatches, topicSiteDemand } from '@/utils/offerDemand'
 import { offerNarrow } from '@/utils/offerQueries'
 
 function topic(over: Partial<OfferDemandTopic>): OfferDemandTopic {
@@ -51,7 +51,7 @@ describe('offerDemand', () => {
     topic({ topic_id: 'off', name: 'Отключена', match_terms: ['кукл'], volume_avg3: 99999, is_active: false }),
   ]
   it('по прочитанному ИИ названию и бренду; несколько тем — с бо́льшим спросом; отключённые — мимо', () => {
-    expect(offerDemand(offer('', [item('Кукла', 'Labubu')]), topics)).toEqual({ topicId: 'lab', name: 'Лабубу', volume: 2400, trendPct: 35, seasonSoon: false, ourTotal: 0, ourInStock: 0 })
+    expect(offerDemand(offer('', [item('Кукла', 'Labubu')]), topics)).toEqual({ topicId: 'lab', name: 'Лабубу', volume: 2400, trendPct: 35, seasonSoon: false, ourTotal: 0, ourInStock: 0, site: null })
     expect(offerDemand(offer('', [item('Кукла Барби')]), topics)?.topicId).toBe('doll')
   })
   it('непрочитанный пост — по подписи; ничего не нашлось — null', () => {
@@ -292,5 +292,54 @@ describe('метка «по теме» (1.12.2026)', () => {
     expect(label(o('Слайм HOLA', [['слайм hola']], null), { 'слайм hola': null })).toBe('Спроса нет')
     expect(label(o('Слайм', null, null))).toBe('Спрос: нет данных')
     expect(demandLevelLabel({ level: 'none', source: 'topic' })).toBe('Спроса нет · по теме')
+  })
+})
+
+describe('показы сайта в Google по темам — шаг 5 агента (7.12.2026)', () => {
+  const phrases = [
+    { phrase: 'кукла лол', impressions: 300 },
+    { phrase: 'кукла лол', impressions: 50 }, // тот же запрос на другой странице
+    { phrase: 'куклы лол купить', impressions: 40 },
+    { phrase: 'лол каспи', impressions: 500 }, // «не использовать»
+    { phrase: 'толокар', impressions: 200 },
+  ]
+  const lol = topic({ topic_id: 'lol', match_terms: ['лол'], volume_avg3: null })
+  const toloc = topic({ topic_id: 'tol', match_terms: ['толокар'], volume_avg3: null })
+  const off = topic({ topic_id: 'off', match_terms: ['кукл'], is_active: false })
+
+  it('складывает показы запросов темы, «не использовать» и выключенные темы — мимо', () => {
+    const site = topicSiteDemand([lol, toloc, off], phrases, new Set(['лол каспи']))
+    expect(site.get('lol')).toEqual({ impressions: 390, queries: 2, top: 'кукла лол' })
+    expect(site.get('tol')).toEqual({ impressions: 200, queries: 1, top: 'толокар' })
+    expect(site.has('off')).toBe(false)
+  })
+
+  it('у темы нет цифр DataForSEO — уровень по показам сайта, подпись «по Google»', () => {
+    const topics = [
+      topic({ topic_id: 'a', match_terms: ['лол'], volume_avg3: null, site: { impressions: 900, queries: 9, top: 'кукла лол' } }),
+      topic({ topic_id: 'b', match_terms: ['мяч'], volume_avg3: null, site: { impressions: 100, queries: 3, top: 'мяч' } }),
+      topic({ topic_id: 'c', match_terms: ['кубик'], volume_avg3: null, site: { impressions: 10, queries: 1, top: 'кубик' } }),
+    ]
+    const est = offerEstimate(offerEvidence(offer('Кукла LOL сюрприз', [item('Кукла ЛОЛ')]), topics), demandBounds(topics))
+    expect(est).toEqual({ level: 'high', source: 'site', volume: 900 })
+    expect(demandLevelLabel(est)).toBe('Спрос высокий · по Google')
+  })
+
+  it('цифры DataForSEO есть — уровень по ним, показы сайта не мешают', () => {
+    const topics = [topic({ topic_id: 'a', match_terms: ['лол'], volume_avg3: 5000, site: { impressions: 1, queries: 1, top: 'лол' } })]
+    expect(offerEstimate(offerEvidence(offer('Кукла ЛОЛ'), topics), demandBounds(topics)).source).toBe('topic')
+  })
+
+  it('без цифр у обеих тем товар берёт тему с бо́льшими показами сайта', () => {
+    const topics = [
+      topic({ topic_id: 'small', name: 'Куклы', match_terms: ['кукл'], volume_avg3: null, site: { impressions: 20, queries: 1, top: 'кукла' } }),
+      topic({ topic_id: 'big', name: 'Куклы L.O.L', match_terms: ['лол'], volume_avg3: null, site: { impressions: 800, queries: 5, top: 'кукла лол' } }),
+    ]
+    expect(offerDemand(offer('Кукла ЛОЛ'), topics)?.topicId).toBe('big')
+  })
+
+  it('прежний offerLevel (без показов) — как раньше: нет цифр — нет данных', () => {
+    const t = topic({ match_terms: ['лол'], volume_avg3: null, site: { impressions: 900, queries: 9, top: 'кукла лол' } })
+    expect(offerLevel(null, offerDemand(offer('Кукла ЛОЛ'), [t]), null)).toBe('unknown')
   })
 })

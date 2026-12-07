@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
-import type { OfferDemandTopic } from '~/utils/offerDemand'
+import type { OfferDemandTopic, TopicSite } from '~/utils/offerDemand'
 import { AK_STALE_HOURS, akEntities, akMerge, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
+import { topicSiteDemand } from '~/utils/offerDemand'
 import { aiKnowledgeCleanupState } from './aiKnowledgeCleanup'
 import { searchConsoleKey, searchConsoleQueryPages, searchConsoleSite } from './searchConsole'
 
@@ -279,6 +280,34 @@ export async function aiKnowledgeForWriter(db: SupabaseClient): Promise<AiKnowle
     console.error('[ai-knowledge] знания не прочитаны', (e as Error).message)
     return EMPTY
   }
+}
+
+/*
+ * Шаг 5 агента (7.12.2026): показы сайта в Google по темам «Спроса» — для
+ * «Товаров поставщиков». Запросы обновления (около 3 000 строк) держим в
+ * памяти, пока не придёт новое обновление: страницу открывают часто, а
+ * трафик Supabase ограничен.
+ */
+let sitePhrases: { refreshId: number, rows: { phrase: string, impressions: number }[] } | null = null
+
+/** Тема → показы сайта; знаний нет или ошибка — пусто (страница работает как раньше) */
+export async function aiKnowledgeTopicSite(db: SupabaseClient, topics: Pick<OfferDemandTopic, 'topic_id' | 'keywords' | 'match_terms' | 'is_active'>[]): Promise<Map<string, TopicSite>> {
+  const knowledge = await aiKnowledgeForWriter(db)
+  if (!knowledge.refreshId || !topics.length)
+    return new Map()
+  if (sitePhrases?.refreshId !== knowledge.refreshId) {
+    const res = await allRows<{ phrase: string, impressions: number }>((from, to) => db.from('ai_knowledge_phrases')
+      .select('phrase, impressions')
+      .eq('refresh_id', knowledge.refreshId!)
+      .order('id')
+      .range(from, to))
+    if (res.error) {
+      console.error('[ai-knowledge] показы по темам не прочитаны', res.error.message)
+      return new Map()
+    }
+    sitePhrases = { refreshId: knowledge.refreshId, rows: res.rows.map(r => ({ phrase: r.phrase, impressions: Number(r.impressions) })) }
+  }
+  return topicSiteDemand(topics, sitePhrases.rows, knowledge.stops)
 }
 
 /** Шаблон слова темы для ilike: «магнитн*конструктор» → «*магнитн*конструктор*» */

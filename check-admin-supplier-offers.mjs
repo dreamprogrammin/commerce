@@ -1229,6 +1229,33 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(l16.level === 'mid' && l16.source === 'topic' && l16.text === 'Спрос средний · по теме', `уровень у темы с цифрами — «по теме»: ${JSON.stringify(l16)}`)
   check(l18.level === 'unknown' && l20.level === 'unknown' && l20.text === 'Спрос: нет данных', `уровень без цифр и без темы — «нет данных»: ${l18.level}, ${JSON.stringify(l20)}`)
   check(await page.locator('[data-testid=offer-card]').count() === await page.locator('[data-testid=offer-demand-level]').count(), 'уровень — на каждой карточке')
+  // Шаг 5 агента (7.12.2026): показы сайта в Google по запросам темы — из хранилища знаний ИИ.
+  // У темы без цифр DataForSEO уровень — по ним, «по Google»; у темы с цифрами — строка, уровень прежний
+  if (psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't') {
+    psql(`
+INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 92, current_date - 3, 4, 2) RETURNING id AS cur \\gset
+INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, impressions, clicks, position, refresh_id) VALUES
+  ('search_console', 'po-1018 купить', '/catalog/a', 'category', 50, 1, 12, :cur),
+  ('search_console', 'po-1018 купить', '/catalog/b', 'category', 20, 0, 18, :cur),
+  ('search_console', 'po-1018 каспи', '/catalog/a', 'category', 900, 0, 30, :cur),
+  ('search_console', 'po-1016 детский', '/catalog/a', 'category', 7, 0, 22, :cur);
+INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('stop', 'po-1018 каспи');`)
+    await reload(page)
+    const s18 = await demandOf('PO-1018')
+    const s16 = await demandOf('PO-1016')
+    check(s18.includes('Google показал сайт 70 раз за 3 месяца · «po-1018 купить»'), `тема без цифр — показы сайта в Google («не использовать» мимо, страницы сложены): «${s18}»`)
+    check(s16.includes('2 400 поисков в месяц') && s16.includes('Google показал сайт 7 раз за 3 месяца · «po-1016 детский»'), `тема с цифрами — и поиски, и показы сайта: «${s16}»`)
+    const g18 = await levelOf('PO-1018')
+    const g16 = await levelOf('PO-1016')
+    check(g18.source === 'site' && g18.level === 'mid' && g18.text === 'Спрос средний · по Google', `тема без цифр — уровень по показам Google: ${JSON.stringify(g18)}`)
+    check(g16.source === 'topic' && g16.text === 'Спрос средний · по теме', `тема с цифрами — уровень прежний, по DataForSEO: ${JSON.stringify(g16)}`)
+    check(sp(await page.locator('[data-testid=offer-card]', { hasText: 'PO-1020' }).locator('[data-testid=offer-demand]').textContent()).includes('Google показал') === false, 'без темы — строки Google нет')
+    if (SHOTS)
+      await page.locator('[data-testid=offer-card]', { hasText: 'PO-1018' }).screenshot({ path: `${SHOTS}/offer-demand-site.png` })
+    psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
+    await reload(page)
+    check((await levelOf('PO-1018')).level === 'unknown', 'знаний нет — как раньше, «нет данных»')
+  }
   const d20 = await demandOf('PO-1020')
   // 22.11.2026: под темой — как такое ищут (разбор ИИ), пока DataForSEO не ответил
   check(d20 === 'Темы спроса нет · Добавить тему Такое ищут как «похожие игрушки 1020» спрос ещё не проверен', `темы нет — предложение добавить, под ним — как такое ищут: «${d20}»`)
