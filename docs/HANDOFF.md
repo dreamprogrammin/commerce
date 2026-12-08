@@ -28,7 +28,7 @@
 - **Страж `check-admin-robots.mjs`** написан, **но ни разу не запускался**; lint — как у остальных стражей (только `console` и `await` верхнего уровня). В `check-admin-ai-team.mjs` поправлены текст «когда откроете админку» и раздел 7: вне «Прокачать ИИ» пульс раз в минуту, за 11 с — ни одного.
 
 **Что осталось:**
-1. **Докер завис (8.12):** Docker Desktop запущен с 3.12, но сокет не отвечает даже на `_ping`, `supabase status` висит. Перезапуск — за владельцем: принудительную остановку процессов агенту не разрешили. Сборка уже сделана. После перезапуска — стенд на 3142: `eval "$(supabase status -o env)"`, ключи оттуда — в `NUXT_PUBLIC_SUPABASE_URL`/`KEY` и сервисные, заглушки — как в рецепте с `TELEGRAM_FAKE=1 AI_STUB_URL=…` ниже, затем `node .output/server/index.mjs`. Молчит 54321 — `docker start supabase_kong_gvsdevsvzgcivpphcuai`.
+1. **Подхватить на другой машине:** `git fetch && git switch feat/admin-robots`, затем `corepack pnpm build` — сборка была только на WSL. Стенд на 3142: `eval "$(supabase status -o env)"`, ключи оттуда — в `NUXT_PUBLIC_SUPABASE_URL`/`KEY` и сервисные, заглушки — как в рецепте с `TELEGRAM_FAKE=1 AI_STUB_URL=…` ниже, затем `node .output/server/index.mjs`. Молчит 54321 — `docker start supabase_kong_gvsdevsvzgcivpphcuai`. Почему не доделано на WSL: 8.12 Docker Desktop завис — сокет не отвечал даже на `_ping`, а после перезапуска движок `com.docker.backend` остался прежним (от 3.12). Эталон типов клиента 588 — для WSL; на macOS он 564, и 4 ошибки `AkTeam.vue` там не появятся.
 2. Прогнать на стенде:
    - `check-admin-robots.mjs` с SHOTS и чинить; снимки 1366, 800, 390 смотреть глазами;
    - `check-admin-ai-team.mjs`;
