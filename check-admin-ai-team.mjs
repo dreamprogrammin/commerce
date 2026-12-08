@@ -121,6 +121,7 @@ const JUNK_AUTO = 'на каспи найди'
 const JUNK_AI = 'que marca es'
 const LATE = 'зачем жирафу длинная шея'
 const LATE_LG = 'почему зебра полосатая'
+const LATE_MD = 'почему у слона хобот'
 // Две вкладки разом (8.12.2026): новые запросы следующего налива — их разбирает только модель
 const NEW_A = 'подарок на годик'
 const NEW_B = 'что подарить на год'
@@ -791,6 +792,43 @@ async function main() {
     const lgDone = await p4.waitForFunction(() => document.querySelector('[data-testid=ak-team-step][data-step=clean]')?.dataset.status === 'done', null, { timeout: 30000 }).then(() => true, () => false)
     check(lgDone && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE_LG }) === 'ok', '1100: новый запрос проверен — годный')
     await narrow.close()
+
+    // 8в) планшет и узкое окно (800, md: 768–1023, 8.12.2026): Главный сверху, роботы столбиком,
+    // облако справа; провод — по левому краю, как на телефоне. До этого раскладка проверялась только расчётом
+    const tablet = await browser.newContext({ viewport: { width: 800, height: 1024 }, deviceScaleFactor: 2, hasTouch: true, storageState: await ctx.storageState() })
+    const p5 = await tablet.newPage()
+    p5.on('pageerror', e => errors.push(`800: ${e.message}`))
+    p5.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`800: ${m.text()}`))
+    psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
+      SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE_MD, pg: pathOf('a'), p: ids.products.a })
+    await p5.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+    const wokeMd = await p5.waitForFunction(([m, c]) => document.querySelector(m)?.dataset.target === 'cleaner' && document.querySelector(c)?.dataset.mood === 'clean', [MAIN, BOT('cleaner')], { timeout: 30000 }).then(() => true, () => false)
+    const wireMd = await p5.locator('[data-testid=ak-team-wire]').first().getAttribute('d').catch(() => null)
+    check(wokeMd && /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/.test(wireMd ?? ''), `800: Главный будит Чистильщика, провод — по левому краю: ${wireMd}`)
+    const hitsMd = await crossings(p5)
+    check(hitsMd?.length === 0, `800: провод ничего не перечёркивает: ${hitsMd?.join(', ')}`)
+    const md = await p5.evaluate(() => {
+      const li = [...document.querySelectorAll('[data-testid=ak-team-robot]')]
+      const main = document.querySelector('[data-testid=ak-team-main]').getBoundingClientRect()
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        side: li.every((r) => {
+          const bot = r.querySelector('svg.ak-robot').getBoundingClientRect()
+          const cloud = r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect()
+          return bot.right <= cloud.left + 1 && cloud.right <= window.innerWidth
+        }),
+        column: li.every((r, i) => i === 0 || r.getBoundingClientRect().top >= li[i - 1].getBoundingClientRect().bottom),
+        mainAbove: main.bottom <= li[0].getBoundingClientRect().top,
+        // Облака роботов — не уже облака на телефоне: место у столбика есть
+        cloudMin: Math.round(Math.min(...li.map(r => r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect().width))),
+      }
+    })
+    check(md.overflow <= 0 && md.side && md.column && md.mainAbove && md.cloudMin >= 250, `800: без горизонтальной прокрутки (${md.overflow}), Главный сверху, роботы столбиком, облако справа от робота: ${JSON.stringify(md)}`)
+    if (SHOTS)
+      await p5.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-800.png` })
+    const mdDone = await p5.waitForFunction(() => document.querySelector('[data-testid=ak-team-step][data-step=clean]')?.dataset.status === 'done', null, { timeout: 30000 }).then(() => true, () => false)
+    check(mdDone && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE_MD }) === 'ok', '800: новый запрос проверен — годный')
+    await tablet.close()
 
     // 9) «уменьшить движение» — роботы стоят, искры нет
     const still = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce', storageState: await ctx.storageState() })
