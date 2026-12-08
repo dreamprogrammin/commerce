@@ -47,6 +47,19 @@ describe('teamWork — у кого есть работа', () => {
     expect(teamWork(facts(), 'clean')).toEqual({ has: false, why: 'нечего — все запросы проверены' })
     expect(teamWork(facts({ cleanup: null }), 'clean')).toEqual({ has: false, why: 'нужна миграция' })
   })
+  it('чистка по лёгкой сводке (8.12.2026): сколько, неизвестно, но налив был позже чистки — работа есть', () => {
+    expect(teamWork(facts({ cleanup: { total: 3151, left: null, hidden: 37 } }), 'clean')).toEqual({ has: true, why: 'новые запросы после налива' })
+    const c = robot(facts({ cleanup: { total: 3151, left: null, hidden: 37 } }), 'cleaner')
+    expect(c).toMatchObject({ mood: 'ready', label: 'ждёт очереди', think: 'После налива есть непроверенные запросы', next: 'Почищу, когда Главный разбудит' })
+    const noKey = robot(facts({ cleanup: { total: 3151, left: null, hidden: 37 }, writer: { ...facts().writer!, key: false } }), 'cleaner')
+    expect(noKey).toMatchObject({ mood: 'sleep', think: 'После налива есть непроверенные запросы — без ключа ИИ их не разобрать' })
+  })
+  it('черновики по лёгкой сводке: длина очереди неизвестна — не повод не писать, пустую назовёт сервер', () => {
+    const f = writer({ queue: null, next: null })
+    expect(teamWork(f, 'drafts')).toEqual({ has: true, why: 'сегодня ещё 3 из 5' })
+    expect(robot(f, 'writer')).toMatchObject({ mood: 'ready', label: 'готов писать', think: 'Возьму следующую страницу из очереди' })
+    expect(teamWork(writer({ queue: 0, next: null }), 'drafts')).toEqual({ has: false, why: 'очередь пуста' })
+  })
   it('спрос — раз в день', () => {
     expect(teamWork(facts({ demand: { due: true, products: 180, withVolume: 45 } }), 'demand')).toEqual({ has: true, why: 'сегодня ещё не считал' })
     expect(teamWork(facts(), 'demand')).toEqual({ has: false, why: 'сегодня уже посчитан' })
@@ -127,7 +140,7 @@ describe('teamView — роботы', () => {
     expect(waking).toMatchObject({ mood: 'wake', label: 'будит Чистильщика', target: 'cleaner', think: 'Бужу Чистильщика: 120 новых запросов', next: 'Потом — Писатель: сегодня ещё 3 из 5' })
 
     const done = teamView(facts(), stepsWith({ pour: ['skip'], clean: ['done'], demand: ['skip'], results: ['skip'], drafts: ['done', 'написано 3'] }), now).main
-    expect(done).toMatchObject({ mood: 'ready', label: 'план выполнен', target: null, failed: false, think: `Я знаю ${n(3151)} запрос из Google, 58 товаров из «Покупок», 3 ваших правила, 1 образец.`, next: 'Завтра обойду всех снова — когда откроете эту страницу' })
+    expect(done).toMatchObject({ mood: 'ready', label: 'план выполнен', target: null, failed: false, think: `Я знаю ${n(3151)} запрос из Google, 58 товаров из «Покупок», 3 ваших правила, 1 образец.`, next: 'Завтра обойду всех снова — когда откроете админку' })
     expect(done.plan.find(p => p.id === 'drafts')).toMatchObject({ status: 'done', note: 'написано 3', title: 'Написать черновики' })
 
     const failed = teamView(facts(), stepsWith({ pour: ['fail', 'Search Console не ответил'], clean: ['skip'], demand: ['skip'], results: ['skip'], drafts: ['skip'] }), now).main

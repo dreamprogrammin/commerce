@@ -1,12 +1,9 @@
 <script setup lang="ts">
-import type { TeamPour } from '@/utils/aiAgentTeam'
 import type { AkEntity, AkPanel, AkPhrase, AkRule, AkScope } from '@/utils/aiKnowledge'
-import type { AkCleanupResult } from '@/utils/aiKnowledgeCleanup'
 import { Ban, Bot, ExternalLink, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
-import { useAgentTeam } from '@/composables/admin/useAgentTeam'
+import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
 import { adminFetch } from '@/utils/adminFetch'
-import { teamPourOf } from '@/utils/aiAgentTeam'
 import { AK_RULE_MAX, AK_RULES_LIMIT, AK_SCOPE_LABEL } from '@/utils/aiKnowledge'
 import { plural } from '@/utils/restockOrder'
 import { scImpressions, scPlace } from '@/utils/searchConsole'
@@ -37,156 +34,44 @@ const num = (n: number) => n.toLocaleString('ru-RU')
 const when = (iso: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }).format(new Date(iso))
 const phrasesWord = (n: number) => `${num(n)} ${plural(n, 'запрос', 'запроса', 'запросов')}`
 
-// ---------- обновление из Search Console ----------
+// ---------- налив, чистка и обход Главного — в самой админке (8.12.2026) ----------
+// Обход живёт в макете админки (composables/admin/useAgentWork.ts): роботы бегают
+// по всем разделам, а работа идёт с любой страницы. Отсюда — те же функции по
+// кнопкам, а пока страница открыта, обход видит её точные знания (attach)
 
-/*
- * Налив и чистка — одни на все вкладки (8.12.2026): сервер держит аренду, и
- * вторая вкладка или перезагрузка посреди налива получают «уже идёт», а не
- * наливают Search Console и Merchant ещё раз. Когда первая закончит, пульс
- * команды перечитает знания и здесь.
- */
-/** Описание тоста — не длиннее двух строк на телефоне */
-const STARTED_ELSEWHERE = 'Начат в другой вкладке или до перезагрузки — данные придут сами'
-
-const refreshing = ref(false)
-/**
- * manual — кнопкой: налить в любом случае и сразу почистить новые запросы.
- * Обход Главного (manual = false) наливает, только если всё ещё старое, а чистит следующим шагом
- */
-async function refreshFromGoogle(manual = true): Promise<TeamPour> {
-  if (refreshing.value)
-    return 'busy'
-  refreshing.value = true
-  try {
-    const r = await adminFetch<{ phrases: number, pages: number, newPhrases: number } | { off: 'busy' | 'fresh' }>('/api/admin/ai-knowledge/refresh', { method: 'POST', body: { auto: !manual } })
-    if ('off' in r) {
-      if (r.off === 'busy' && manual)
-        toast.info('Search Console уже наливается', { description: STARTED_ELSEWHERE })
-      // Пока страница была открыта, налила другая вкладка — перечитать знания
-      if (r.off === 'fresh')
-        await refresh()
-      return r.off
-    }
-    toast.success('Знания обновлены из Search Console', {
-      description: `${phrasesWord(r.phrases)} по ${num(r.pages)} ${plural(r.pages, 'странице', 'страницам', 'страницам')}, новых — ${num(r.newPhrases)}`,
-    })
+const work = useInjectedAgentWork()
+const { refreshing, merchantRefreshing, cleaning, view: team, running: teamRunning, refreshFromGoogle, refreshMerchant, runCleanup } = work
+const knowledgePage = {
+  panel: ok,
+  refresh: async () => {
     await refresh()
-    // Новые запросы — агенту на чистку, без владельца
-    if (manual)
-      runCleanup()
-    return 'done'
-  }
-  catch (err) {
-    toast.error('Не обновилось', { description: errorText(err, 'Search Console не ответил') })
-    return 'fail'
-  }
-  finally {
-    refreshing.value = false
-  }
+  },
 }
-
-// ---------- канистра Merchant Center (7.12.2026) ----------
-
-const merchantRefreshing = ref(false)
-async function refreshMerchant(manual = true): Promise<TeamPour> {
-  if (merchantRefreshing.value)
-    return 'busy'
-  merchantRefreshing.value = true
-  try {
-    const r = await adminFetch<{ products: number, impressions: number, clicks: number, notEligible: number } | { off: 'busy' | 'fresh' }>('/api/admin/ai-knowledge/merchant', { method: 'POST', body: { auto: !manual } })
-    if ('off' in r) {
-      if (r.off === 'busy' && manual)
-        toast.info('Merchant Center уже наливается', { description: STARTED_ELSEWHERE })
-      if (r.off === 'fresh')
-        await refresh()
-      return r.off
-    }
-    if (manual) {
-      toast.success('Налито из Merchant Center', {
-        description: `${num(r.products)} ${plural(r.products, 'товар', 'товара', 'товаров')}: ${num(r.impressions)} ${plural(r.impressions, 'показ', 'показа', 'показов')}, ${num(r.clicks)} ${plural(r.clicks, 'клик', 'клика', 'кликов')} в «Покупках»`,
-      })
-    }
-    await refresh()
-    return 'done'
-  }
-  catch (err) {
-    // Сам при открытии — молча: причина видна в канистре по кнопке
-    if (manual)
-      toast.error('Не налилось', { description: errorText(err, 'Merchant Center не ответил') })
-    return 'fail'
-  }
-  finally {
-    merchantRefreshing.value = false
-  }
-}
+let attached = false
+onMounted(() => {
+  attached = true
+  work.attach(knowledgePage, { first: true })
+})
+onActivated(() => {
+  // Первое включение удержанной страницы — то же открытие, его ведёт onMounted
+  if (attached)
+    return
+  attached = true
+  work.attach(knowledgePage, { first: false })
+})
+onDeactivated(() => {
+  attached = false
+  work.detach(knowledgePage)
+})
+onBeforeUnmount(() => work.detach(knowledgePage))
 
 // ---------- агент: чистка запросов (4.12.2026) ----------
 // План владельца 4.12: новые запросы после обновления проходят правила и
 // дешёвую модель; мусор — сразу в «Не использовать» с пометкой, вернуть — кнопкой
 
 const cleanup = computed(() => ok.value?.cleanup ?? null)
-const cleaning = ref(false)
 const usd = (n: number) => `$${n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'Asia/Almaty' }).format(new Date())
-
-async function runCleanup(manual = false): Promise<{ checked: number, hidden: number } | 'busy' | null> {
-  if (cleaning.value)
-    return 'busy'
-  cleaning.value = true
-  const total = { checked: 0, hiddenAuto: 0, hiddenAi: 0 }
-  let last: AkCleanupResult | null = null
-  try {
-    // Проход — до 750 запросов; дальше ещё, пока есть непроверенные (не больше 10 раз за раз)
-    for (let i = 0; i < 10; i++) {
-      last = await adminFetch<AkCleanupResult>('/api/admin/ai-knowledge/cleanup', { method: 'POST' })
-      // Чистит другая вкладка или проход до перезагрузки — его итог придёт сам, по пульсу команды
-      if (last.off === 'busy')
-        break
-      total.checked += last.checked
-      total.hiddenAuto += last.hiddenAuto
-      total.hiddenAi += last.hiddenAi
-      if (!last.more)
-        break
-    }
-    if (last?.off === 'busy' && !total.checked) {
-      if (manual)
-        toast.info('Чистка уже идёт', { description: 'Начата в другой вкладке или до перезагрузки — итог придёт сам' })
-      return 'busy'
-    }
-    if (total.checked || manual) {
-      const hidden = total.hiddenAuto + total.hiddenAi
-      toast.success(`Агент проверил ${phrasesWord(total.checked)}`, {
-        description: hidden ? `Спрятал ${num(hidden)} — они в «Не использовать», вернуть можно кнопкой` : 'Мусора не нашёл',
-      })
-    }
-    if (last?.off === 'key' && manual)
-      toast.warning('ИИ не спрашивали — нет ключа модели', { description: 'Правила сработали; ключ — на странице «Модели ИИ»' })
-    if (last?.off === 'budget')
-      toast.warning('ИИ не спрашивали — бюджет агента на месяц кончился', { description: 'Правила сработали; остальное проверится в следующем месяце' })
-    if (last?.error)
-      toast.error('ИИ не ответил', { description: last.error })
-    await refresh()
-    return { checked: total.checked, hidden: total.hiddenAuto + total.hiddenAi }
-  }
-  catch (err) {
-    toast.error('Чистка не прошла', { description: errorText(err, '') })
-    return null
-  }
-  finally {
-    cleaning.value = false
-  }
-}
-
-// ---------- команда агентов (7.12.2026) ----------
-// Прежде здесь были три самостоятельных запуска при открытии: налив Search Console,
-// налив Merchant Center и дочистка. Теперь их по очереди будит Главный робот — вместе
-// со спросом, итогами и черновиками (composables/admin/useAgentTeam.ts)
-
-const { view: team, running: teamRunning } = useAgentTeam(ok, { pouring: computed(() => refreshing.value || merchantRefreshing.value), cleaning }, {
-  pour: async ({ gsc, merchant }) => teamPourOf(await Promise.all([gsc ? refreshFromGoogle(false) : null, merchant ? refreshMerchant(false) : null])),
-  clean: () => runCleanup(),
-  refreshPanel: () => refresh(),
-})
 
 const ownerStops = computed(() => ok.value?.stops.filter(s => (s.source ?? 'owner') === 'owner') ?? [])
 const agentStops = computed(() => ok.value?.stops.filter(s => s.source === 'auto' || s.source === 'ai').reverse() ?? [])

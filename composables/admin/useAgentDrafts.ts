@@ -23,13 +23,18 @@ export interface AgentWriteOutcome {
  * auto: false (7.12.2026) — для «Прокачать ИИ»: сам не пишет и читает тихо
  * (без проверки итогов и пересчёта спроса) — все шаги там по очереди будит
  * Главный робот, write() зовёт он.
+ *
+ * lazy (8.12.2026) — список не читать сразу: обход Главного живёт во всей
+ * админке, а список тяжёлый (очередь Писателя — все запросы покупателей). Его
+ * читает «Прокачать ИИ», когда открыта; на остальных страницах обход пишет вслепую
+ * (write с light) — что написано и почему нет, скажет сервер.
  */
-export function useAgentDrafts(key: string, opts: { auto?: boolean } = {}) {
+export function useAgentDrafts(key: string, opts: { auto?: boolean, lazy?: boolean } = {}) {
   const auto = opts.auto !== false
   const { data, error, refresh } = useAsyncData(
     key,
     () => adminFetch<{ state: AgentDraftsState | null }>('/api/admin/ai-agent/drafts', auto ? {} : { query: { quiet: '1' } }),
-    { server: false },
+    { server: false, immediate: !opts.lazy },
   )
   const state = computed(() => data.value?.state ?? null)
   const writing = ref(false)
@@ -45,9 +50,15 @@ export function useAgentDrafts(key: string, opts: { auto?: boolean } = {}) {
   // Страницы удерживаются (`<NuxtPage :keepalive>` в app.vue): уход — это onDeactivated, а не размонтирование
   let away = false
 
-  async function write(manual = false): Promise<AgentWriteOutcome | null> {
+  /**
+   * light (8.12.2026) — обход с другой страницы админки: тяжёлый список не
+   * перечитывать, а «занято» (пишет дашборд или другая вкладка) не ждать —
+   * тот и допишет; ожидание перечитывало бы список каждые 4 с
+   */
+  async function write(manual = false, opts: { light?: boolean } = {}): Promise<AgentWriteOutcome | null> {
     if (writing.value)
       return null
+    const reread = opts.light ? async () => {} : refresh
     writing.value = true
     let made = 0
     let last: AgentRunResult | null = null
@@ -59,16 +70,16 @@ export function useAgentDrafts(key: string, opts: { auto?: boolean } = {}) {
         if (away)
           break
         last = await adminFetch<AgentRunResult>('/api/admin/ai-agent/run', { method: 'POST' })
-        if (last.off === 'busy' && waits < BUSY_WAITS) {
+        if (last.off === 'busy' && waits < BUSY_WAITS && !opts.light) {
           waits++
-          await refresh()
+          await reread()
           await sleep(BUSY_WAIT_MS)
           continue
         }
         runs++
         made += last.made
         if (last.made)
-          await refresh()
+          await reread()
         if (!last.more)
           break
       }
@@ -90,7 +101,7 @@ export function useAgentDrafts(key: string, opts: { auto?: boolean } = {}) {
         toast.warning('Нет ключа Anthropic', { description: 'Задайте его на странице «Модели ИИ»' })
       if (last?.error)
         toast.error('Черновик не написался', { description: last.error })
-      await refresh()
+      await reread()
       return { made, last, stopped: away }
     }
     catch (err: any) {

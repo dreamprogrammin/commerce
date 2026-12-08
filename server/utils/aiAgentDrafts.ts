@@ -228,7 +228,7 @@ async function draftHistory(db: SupabaseClient) {
 }
 
 /** Расход агента и общий бюджет ИИ: можно ли звать модель */
-async function moneyLeft(db: SupabaseClient, now: Date): Promise<{ ok: boolean, spentUsd: number }> {
+export async function moneyLeft(db: SupabaseClient, now: Date): Promise<{ ok: boolean, spentUsd: number }> {
   const [spentUsd, global] = await Promise.all([agentSpent(db, now), writerBudget(db, '', now)])
   const globalOut = global?.budgetUsd != null && global.spentUsd != null && global.spentUsd >= global.budgetUsd
   return { ok: spentUsd < AGENT_BUDGET_USD && !globalOut, spentUsd }
@@ -648,7 +648,7 @@ export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<A
 }
 
 /** Есть ли ключ Anthropic: агент пишет только Claude */
-async function anthropicKey(db: SupabaseClient): Promise<boolean> {
+export async function anthropicKey(db: SupabaseClient): Promise<boolean> {
   const { data, error } = await db.rpc('ai_key_get', { p_provider: 'anthropic' })
   return !error && typeof data === 'string' && data.length > 0
 }

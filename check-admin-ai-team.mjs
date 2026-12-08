@@ -539,7 +539,7 @@ async function main() {
     const shopping = goods === null ? '' : `, ${goods} ${plural(goods, 'товар', 'товара', 'товаров')} из «Покупок»`
     const knowLine = `Я знаю ${known} ${plural(known, 'запрос', 'запроса', 'запросов')} из Google${shopping}, 0 ваших правил, 1 образец.`
     check(await attr(MAIN, 'data-mood') === 'ready' && await textOf(page.locator(`${MAIN} [data-testid=ak-team-label]`)) === 'план выполнен' && await think('main') === knowLine
-      && await next('main') === 'Завтра обойду всех снова — когда откроете эту страницу', `Главный: «${await think('main')}» (ждали «${knowLine}») / «${await next('main')}»`)
+      && await next('main') === 'Завтра обойду всех снова — когда откроете админку', `Главный: «${await think('main')}» (ждали «${knowLine}») / «${await next('main')}»`)
     check(await attr(BOT('cleaner'), 'data-mood') === 'sleep' && await think('cleaner') === 'Проверены все запросы: 6, в «Не использовать» убрал 2', `Чистильщик: «${await think('cleaner')}»`)
     const counterThink = volume[0] ? `У ${ru(volume[0])} из ${ru(volume[1])} товаров есть цифра спроса` : 'Цифр спроса нет — Писатель смотрит на показы в Google'
     check(await attr(BOT('counter'), 'data-mood') === 'sleep' && await think('counter') === sp(counterThink) && await next('counter') === 'Пересчитаю завтра', `Счётчик спроса: «${await think('counter')}»`)
