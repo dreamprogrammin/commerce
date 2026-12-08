@@ -592,8 +592,14 @@ function scan() {
 }
 const up = computed(() => markers.value.filter(m => m.dir === 'up'))
 const down = computed(() => markers.value.filter(m => m.dir === 'down'))
+/** Долистать так, чтобы место робота встало на 60 % высоты экрана: у длинного раздела край — сверху, а не за экраном */
 function goTo(id: Id) {
-  bot(id).spotEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const b = bot(id)
+  const p = b.spotAt?.()
+  if (p)
+    window.scrollBy({ top: p.y - vh * 0.6, behavior: 'smooth' })
+  else
+    b.spotEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 // ---------- облака ----------

@@ -5,7 +5,7 @@ import type { AkPanel } from '@/utils/aiKnowledge'
 import { useDocumentVisibility, useLocalStorage } from '@vueuse/core'
 import { useAgentDrafts } from '@/composables/admin/useAgentDrafts'
 import { adminFetch } from '@/utils/adminFetch'
-import { DRAFT_FAILS_PER_DAY } from '@/utils/aiAgentDrafts'
+import { DRAFT_FAILS_PER_DAY, DRAFTS_PER_DAY } from '@/utils/aiAgentDrafts'
 import { TEAM_STEPS, teamFailures, teamSteps, teamView, teamWork } from '@/utils/aiAgentTeam'
 import { plural } from '@/utils/restockOrder'
 
@@ -141,6 +141,9 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
         return
       // Другая вкладка дописала черновик или его решили — облака по свежим цифрам
       const drafted = before && (before.today !== r.state.today || before.pending !== r.state.pending)
+      // Черновик отклонили — его страница могла вернуться в очередь Писателя: память «пусто» — прочь
+      if (before && r.state.pending < before.pending)
+        emptyAt.value = 0
       // Налив или чистка кончились позже, чем обход прочёл знания: налила или почистила
       // другая вкладка. Свой обход перечитывает сам сразу после работы — у него время совпадает
       const seen = sources.exact.value ? sources.panel.value?.doneAt : light.value?.pulse?.doneAt
@@ -170,6 +173,9 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
           const w = teamWork(facts.value, 'pour')
           return { ok: true, skip: true, note: w.has ? 'уже налито' : w.why }
         }
+        if (r === 'done')
+          // Свежие запросы — у Писателя может появиться очередь
+          emptyAt.value = 0
         return r === 'done' ? { ok: true, note: 'налито' } : { ok: false, note: 'не налилось — причина в уведомлении' }
       }
       case 'clean': {
@@ -215,7 +221,11 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
         if (!r)
           return { ok: false, note: 'агент не ответил' }
         if (r.made) {
-          emptyAt.value = 0
+          // Дописал очередь до конца, а не упёрся в дневной лимит, — значит, она пуста
+          // (сервер: more = до лимита далеко и в очереди есть ещё страницы). Пульс уже
+          // свежий — after выше перечитал его вместе со сводкой
+          const ended = !!r.last && !r.last.more && !r.last.off && (pulse.value?.today ?? 0) < DRAFTS_PER_DAY
+          emptyAt.value = ended ? Date.now() : 0
           return { ok: true, note: `готово: ${r.made} ${plural(r.made, 'черновик', 'черновика', 'черновиков')}` }
         }
         if (r.last?.error)

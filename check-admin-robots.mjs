@@ -284,8 +284,9 @@ async function main() {
   await new Promise(r => aiStub.listen(8788, '127.0.0.1', r))
   if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules)
     + (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM public.ai_usage_daily)
-    + (SELECT count(*) FROM vault.secrets WHERE name = 'search_console_key' OR name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key NOT LIKE '%\\_lease');`) !== '0')
+    + (SELECT count(*) FROM vault.secrets WHERE name = 'search_console_key' OR name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key NOT LIKE '%\\_lease');`) !== '0') {
     throw new Error('На локальной базе уже есть черновики, журнал агента, знания ИИ, спрос товаров, ключи или настройки ИИ — страж их не трогает')
+  }
   const mcInstalled = psql(`SELECT to_regclass('public.ai_merchant_refreshes') IS NOT NULL;`) === 't'
   if (mcInstalled && psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`) !== '0')
     throw new Error('На локальной базе уже есть наливы Merchant Center — страж их не трогает')
@@ -309,8 +310,10 @@ async function main() {
   check((await api('/api/admin/ai-agent/facts', null)).status === 401, 'сводка без входа — 401')
   const facts = await api('/api/admin/ai-agent/facts', adminToken)
   const f = facts.json?.state
-  check(facts.status === 200 && f?.gsc?.key === true && f.gsc.stale === true && f.cleanup?.left === 0 && f.writer?.key === true && f.pulse?.demandDue === true && facts.text.length < 3000,
-    `сводка до обхода: ключ ${f?.gsc?.key}, налив старый ${f?.gsc?.stale}, чистить ${f?.cleanup?.left}, ${facts.text.length} байт`)
+  check(
+    facts.status === 200 && f?.gsc?.key === true && f.gsc.stale === true && f.cleanup?.left === 0 && f.writer?.key === true && f.pulse?.demandDue === true && facts.text.length < 3000,
+    `сводка до обхода: ключ ${f?.gsc?.key}, налив старый ${f?.gsc?.stale}, чистить ${f?.cleanup?.left}, ${facts.text.length} байт`,
+  )
 
   const browser = await chromium.launch()
   try {
@@ -406,7 +409,9 @@ async function main() {
     const light = log.slice(t1).filter(r => r.method === 'GET' && r.path === '/api/admin/ai-agent/facts')
     check(heavy.length === 0 && light.length > 0, `на «Продажах» — лёгкая сводка (${light.length}), тяжёлых знаний и списка черновиков нет (${heavy.map(r => r.path).join(', ')})`)
 
-    // 2) облака после обхода — то же, что «Команда агентов»: собрать, что говорят, и сверить на «Прокачать ИИ»
+    // 2) облака после обхода — то же, что «Команда агентов»: собрать, что говорят, и сверить на «Прокачать ИИ».
+    // Пока идёт обход, Главный говорит о нём — ждать, пока замолчит
+    check(await waitTrue(() => page.locator('[data-testid=robots-cloud][data-robot=main]').isHidden(), 15000), 'обход кончился — Главный замолчал')
     const said = new Map()
     for (const t0 = Date.now(); Date.now() - t0 < 22000 && said.size < 2; await sleep(250)) {
       for (const c of await page.locator('[data-testid=robots-cloud]').evaluateAll(els => els.filter(e => e.offsetParent !== null || getComputedStyle(e).display !== 'none').map(e => [e.dataset.robot, e.textContent.replace(/\s+/g, ' ').trim()])))
@@ -437,12 +442,16 @@ async function main() {
     await page.locator('[data-testid=ak-team]').waitFor({ timeout: 30000 })
     const home = await waitTrue(async () => (await robots(page)).every(r => r.mode === 'home'), 20000)
     check(home, `на «Прокачать ИИ» все дома: ${(await robots(page)).map(r => `${r.id}:${r.mode}`).join(', ')}`)
-    const atHome = await page.evaluate(() => [...document.querySelectorAll('[data-testid=robots-bot]')].map((e) => {
+    const homeGap = () => page.evaluate(() => [...document.querySelectorAll('[data-testid=robots-bot]')].map((e) => {
       const r = e.getBoundingClientRect()
       const h = document.querySelector(`[data-robot-home="${e.dataset.robot}"]`)?.getBoundingClientRect()
       return h ? { id: e.dataset.robot, dx: Math.round((r.left + r.width / 2) - (h.left + h.width / 2)), dy: Math.round(r.bottom - h.bottom), dw: Math.round(r.width - h.width) } : { id: e.dataset.robot, none: true }
     }))
-    check(atHome.every(h => !h.none && Math.abs(h.dx) <= 1 && Math.abs(h.dy) <= 1 && Math.abs(h.dw) <= 1), `каждый — на своём месте в команде: ${JSON.stringify(atHome)}`)
+    const fits = gaps => gaps.every(h => !h.none && Math.abs(h.dx) <= 1 && Math.abs(h.dy) <= 1 && Math.abs(h.dw) <= 1)
+    let atHome = await homeGap()
+    for (const t0 = Date.now(); !fits(atHome) && Date.now() - t0 < 10000; atHome = await homeGap())
+      await sleep(250)
+    check(fits(atHome), `каждый — на своём месте в команде: ${JSON.stringify(atHome)}`)
     const teamHidden = await page.locator('[data-testid=ak-team] svg.ak-robot').evaluateAll(els => els.map(e => getComputedStyle(e).visibility))
     check(teamHidden.length === 5 && teamHidden.every(v => v === 'hidden'), `свои роботы команды спрятаны — их место заняли ходячие: ${teamHidden.join(',')}`)
     // Что говорили на «Продажах» — то же думает робот в команде
@@ -468,7 +477,8 @@ async function main() {
       const w = atKnown?.w ?? 60
       const wantX = Math.max(known.left + w / 2 + 8, known.right - 24 - w / 2)
       check(!!atKnown && Math.abs(atKnown.y - (known.top + 2)) < 2 && Math.abs(atKnown.x - wantX) < 2, `Чистильщик — на краю «Что ИИ знает о запросах»: ноги ${atKnown && Math.round(atKnown.x)},${atKnown && Math.round(atKnown.y)}; ждали ${Math.round(wantX)},${Math.round(known.top + 2)}`)
-      const below = known.top > 900
+      // Плашка — когда самого робота не видно: он целиком ниже экрана
+      const below = !!atKnown && atKnown.top > 900
       const marker = page.locator('[data-testid=robots-marker][data-robot=cleaner]')
       if (below) {
         const shown = await marker.waitFor({ timeout: 5000 }).then(() => true, () => false)
@@ -562,7 +572,9 @@ async function main() {
       const side = mobile ? 0 : await pg.locator('[data-testid=admin-sidebar]').evaluate(e => e.getBoundingClientRect().right)
       let onFloor = []
       const modes = new Set()
-      for (let i = 0; i < 40; i++) {
+      // 12 с смотреть пол; на телефоне — дольше, пока кто-нибудь не нырнёт в кнопку (до 30 с)
+      const looking = t => t < 12000 || (mobile && !modes.has('inside') && t < 30000)
+      for (const t0 = Date.now(); looking(Date.now() - t0);) {
         const rs = await robots(pg)
         rs.forEach(r => modes.add(r.mode))
         const now = rs.filter(r => r.mode === 'idle' && r.spot === 'floor' && Math.abs(r.y - floor) < 1.5)
@@ -570,9 +582,8 @@ async function main() {
           onFloor = now
         await sleep(300)
       }
-      const size = (await robots(pg))[0]
       check(onFloor.length >= 2 && onFloor.every(r => r.left >= side - 1 && r.right <= w + 1), `${w}: на полу (${floor}) стоят ${onFloor.length}, все правее меню (${Math.round(side)}) и в пределах экрана: ${onFloor.map(r => `${r.id}@${Math.round(r.left)}…${Math.round(r.right)}`).join(', ')}`)
-      check(Math.round(size.w) === (mobile ? 44 : 60) || modes.has('inside'), `${w}: робот ${Math.round(size.w)} px`)
+      check(onFloor.every(r => Math.round(r.w) === (mobile ? 44 : 60)), `${w}: роботы на полу — ${mobile ? 44 : 60} px: ${onFloor.map(r => Math.round(r.w)).join(', ')}`)
       if (mobile)
         check(modes.has('inside'), `390: ныряют в кнопки нижнего меню: режимы ${[...modes].join(', ')}`)
       const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth)

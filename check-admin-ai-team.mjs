@@ -684,13 +684,14 @@ async function main() {
       && await attr(BOT('writer'), 'data-failed') === 'false', 'подпись «сбой сегодня», лампа красная — только у него')
     psql(`DELETE FROM public.ai_agent_log WHERE summary = 'Проба стража: модель не ответила';`)
 
-    // 7) ушли со страницы — пульс стоит; вернулись — пульс и обход заново
+    // 7) ушли со страницы — пульс редкий (с 8.12.2026 обход живёт во всей админке: раз в минуту, а
+    // не раз в 5 с); вернулись — пульс частый и обход заново
     await page.locator(`${BOT('writer')} [data-testid=ak-team-link]`).click()
     await page.waitForURL(`${BASE}/admin/ai-drafts`, { timeout: 20000 })
     await page.waitForTimeout(1000)
     pulses.length = 0
     await page.waitForTimeout(11000)
-    check(pulses.length === 0, `на «На одобрение» пульс «Прокачать ИИ» не ходит: ${pulses.length}`)
+    check(pulses.length === 0, `на «На одобрение» пульс редкий — за 11 с ни одного: ${pulses.length}`)
     reads.length = 0
     await page.goBack({ waitUntil: 'load' })
     await page.locator('[data-testid=ak-team]').waitFor({ timeout: 20000 })
