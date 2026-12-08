@@ -887,7 +887,7 @@ finally {
     restoreKnowledge()
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 DELETE FROM public.ai_knowledge_checks; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
-DELETE FROM public.ai_agent_drafts; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
+DELETE FROM public.ai_agent_drafts; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
 DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic');
 DO $$ BEGIN IF to_regclass('public.ai_merchant_refreshes') IS NOT NULL THEN DELETE FROM public.ai_merchant_refreshes WHERE true; END IF; END $$;
 DELETE FROM public.products WHERE slug IN (:'p', :'k');

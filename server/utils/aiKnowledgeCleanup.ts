@@ -15,6 +15,7 @@ import {
   cleanupMessage,
   parseCleanupReply,
 } from '~/utils/aiKnowledgeCleanup'
+import { aiLeased, AK_CLEAN_LEASE } from './aiLease'
 import { loadTextAsk } from './supplierQueries'
 import { readFailure } from './supplierVision'
 import { writerBudget } from './usageMeters'
@@ -218,13 +219,23 @@ function plural(n: number, one: string, few: string, many: string) {
   return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many
 }
 
+const EMPTY: AkCleanupResult = { checked: 0, hiddenAuto: 0, hiddenAi: 0, left: 0, more: false, off: null, error: null, costUsd: 0 }
+
 /**
  * Один проход чистки: до CLEANUP_PER_PASS запросов. Модель не ответила —
  * её пачка остаётся непроверенной до следующего прохода; правила работают
- * и без модели.
+ * и без модели. Один проход за раз — под арендой (8.12.2026): вторая вкладка
+ * или перезагрузка посреди чистки звали модель на те же запросы ещё раз.
+ * Что уже проверено, читается под арендой — иначе проход взял бы запросы,
+ * которые только что проверил другой.
  */
 export async function cleanupAiKnowledge(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<AkCleanupResult> {
-  const empty: AkCleanupResult = { checked: 0, hiddenAuto: 0, hiddenAi: 0, left: 0, more: false, off: null, error: null, costUsd: 0 }
+  const r = await aiLeased(db, AK_CLEAN_LEASE, () => cleanupPass(db, adminId, now))
+  return r === 'busy' ? { ...EMPTY, off: 'busy' } : r
+}
+
+async function cleanupPass(db: SupabaseClient, adminId: string | null, now: Date): Promise<AkCleanupResult> {
+  const empty: AkCleanupResult = { ...EMPTY }
   const k = await known(db)
   if (cleanupNotInstalled(k.error))
     return { ...empty, off: 'migration' }

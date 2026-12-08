@@ -58,8 +58,27 @@ export interface TeamFacts {
   know: { phrases: number, shopping: number | null, rules: number, examples: number }
   /** Сбои сегодня по роботам (журнал агента) */
   failed: Record<TeamAgentId, number>
-  /** Что идёт прямо сейчас: в этой вкладке; writing — и в любой другой (аренда черновика на сервере) */
+  /**
+   * Что идёт прямо сейчас: в этой вкладке; налив, чистка и черновик — и в
+   * любой другой (аренды на сервере, черновик с 6.12, налив и чистка с 8.12.2026)
+   */
   busy: { pouring: boolean, cleaning: boolean, counting: boolean, checking: boolean, writing: boolean }
+}
+
+/**
+ * Чем кончился налив (8.12.2026): done — налито; fail — нет, причина в
+ * уведомлении; busy — налив уже идёт (другая вкладка или начат до
+ * перезагрузки); fresh — пока страница была открыта, налила другая вкладка
+ */
+export type TeamPour = 'done' | 'fail' | 'busy' | 'fresh'
+
+/** Search Console и Merchant наливаются разом — общий итог шага; null — этот не наливали */
+export function teamPourOf(parts: readonly (TeamPour | null)[]): TeamPour {
+  for (const p of ['fail', 'done', 'busy'] as const) {
+    if (parts.includes(p))
+      return p
+  }
+  return 'fresh'
 }
 
 export interface TeamStep {

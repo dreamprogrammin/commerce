@@ -495,7 +495,7 @@ finally {
   if (started) {
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
-DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
+DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.brands WHERE slug = :'b';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-ad-%-${stamp}`, b: BRAND, c: CHILD, r: ROOT })

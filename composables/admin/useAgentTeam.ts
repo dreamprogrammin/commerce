@@ -1,6 +1,6 @@
 import type { Ref } from 'vue'
 import type { AgentDemandRun, AgentTeamPulse } from '@/utils/aiAgentDrafts'
-import type { TeamFacts, TeamStep, TeamStepId, TeamStepStatus } from '@/utils/aiAgentTeam'
+import type { TeamFacts, TeamPour, TeamStep, TeamStepId, TeamStepStatus } from '@/utils/aiAgentTeam'
 import type { AkPanel } from '@/utils/aiKnowledge'
 import { useDocumentVisibility } from '@vueuse/core'
 import { useAgentDrafts } from '@/composables/admin/useAgentDrafts'
@@ -15,10 +15,10 @@ type Ok = Extract<AkPanel, { state: 'ok' }>
 const PULSE_MS = 5000
 
 export interface TeamActions {
-  /** Налить старое; false — не налилось (причина — в уведомлении страницы) */
-  pour: (what: { gsc: boolean, merchant: boolean }) => Promise<boolean>
-  /** Почистить непроверенные запросы; null — не вышло */
-  clean: () => Promise<{ checked: number, hidden: number } | null>
+  /** Налить старое; что вышло — TeamPour (уже идёт и уже свежее — шаг пропущен) */
+  pour: (what: { gsc: boolean, merchant: boolean }) => Promise<TeamPour>
+  /** Почистить непроверенные запросы; busy — чистка уже идёт; null — не вышло */
+  clean: () => Promise<{ checked: number, hidden: number } | 'busy' | null>
   /** Свежий ответ страницы знаний */
   refreshPanel: () => Promise<void>
 }
@@ -33,7 +33,9 @@ const n = (v: number) => v.toLocaleString('ru-RU')
  * Лимиты прежние: 5 черновиков в день, $10 в месяц — их держит сервер.
  *
  * Пульс раз в 5 с — то, что меняется из других вкладок: пишет ли кто-то
- * черновик (аренда), сколько написано и ждёт, сбои дня. Страницы удерживаются
+ * черновик, наливает или чистит (аренды), сколько написано и ждёт, сбои дня.
+ * Налив и чистка — одни на все вкладки (8.12.2026): занято — шаг пропущен,
+ * а страница перечитывает знания, когда другая вкладка закончит. Страницы удерживаются
  * (`<NuxtPage :keepalive>` в app.vue): ушли — пульс и обход стоят; вернулись —
  * обход заново (у кого работы нет, того не будят).
  */
@@ -64,7 +66,7 @@ export function useAgentTeam(panel: Ref<Ok | null>, busy: { pouring: Ref<boolean
         : null,
       know: { phrases: p?.refresh?.phrases ?? 0, shopping: merchant?.products ?? null, rules: p?.rules.length ?? 0, examples: p?.flow?.verdicts.better ?? 0 },
       failed,
-      busy: { pouring: busy.pouring.value, cleaning: busy.cleaning.value, counting: counting.value, checking: checking.value, writing: !!pl?.writing || drafts.writing.value },
+      busy: { pouring: busy.pouring.value || !!pl?.pouring, cleaning: busy.cleaning.value || !!pl?.cleaning, counting: counting.value, checking: checking.value, writing: !!pl?.writing || drafts.writing.value },
     }
   })
   const view = computed(() => teamView(facts.value, steps.value))
@@ -74,8 +76,14 @@ export function useAgentTeam(panel: Ref<Ok | null>, busy: { pouring: Ref<boolean
       const r = await adminFetch<{ state: AgentTeamPulse | null }>('/api/admin/ai-agent/team')
       const before = pulse.value
       pulse.value = r.state
+      if (!r.state || running.value)
+        return
       // Другая вкладка дописала черновик или его решили — облака по свежим цифрам
-      if (before && r.state && !running.value && (before.today !== r.state.today || before.pending !== r.state.pending))
+      const drafted = before && (before.today !== r.state.today || before.pending !== r.state.pending)
+      // Налив или чистка кончились позже, чем страница прочла знания: налила или почистила
+      // другая вкладка. Своя перечитывает сама сразу после работы — у неё время совпадает
+      const behind = !!r.state.doneAt && !!panel.value && r.state.doneAt > (panel.value.doneAt ?? '')
+      if (drafted || behind)
         await Promise.all([drafts.refresh(), actions.refreshPanel()])
     }
     catch {
@@ -87,15 +95,25 @@ export function useAgentTeam(panel: Ref<Ok | null>, busy: { pouring: Ref<boolean
     steps.value = steps.value.map(s => s.id === id ? { id, status, note } : s)
   }
 
-  async function step(id: TeamStepId): Promise<{ ok: boolean, note: string }> {
+  /** skip — работу делает другая вкладка или её уже сделали: шаг пропущен, а не провален */
+  async function step(id: TeamStepId): Promise<{ ok: boolean, note: string, skip?: boolean }> {
     const f = facts.value
     switch (id) {
       case 'pour': {
-        const ok = await actions.pour({ gsc: f.gsc.stale, merchant: f.merchantStale })
-        return ok ? { ok, note: 'налито' } : { ok, note: 'не налилось — причина в уведомлении' }
+        const r = await actions.pour({ gsc: f.gsc.stale, merchant: f.merchantStale })
+        if (r === 'busy')
+          return { ok: true, skip: true, note: 'налив уже идёт' }
+        if (r === 'fresh') {
+          // Страница уже перечитала знания — «свежее — налито …» по ним
+          const w = teamWork(facts.value, 'pour')
+          return { ok: true, skip: true, note: w.has ? 'уже налито' : w.why }
+        }
+        return r === 'done' ? { ok: true, note: 'налито' } : { ok: false, note: 'не налилось — причина в уведомлении' }
       }
       case 'clean': {
         const r = await actions.clean()
+        if (r === 'busy')
+          return { ok: true, skip: true, note: 'чистка уже идёт' }
         return r ? { ok: true, note: `проверено ${n(r.checked)}, убрано ${n(r.hidden)}` } : { ok: false, note: 'не вышло — причина в уведомлении' }
       }
       case 'demand': {
@@ -166,7 +184,7 @@ export function useAgentTeam(panel: Ref<Ok | null>, busy: { pouring: Ref<boolean
         set(id, 'run', w.why)
         worked = true
         const r = await step(id)
-        set(id, r.ok ? 'done' : 'fail', r.note)
+        set(id, r.skip ? 'skip' : r.ok ? 'done' : 'fail', r.note)
       }
     }
     finally {

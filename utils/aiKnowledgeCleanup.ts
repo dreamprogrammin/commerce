@@ -204,8 +204,8 @@ export interface AkCleanupResult {
   left: number
   /** Есть ещё непроверенные — страница зовёт ещё раз */
   more: boolean
-  /** Почему модель не спрашивали: нет миграции, ключа ИИ, денег агента */
-  off: 'migration' | 'key' | 'budget' | null
+  /** Почему модель не спрашивали: нет миграции, ключа ИИ, денег агента; busy — чистка уже идёт (другая вкладка или начата до перезагрузки, 8.12.2026) */
+  off: 'migration' | 'key' | 'budget' | 'busy' | null
   error: string | null
   costUsd: number
 }

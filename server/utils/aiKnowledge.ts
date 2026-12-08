@@ -1,9 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
 import type { OfferDemandTopic, TopicSite } from '~/utils/offerDemand'
-import { AK_STALE_HOURS, akEntities, akMerge, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
+import type { ScKeyFile } from '~/utils/searchConsole'
+import { akEntities, akMerge, akPourStale, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
 import { topicSiteDemand } from '~/utils/offerDemand'
 import { aiKnowledgeCleanupState } from './aiKnowledgeCleanup'
+import { aiLeased, AK_POUR_LEASE } from './aiLease'
 import { searchConsoleKey, searchConsoleQueryPages, searchConsoleSite } from './searchConsole'
 
 /**
@@ -111,7 +113,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
   const keyRaw = await searchConsoleKey(db)
   const key = keyRaw === 'not-installed' ? 'not-installed' : keyRaw ? 'ok' : 'no-key'
   const info = refresh.info
-  const stale = key === 'ok' && (!info || now.getTime() - new Date(info.at).getTime() > AK_STALE_HOURS * 3600_000)
+  const stale = key === 'ok' && akPourStale(info?.at, now)
 
   const lists: Record<AkScope, AkEntity[]> = { category: [], brand: [], product: [] }
   if (info) {
@@ -232,13 +234,32 @@ export interface AiKnowledgeRefreshResult {
 }
 
 /**
- * Обновить хранилище из Search Console. Ключа нет — 409; Google не пускает —
- * ScAccessError (маршрут отдаёт его текст как есть).
+ * Налив пропущен (8.12.2026): busy — уже идёт (другая вкладка или начат до
+ * перезагрузки), fresh — пока страница была открыта, налила другая вкладка
  */
-export async function refreshAiKnowledge(db: SupabaseClient, adminId: string, today = new Date().toISOString().slice(0, 10)): Promise<AiKnowledgeRefreshResult> {
+export interface AiPourSkipped { off: 'busy' | 'fresh' }
+
+/**
+ * Обновить хранилище из Search Console. Ключа нет — 409; Google не пускает —
+ * ScAccessError (маршрут отдаёт его текст как есть). Один налив за раз — под
+ * арендой; auto (сама страница при открытии) — только если всё ещё старое.
+ */
+export async function refreshAiKnowledge(db: SupabaseClient, adminId: string, today = new Date().toISOString().slice(0, 10), opts: { auto?: boolean, now?: Date } = {}): Promise<AiKnowledgeRefreshResult | AiPourSkipped> {
   const key = await searchConsoleKey(db)
   if (key === 'not-installed' || !key)
     throw createError({ statusCode: 409, message: 'Сначала ключ Search Console — карточка «Сайт в Google» на «Умном закупе»' })
+  const r = await aiLeased(db, AK_POUR_LEASE, async () => {
+    if (opts.auto) {
+      const last = await latestRefresh(db)
+      if (!last.error && !akPourStale(last.info?.at, opts.now ?? new Date()))
+        return { off: 'fresh' } as const
+    }
+    return pourSearchConsole(db, adminId, key, today)
+  })
+  return r === 'busy' ? { off: 'busy' } : r
+}
+
+async function pourSearchConsole(db: SupabaseClient, adminId: string, key: ScKeyFile, today: string): Promise<AiKnowledgeRefreshResult> {
   const site = await searchConsoleSite(key)
   const { start, end } = akWindow(today)
   const [api, ids] = await Promise.all([searchConsoleQueryPages(key, site, start, end), siteIds(db)])

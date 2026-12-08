@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
+import type { AiLease } from './aiLease'
 import type { AgentDemandRun, AgentDraft, AgentDraftsState, AgentRunResult, AgentTeamPulse, DraftKind, DraftStatus, ProductTopic, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
 import type { AkFlow, AkFlowRow } from '~/utils/aiKnowledgeFlow'
-import { randomUUID } from 'node:crypto'
 import {
   agentDayStart,
   agentQueue,
@@ -27,6 +27,7 @@ import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/v
 import { agentExamplesBlock, agentResultsState, resultsNotInstalled, runAgentResults } from './aiAgentResults'
 import { aiKnowledgeForWriter } from './aiKnowledge'
 import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
+import { aiLeased, aiLeaseHeld, aiLeaseRows, AK_WORK_KEYS, akWork } from './aiLease'
 import { aiMerchantByProduct } from './aiMerchant'
 import { claudeFor } from './contentWriter'
 import { runRevalidation } from './runRevalidation'
@@ -59,30 +60,7 @@ const WRITE_TIMEOUT_MS = 90_000
  * попыток по WRITE_TIMEOUT_MS (claudeFor: maxRetries 1) и пауза между ними;
  * при сроке в одну попытку (150 с до 6.12) аренда истекала посреди повтора.
  */
-const LEASE_KEY = 'ai_agent_draft_lease'
-const LEASE_MS = WRITE_TIMEOUT_MS * 2 + 60_000
-const LEASE_FREE = '1970-01-01T00:00:00Z'
-
-async function takeLease(db: SupabaseClient): Promise<string | null> {
-  const { error: seed } = await db.from('ai_settings').upsert({ key: LEASE_KEY, value: { token: null }, updated_at: LEASE_FREE }, { onConflict: 'key', ignoreDuplicates: true })
-  if (seed)
-    fail(seed)
-  const token = randomUUID()
-  const { data, error } = await db.from('ai_settings')
-    .update({ value: { token }, updated_at: new Date().toISOString() })
-    .eq('key', LEASE_KEY)
-    .lt('updated_at', new Date(Date.now() - LEASE_MS).toISOString())
-    .select('key')
-  if (error)
-    fail(error)
-  return data?.length ? token : null
-}
-
-async function releaseLease(db: SupabaseClient, token: string) {
-  const { error } = await db.from('ai_settings').update({ value: { token: null }, updated_at: LEASE_FREE }).eq('key', LEASE_KEY).eq('value->>token', token)
-  if (error)
-    console.error('[ai-agent] аренда не отпущена:', error.message)
-}
+const DRAFT_LEASE: AiLease = { key: 'ai_agent_draft_lease', ms: WRITE_TIMEOUT_MS * 2 + 60_000 }
 const MAX_TOKENS = 8000
 /** Как у «Текстов для сайта»: описание по готовым правилам — не задача на долгие раздумья */
 const EFFORT = 'low'
@@ -366,15 +344,8 @@ export async function runAgentDraft(db: SupabaseClient, adminId: string | null, 
   if (draftsNotInstalled(await expireOld(db, now)))
     return { made: 0, draftId: null, more: false, off: 'migration', error: null }
   // Пишет уже другой проход — не звать модель второй раз для той же страницы
-  const lease = await takeLease(db)
-  if (!lease)
-    return { made: 0, draftId: null, more: false, off: 'busy', error: null }
-  try {
-    return await writeOne(db, adminId, now)
-  }
-  finally {
-    await releaseLease(db, lease)
-  }
+  const r = await aiLeased(db, DRAFT_LEASE, () => writeOne(db, adminId, now))
+  return r === 'busy' ? { made: 0, draftId: null, more: false, off: 'busy', error: null } : r
 }
 
 async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): Promise<AgentRunResult> {
@@ -617,8 +588,8 @@ export async function runAgentDemand(db: SupabaseClient, adminId: string | null,
  */
 export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Promise<AgentTeamPulse | null> {
   const dayStart = agentDayStart(now)
-  const [lease, today, pending, demand, results, log] = await Promise.all([
-    db.from('ai_settings').select('value, updated_at').eq('key', LEASE_KEY).maybeSingle(),
+  const [leases, today, pending, demand, results, log] = await Promise.all([
+    aiLeaseRows(db, [DRAFT_LEASE.key, ...AK_WORK_KEYS]),
     db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).gte('created_at', dayStart),
     db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).eq('status', 'pending').gt('expires_at', now.toISOString()),
     db.from('product_search_volume').select('refreshed_at').order('refreshed_at', { ascending: false }).limit(1),
@@ -627,7 +598,7 @@ export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Prom
   ])
   if (draftsNotInstalled(today.error))
     return null
-  for (const r of [lease, today, pending, log]) {
+  for (const r of [today, pending, log]) {
     if (r.error)
       fail(r.error)
   }
@@ -635,10 +606,10 @@ export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Prom
     fail(demand.error)
   if (results.error && !resultsNotInstalled(results.error))
     fail(results.error)
-  const held = lease.data as { value: { token?: string | null } | null, updated_at: string } | null
   return {
     at: now.toISOString(),
-    writing: !!held?.value?.token && Date.parse(held.updated_at) > now.getTime() - LEASE_MS,
+    writing: aiLeaseHeld(leases.find(r => r.key === DRAFT_LEASE.key), DRAFT_LEASE, now),
+    ...akWork(leases, now),
     today: today.count ?? 0,
     pending: pending.count ?? 0,
     demandDue: demand.error ? null : demandDue((demand.data as { refreshed_at: string }[] | null)?.[0]?.refreshed_at ?? null, now),

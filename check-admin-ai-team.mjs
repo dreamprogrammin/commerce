@@ -121,6 +121,10 @@ const JUNK_AUTO = 'на каспи найди'
 const JUNK_AI = 'que marca es'
 const LATE = 'зачем жирафу длинная шея'
 const LATE_LG = 'почему зебра полосатая'
+// Две вкладки разом (8.12.2026): новые запросы следующего налива — их разбирает только модель
+const NEW_A = 'подарок на годик'
+const NEW_B = 'что подарить на год'
+const NEW_C = 'машинка каталка для малыша'
 const u = p => `https://uhti.kz${p}`
 const q = (phrase, page, impressions, position) => ({ keys: [phrase, page], impressions, clicks: 0, ctr: 0, position })
 // В очередь Писателю — «А», «Б» и раздел (8–25 место, от 30 показов); «Итог» одобрен — его проверяет Проверяющий
@@ -146,6 +150,41 @@ const MC_ACCOUNT = '5757081769'
 const SITE = 'sc-domain:uhti.kz'
 const ids = {}
 const gsc = { queries: 0, results: 0, merchant: 0 }
+/** Запросы, которые Google вернёт в следующих наливах сверх ROWS */
+const extraRows = []
+/**
+ * Придержать ответ Search Console, Merchant или модели на чистку, пока страж не
+ * отпустит (8.12.2026): так вторая вкладка открывается ровно посреди налива или чистки
+ */
+const gate = { gsc: null, mc: null, clean: null }
+/**
+ * Ворота открываются сами раньше, чем сервер бросит ждать ответа: Search Console — 10 с,
+ * Merchant — 15, модель — 45. Иначе налив падает по таймауту, и страж видит сбой вместо двойного налива
+ */
+const GATE_MS = { gsc: 7500, mc: 12000, clean: 20000 }
+function hold(name) {
+  let release
+  let timer
+  const g = {
+    p: new Promise(r => (release = r)),
+    arm: () => (timer ??= setTimeout(() => g.open(), GATE_MS[name])),
+    open: () => {
+      clearTimeout(timer)
+      if (gate[name] === g)
+        gate[name] = null
+      release()
+    },
+  }
+  gate[name] = g
+}
+/** Ждать ворота; отсчёт до самооткрытия — с прихода первого запроса, а не с hold() */
+async function through(name) {
+  const g = gate[name]
+  if (g) {
+    g.arm()
+    await g.p
+  }
+}
 
 /* «Итог» до одобрения — 14-е место, после — 9-е: поднялся */
 function pageRows(path, start, end) {
@@ -186,6 +225,7 @@ const stub = http.createServer(async (req, res) => {
     gsc.merchant++
     // Налив не мгновенный — Главный успевает «пить»
     await new Promise(r => setTimeout(r, 1200))
+    await through('mc')
     if (body.query?.includes('FROM product_performance_view'))
       return send(200, { results: [{ productPerformanceView: { offerId: ids.products.a, impressions: '300', clicks: '1' } }] })
     if (body.query?.endsWith('FROM product_view'))
@@ -201,8 +241,9 @@ const stub = http.createServer(async (req, res) => {
       gsc.queries++
       // Налив не мгновенный — Главный успевает «пить»
       await new Promise(r => setTimeout(r, 1200))
+      await through('gsc')
       const from = body.startRow ?? 0
-      return send(200, { rows: ROWS.slice(from, from + (body.rowLimit ?? 1000)), responseAggregationType: 'byPage' })
+      return send(200, { rows: [...ROWS, ...extraRows].slice(from, from + (body.rowLimit ?? 1000)), responseAggregationType: 'byPage' })
     }
     if (dims === 'date') {
       gsc.results++
@@ -239,6 +280,7 @@ const aiStub = http.createServer(async (req, res) => {
     const list = user.split('\n').slice(1).map(l => l.replace(/^\d+\. /, '').split(' → ')[0])
     ai.calls.push({ kind: 'clean', at: Date.now(), list })
     await new Promise(r => setTimeout(r, ai.cleanDelay))
+    await through('clean')
     return reply(JSON.stringify({ flags: list.flatMap((p, i) => p === JUNK_AI ? [{ i, verdict: 'offtopic', reason: 'вопрос на испанском' }] : []) }))
   }
   const system = Array.isArray(body.system) ? body.system.map(b => b.text).join('\n') : String(body.system ?? '')
@@ -340,7 +382,7 @@ async function main() {
     throw new Error('На локальной базе нет миграции 20261206120000_product_search_volume')
   if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules)
     + (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM public.ai_usage_daily)
-    + (SELECT count(*) FROM vault.secrets WHERE name = 'search_console_key' OR name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key <> 'ai_agent_draft_lease');`) !== '0') {
+    + (SELECT count(*) FROM vault.secrets WHERE name = 'search_console_key' OR name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key NOT LIKE '%\\_lease');`) !== '0') {
     throw new Error('На локальной базе уже есть черновики, журнал агента, знания ИИ, спрос товаров, ключи или настройки ИИ — страж их не трогает')
   }
   mcInstalled = psql(`SELECT to_regclass('public.ai_merchant_refreshes') IS NOT NULL;`) === 't'
@@ -514,6 +556,120 @@ async function main() {
     const again = await plan()
     check(again[0].startsWith('pour:skip:свежее — налито ') && again.slice(1).join(' · ') === ['clean:skip:нечего — все запросы проверены', 'demand:skip:сегодня уже посчитан', 'results:skip:проверять нечего', 'drafts:skip:очередь пуста'].join(' · ') && posts.length === 0, `второе открытие — все пропущены, запросов агенту нет: ${again.join(' · ')} (${posts.join(', ')})`)
 
+    // 4б) две вкладки разом и перезагрузка посреди налива (8.12.2026). Налив и чистку делает одна
+    // вкладка, вторая пропускает — а не делает то же самое ещё раз. Без аренды на сервере обе наливали
+    // Search Console и Merchant и обе звали модель чистить одни и те же запросы — это деньги
+    {
+      const cleanCalls = () => ai.calls.filter(c => c.kind === 'clean').length
+      const count = () => ({
+        gsc: gsc.queries,
+        mc: gsc.merchant,
+        clean: cleanCalls(),
+        refreshes: Number(psql(`SELECT count(*) FROM public.ai_knowledge_refreshes;`)),
+        pours: mcInstalled ? Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) : 0,
+        cleanups: Number(psql(`SELECT count(*) FROM public.ai_agent_log WHERE task = 'cleanup';`)),
+      })
+      const stepOf = (pg, id) => pg.locator(STEP(id)).evaluate(e => `${e.dataset.status}:${(e.querySelector('[data-testid=ak-team-step-note]')?.textContent ?? '').replace(/\s+/g, ' ').trim()}`).catch(() => null)
+      const stepIs = (pg, id, status, ms = 20000) => pg.waitForFunction(([sel, st]) => document.querySelector(sel)?.dataset.status === st, [STEP(id), status], { timeout: ms }).then(() => true, () => false)
+      const settled = pg => pg.waitForFunction(() => {
+        const s = [...document.querySelectorAll('[data-testid=ak-team-step]')]
+        return s.length === 5 && s.every(e => ['done', 'skip', 'fail'].includes(e.dataset.status)) && !document.querySelector('[data-testid=ak-team-running]')
+      }, null, { timeout: 120000 }).then(() => true, () => false)
+      const waitTrue = async (fn, ms) => {
+        for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(200)) {
+          if (fn())
+            return true
+        }
+        return false
+      }
+      const tab1 = await ctx.newPage()
+      const tab2 = await ctx.newPage()
+      try {
+        // Налив устарел, у Google — два новых запроса, разобрать их может только модель
+        psql(`UPDATE public.ai_knowledge_refreshes SET created_at = created_at - interval '2 days';`)
+        if (mcInstalled)
+          psql(`UPDATE public.ai_merchant_refreshes SET at = at - interval '2 days';`)
+        extraRows.push(q(NEW_A, u(pathOf('a')), 60, 12), q(NEW_B, u(pathOf('b')), 50, 13))
+        const was = count()
+        hold('gsc')
+        if (mcInstalled)
+          hold('mc')
+        try {
+          await tab1.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+          check(await waitTrue(() => gsc.queries === was.gsc + 1 && (!mcInstalled || gsc.merchant === was.mc + 2), 30000), `первая вкладка наливает: Search Console ${gsc.queries - was.gsc}, Merchant ${gsc.merchant - was.mc}`)
+          await tab2.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+          const skipped = await stepIs(tab2, 'pour', 'skip')
+          check(skipped && await stepOf(tab2, 'pour') === 'skip:налив уже идёт' && gsc.queries === was.gsc + 1 && (!mcInstalled || gsc.merchant === was.mc + 2), `вторая вкладка налив пропускает — наливает первая: «${await stepOf(tab2, 'pour')}», Search Console ${gsc.queries - was.gsc}, Merchant ${gsc.merchant - was.mc}`)
+          check(await tab2.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'drink', MAIN, { timeout: 12000 }).then(() => true, () => false), 'Главный второй вкладки пьёт вместе с первой — по пульсу')
+          // Кнопкой во второй вкладке, пока наливает первая, — уведомление, а не второй налив
+          if (mcInstalled) {
+            await tab2.locator('[data-testid=ak-can-merchant]').click()
+            await tab2.locator('[data-testid=ak-merchant-pour]').click()
+            const busyToast = tab2.locator('[data-sonner-toast]').filter({ has: tab2.locator('[data-title]', { hasText: /^Merchant Center уже наливается$/ }) })
+            const shown = await busyToast.waitFor({ timeout: 8000 }).then(() => true, () => false)
+            const desc = shown ? await busyToast.locator('[data-description]').evaluate(e => ({ text: e.textContent.replace(/\s+/g, ' ').trim(), cut: e.scrollHeight > e.clientHeight + 1 })) : null
+            check(shown && desc?.text === 'Начат в другой вкладке или до перезагрузки — данные придут сами' && !desc.cut && gsc.merchant === was.mc + 2, `кнопка во второй вкладке — «Merchant Center уже наливается»: «${desc?.text}»${desc?.cut ? ' (обрезано)' : ''}, к Merchant ${gsc.merchant - was.mc}`)
+          }
+        }
+        finally {
+          gate.gsc?.open()
+          gate.mc?.open()
+        }
+        check(await settled(tab1) && await settled(tab2), `обе вкладки закончили обход: ${await stepOf(tab1, 'clean')} / ${await stepOf(tab2, 'clean')}`)
+        const got = count()
+        check(got.refreshes === was.refreshes + 1 && got.pours === was.pours + (mcInstalled ? 1 : 0) && got.clean === was.clean + 1 && got.cleanups === was.cleanups + 1, `налито и почищено по разу: Search Console ${got.refreshes - was.refreshes}, Merchant ${got.pours - was.pours}, модель на чистку ${got.clean - was.clean}, в журнале чисток ${got.cleanups - was.cleanups}`)
+        check(psql(`SELECT count(*) FROM public.ai_knowledge_checks WHERE phrase IN (:'a', :'b');`, { a: NEW_A, b: NEW_B }) === '2', 'новые запросы проверены')
+        // Вторая вкладка увидела свежий налив сама, без перезагрузки: пульс сказал, что налив кончился
+        const known = `${Number(psql(`SELECT phrases FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`))} запросов`
+        check(await tab2.waitForFunction(v => document.querySelector('[data-testid=ak-can-gsc-value]')?.textContent.replace(/\s+/g, ' ').trim() === v, known, { timeout: 15000 }).then(() => true, () => false), `вторая вкладка показывает свежий налив: «${sp(await tab2.locator('[data-testid=ak-can-gsc-value]').textContent().catch(() => ''))}», ждали «${known}»`)
+
+        // Чистит первая — вторая не зовёт модель на те же запросы
+        psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
+          SELECT 'search_console', :'ph', :'pg', 'product', :'p', 30, 0, 14, max(id) FROM public.ai_knowledge_refreshes;`, { ph: NEW_C, pg: pathOf('a'), p: ids.products.a })
+        const was2 = count()
+        hold('clean')
+        try {
+          await tab1.reload({ waitUntil: 'load' })
+          check(await waitTrue(() => cleanCalls() === was2.clean + 1, 30000), 'первая вкладка чистит — модель думает')
+          await tab2.reload({ waitUntil: 'load' })
+          const skippedClean = await stepIs(tab2, 'clean', 'skip')
+          check(skippedClean && await stepOf(tab2, 'clean') === 'skip:чистка уже идёт' && cleanCalls() === was2.clean + 1, `вторая вкладка чистку пропускает: «${await stepOf(tab2, 'clean')}», модель на чистку ${cleanCalls() - was2.clean}`)
+          check(await tab2.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'clean', BOT('cleaner'), { timeout: 12000 }).then(() => true, () => false), 'Чистильщик второй вкладки метёт вместе с первой — по пульсу')
+        }
+        finally {
+          gate.clean?.open()
+        }
+        check(await settled(tab1) && await settled(tab2), 'обе вкладки закончили обход после чистки')
+        const got2 = count()
+        check(got2.clean === was2.clean + 1 && got2.cleanups === was2.cleanups + 1 && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: NEW_C }) === 'ok', `модель на чистку — один раз: ${got2.clean - was2.clean}, в журнале ${got2.cleanups - was2.cleanups}`)
+
+        // Перезагрузка посреди налива Merchant: первый налив ещё идёт на сервере — второй не начинается
+        if (mcInstalled) {
+          psql(`UPDATE public.ai_merchant_refreshes SET at = at - interval '2 days';`)
+          const was3 = count()
+          hold('mc')
+          try {
+            await tab1.reload({ waitUntil: 'load' })
+            check(await waitTrue(() => gsc.merchant === was3.mc + 2, 30000), 'налив Merchant идёт — Google держит ответ')
+            await tab1.reload({ waitUntil: 'load' })
+            const skippedMc = await stepIs(tab1, 'pour', 'skip')
+            check(skippedMc && await stepOf(tab1, 'pour') === 'skip:налив уже идёт' && gsc.merchant === was3.mc + 2, `после перезагрузки налив не повторяется: «${await stepOf(tab1, 'pour')}», к Merchant ${gsc.merchant - was3.mc}`)
+          }
+          finally {
+            gate.mc?.open()
+          }
+          check(await waitTrue(() => Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === was3.pours + 1, 20000), 'первый налив дошёл до базы, хотя страницу перезагрузили')
+          check(await settled(tab1), 'после перезагрузки обход закончен')
+          await page.waitForTimeout(1500)
+          check(count().pours === was3.pours + 1 && gsc.merchant === was3.mc + 2, `Merchant налит один раз: ${count().pours - was3.pours}, запросов к Google ${gsc.merchant - was3.mc}`)
+        }
+      }
+      finally {
+        await tab1.close()
+        await tab2.close()
+      }
+    }
+
     // 5) пишет другая вкладка — у Писателя печатает и здесь: аренда на сервере, пульс раз в 5 с
     psql(`UPDATE public.ai_settings SET value = '{"token": "proba"}', updated_at = now() WHERE key = 'ai_agent_draft_lease';`)
     check(await until(w => document.querySelector(w)?.dataset.mood === 'type', BOT('writer'), 12000), 'аренду держит другая вкладка — Писатель печатает')
@@ -666,7 +822,7 @@ finally {
   if (started) {
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules; DELETE FROM public.ai_knowledge_checks;
-DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic'); DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
+DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic'); DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
 DO $$ BEGIN IF to_regclass('public.ai_merchant_refreshes') IS NOT NULL THEN DELETE FROM public.ai_merchant_refreshes WHERE true; END IF; END $$;
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-at-%-${stamp}`, c: CHILD, r: ROOT })
@@ -674,6 +830,8 @@ DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-at-%-${s
   for (const id of users)
     await fetch(`${SUPA}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: serviceHeaders })
   stub.close()
+  for (const g of Object.values(gate))
+    g?.open()
   aiStub.close()
 }
 console.log(fails.length ? `\nПРОВАЛОВ: ${fails.length}` : '\nВсё зелёное')

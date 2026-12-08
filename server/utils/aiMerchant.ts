@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { AiPourSkipped } from './aiKnowledge'
 import type { AkMerchantInfo, McPerfRow, McStatusRow } from '~/utils/aiMerchant'
+import type { ScKeyFile } from '~/utils/searchConsole'
 import process from 'node:process'
-import { mcRows, mcWindow } from '~/utils/aiMerchant'
+import { akPourStale } from '~/utils/aiKnowledge'
+import { MC_STALE_HOURS, mcRows, mcWindow } from '~/utils/aiMerchant'
+import { aiLeased, MC_POUR_LEASE } from './aiLease'
 import { googleStubBase, ScAccessError, searchConsoleKey, searchConsoleToken } from './searchConsole'
 
 /**
@@ -73,10 +77,25 @@ async function mcSearch<T>(key: { email: string, privateKey: string }, query: st
 const almatyToday = (now: Date) => new Date(now.getTime() + 5 * 3600_000).toISOString().slice(0, 10)
 
 /** «Налить» Merchant Center: показы и клики «Покупок» за 3 месяца и статусы товаров — одной транзакцией */
-export async function refreshAiMerchant(db: SupabaseClient, adminId: string, now = new Date()) {
+export async function refreshAiMerchant(db: SupabaseClient, adminId: string, now = new Date(), opts: { auto?: boolean } = {}): Promise<AiMerchantPour | AiPourSkipped> {
   const key = await searchConsoleKey(db)
   if (key === 'not-installed' || !key)
     throw createError({ statusCode: 409, message: 'Сначала ключ Search Console — карточка «Сайт в Google» на «Умном закупе»: Merchant Center читается тем же ключом' })
+  // Один налив за раз; сама страница при открытии (auto) — только если всё ещё старое (8.12.2026)
+  const r = await aiLeased(db, MC_POUR_LEASE, async () => {
+    if (opts.auto) {
+      const last = await aiMerchantInfo(db)
+      if (last !== 'not-installed' && !akPourStale(last?.at, now, MC_STALE_HOURS))
+        return { off: 'fresh' } as const
+    }
+    return pourMerchant(db, adminId, key, now)
+  })
+  return r === 'busy' ? { off: 'busy' } : r
+}
+
+export interface AiMerchantPour { products: number, impressions: number, clicks: number, notEligible: number, skipped: number }
+
+async function pourMerchant(db: SupabaseClient, adminId: string, key: ScKeyFile, now: Date): Promise<AiMerchantPour> {
   const w = mcWindow(almatyToday(now))
   const [perf, statuses] = await Promise.all([
     mcSearch<McPerfRow>(key, `SELECT offer_id, impressions, clicks FROM product_performance_view WHERE date BETWEEN '${w.start}' AND '${w.end}'`, 'productPerformanceView'),
