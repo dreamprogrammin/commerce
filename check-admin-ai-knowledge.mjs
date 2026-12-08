@@ -387,6 +387,12 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] })
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // Перехват выключает кеш браузера (8.12.2026). /api/categories отдаётся со
+    // stale-while-revalidate: устаревший ответ Chromium берёт из кеша и
+    // перепроверяет фоном, а фоновый запрос в headless не завершается —
+    // networkidle не наступал 30 с (на WSL 4 прогона из 20, проба
+    // воспроизводит всегда). Покупателю это не мешает: тишины сети он не ждёт.
+    await ctx.route('**/api/categories', r => r.continue())
     ctx.on('page', (page) => {
       page.on('pageerror', e => page.url().startsWith(BASE) && errors.push(e.message))
       page.on('console', m => m.type() === 'error' && page.url().startsWith(BASE) && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`${new URL(page.url()).pathname}: ${m.text()}`))
