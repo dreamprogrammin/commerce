@@ -360,6 +360,45 @@ export interface AgentDraftsState {
   results: AgentResultsState | null
   /** Записи журнала агента за сегодня */
   log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, costUsd: number }[]
+  /** Какую страницу агент возьмёт следующей (без сегодняшних сбойных) — облако Писателя (7.12.2026); null — очередь пуста */
+  next?: AgentNextPage | null
+}
+
+/** Голова очереди для облака Писателя: имя, показы и место в Google, спрос */
+export interface AgentNextPage {
+  kind: DraftKind
+  name: string
+  page: string
+  impressions: number
+  position: number
+  demand: number | null
+}
+
+/** Шаг 4 по слову Главного: пересчитан ли спрос и что вышло */
+export interface AgentDemandRun {
+  /** Миграции 20261206120000 нет */
+  installed: boolean
+  /** Пересчитан этим вызовом (раз в день по Алматы) */
+  recounted: boolean
+  products: number
+  withVolume: number
+}
+
+/** Пульс команды агентов (7.12.2026): «Прокачать ИИ» зовёт раз в 5 с, пока открыта */
+export interface AgentTeamPulse {
+  at: string
+  /** Кто-то пишет черновик сейчас — аренда занята (из любой вкладки) */
+  writing: boolean
+  /** Написано сегодня по Алматы */
+  today: number
+  /** Ждут одобрения */
+  pending: number
+  /** Спрос сегодня ещё не пересчитан; null — миграции 20261206120000 нет */
+  demandDue: boolean | null
+  /** Одобренных, у которых пора проверить итог; null — миграции 20261207120000 нет */
+  resultsDue: number | null
+  /** Журнал агента за сегодня, свежие первыми */
+  log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string }[]
 }
 
 export interface AgentRunResult {

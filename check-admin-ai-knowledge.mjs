@@ -191,16 +191,29 @@ const ROWS_3 = [
 
 // ---------- подставная модель ИИ ----------
 const AI_KEY = `sk-ant-proba-${Date.now()}`
-const aiLog = { calls: [] }
+const aiLog = { calls: [], drafts: [] }
 const aiStub = http.createServer(async (req, res) => {
   const send = (code, body) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
   const raw = await readBody(req)
   if (req.headers['x-api-key'] !== AI_KEY)
     return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })
-  if (req.method !== 'POST' || new URL(req.url, 'http://x').pathname !== '/v1/messages')
+  const { pathname } = new URL(req.url, 'http://x')
+  if (req.method === 'GET' && pathname.startsWith('/v1/models/'))
+    return send(200, { type: 'model', id: pathname.slice(11), display_name: 'Claude', created_at: '2026-01-01T00:00:00Z', capabilities: { effort: { low: { supported: true } } } })
+  if (req.method !== 'POST' || pathname !== '/v1/messages')
     return send(404, { type: 'error', error: { type: 'not_found_error', message: req.url } })
   const body = JSON.parse(raw || '{}')
   const text = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
+  // Команда агентов (7.12.2026): с ключом ИИ страница будит и Писателя. Его черновики — отдельно от
+  // чистки и без токенов: счёт вызовов модели и расход агента ниже — только про чистку
+  if (!text.startsWith('Запросы:')) {
+    const system = Array.isArray(body.system) ? body.system.map(b => b.text).join('\n') : String(body.system ?? '')
+    aiLog.drafts.push(text.slice(0, 80))
+    const reply = system.includes('ЗАДАНИЕ: тексты для карточки товара')
+      ? { description: '<p>Черновик Писателя</p>', seo_description: 'Толокар для детей от года — купить в Ухтышке с доставкой по Алматы и Казахстану, самовывоз бесплатно' }
+      : { seo_title: 'Толокары для детей в Алматы | Ухтышка', seo_text: '<p>Черновик Писателя для раздела</p>' }
+    return send(200, { id: `msg_d${aiLog.drafts.length}`, type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify(reply) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } })
+  }
   // «0. запрос → страница» — страница, куда привёл запрос (6.12)
   const lines = text.split('\n').slice(1).map(l => l.replace(/^\d+\. /, '').split(' → '))
   const list = lines.map(([p]) => p)
@@ -323,6 +336,9 @@ async function main() {
     throw new Error('На локальной базе нет миграции 20261204120000_ai_knowledge_cleanup')
   if (psql(`SELECT (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'supplier_vision_model')) + (SELECT count(*) FROM public.ai_usage_daily);`) !== '0')
     throw new Error('На локальной базе уже есть журнал агента, ключ ИИ или его настройки — страж их не трогает')
+  // С ключом ИИ «Прокачать ИИ» будит команду: Счётчик пересчитывает спрос, Писатель пишет черновики
+  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.product_search_volume);`) !== '0')
+    throw new Error('На локальной базе уже есть черновики агента или спрос товаров — страж их не трогает')
   started = true
   mcInstalled = psql(`SELECT to_regclass('public.ai_merchant_refreshes') IS NOT NULL;`) === 't'
   if (mcInstalled)
@@ -394,6 +410,11 @@ async function main() {
       throw new Error(`вход: ${loginError}`)
     const toast = title => page.locator('[data-sonner-toast] [data-title]').filter({ hasText: new RegExp(`^${title}$`) })
     const textOf = async loc => sp(await loc.textContent())
+    // Обход команды на «Прокачать ИИ» закончен: все пять шагов отмечены
+    const teamSettled = () => page.waitForFunction(() => {
+      const s = [...document.querySelectorAll('[data-testid=ak-team-step]')]
+      return s.length === 5 && s.every(e => e.dataset.status !== 'wait' && e.dataset.status !== 'run') && !document.querySelector('[data-testid=ak-team-running]')
+    }, null, { timeout: 60000 }).then(() => true, () => false)
     // Уведомления sonner (правый нижний угол) на ~4 с закрывают кнопки колонки правил — ждать, пока уйдут
     // Под курсором sonner ставит таймер на паузу — мышь увести
     const toastsGone = async () => {
@@ -485,13 +506,17 @@ async function main() {
         await ourDot.first().click()
         check((await textOf(page.locator('[data-testid=ak-dot-line]'))).includes('на сайте, день 10 из 33; итог '), `точка нажата — что за текст и когда итог: «${await textOf(page.locator('[data-testid=ak-dot-line]'))}»`)
 
-        // Робот (7.12.2026): ключа ИИ ещё нет — спит и зовёт на «Модели ИИ»; облачко — что знает
-        check(panel.flow.aiKey === false && await page.locator('[data-testid=ak-robot]').getAttribute('data-mood') === 'sleep' && await textOf(page.locator('[data-testid=ak-robot-mood]')) === 'спит', `робот без ключа ИИ — спит: ${await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')}`)
-        await page.locator('[data-testid=ak-robot]').click()
-        const said = await page.locator('[data-testid=ak-robot-line]').allTextContents()
-        check(said[0]?.includes('нет ключа ИИ') && said[1]?.trim().startsWith('Я знаю 8 запросов из Google') && said[2]?.trim().startsWith(`Сегодня написал ${panel.flow.today} из 5`) && await page.locator('[data-testid=ak-robot-key][href="/admin/ai"]').count() === 1, `облачко робота: ${JSON.stringify(said)}`)
-        await page.locator('[data-testid=ak-robot]').click()
-        check(await page.locator('[data-testid=ak-robot-say]').count() === 0, 'второе нажатие — облачко закрыто')
+        // Команда агентов (7.12.2026; робот склада — теперь Главный в ней): ключа ИИ ещё нет — Писатель спит
+        // и зовёт на «Модели ИИ», Чистильщик не обещает разобрать то, что разбирает только модель
+        check(await teamSettled(), 'обход команды закончен')
+        const writer = page.locator('[data-testid=ak-team-robot][data-robot=writer]')
+        const cleaner = page.locator('[data-testid=ak-team-robot][data-robot=cleaner]')
+        const think = loc => textOf(loc.locator('[data-testid=ak-team-think]'))
+        check(await writer.getAttribute('data-mood') === 'sleep' && await think(writer) === 'Нет ключа ИИ — без него не пишу' && await writer.locator('[data-testid=ak-team-link][href="/admin/ai"]').count() === 1, `Писатель без ключа ИИ — спит и зовёт на «Модели ИИ»: ${await writer.getAttribute('data-mood')}, «${await think(writer)}»`)
+        check(await cleaner.getAttribute('data-mood') === 'sleep' && await think(cleaner) === 'Непроверенных запросов: 3 — без ключа ИИ их не разобрать', `Чистильщик без ключа ИИ: «${await think(cleaner)}»`)
+        const mainSays = await think(page.locator('[data-testid=ak-team-main]'))
+        check(mainSays.startsWith('Я знаю 8 запросов из Google, ') && mainSays.endsWith(`${panel.rules.length} ${{ 0: 'ваших правил', 1: 'ваше правило' }[panel.rules.length] ?? '?'}, 0 образцов.`), `Главный — что знает: «${mainSays}»`)
+        check(await page.locator('[data-testid=ak-robot]').count() === 0, 'на складе отдельного робота нет')
 
         await page.locator('[data-testid=ak-can-gsc]').click()
         check(await textOf(page.locator('[data-testid=ak-source-gsc-line]')) === `8 запросов по 7 страницам за ${dm(start)} — ${dm(end)}`, `канистра нажата — откуда запросы: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
@@ -536,7 +561,7 @@ async function main() {
       const calls = stubLog.merchant.length
       const pours = Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`))
       await page.locator('[data-testid=ak-merchant-pour]').click()
-      check(await page.waitForFunction(() => document.querySelector('[data-testid=ak-robot]')?.getAttribute('data-mood') === 'drink', null, { timeout: 5000 }).then(() => true, () => false), 'наливают — робот пьёт')
+      check(await page.waitForFunction(() => document.querySelector('[data-testid=ak-team-main]')?.dataset.mood === 'drink', null, { timeout: 5000 }).then(() => true, () => false), 'наливают — Главный пьёт данные')
       await toast('Налито из Merchant Center').waitFor({ timeout: 30000 })
       check(stubLog.merchant.length === calls + 2 && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, 'кнопка — ещё один налив, отдельной строкой')
       stubState.mcAccess = false
@@ -569,7 +594,7 @@ async function main() {
     for (const end = Date.now() + 20000; Date.now() < end && waiting !== 'Ждут проверки: 3 из 8'; await page.waitForTimeout(250))
       waiting = await textOf(page.locator('[data-testid=ak-agent-checked]'))
     check(waiting === 'Ждут проверки: 3 из 8', `без ключа — ждут модели только запросы без слова из названия своей страницы: «${waiting}»`)
-    const agentNoKey = psql(`SELECT (SELECT string_agg(phrase || ':' || verdict || ':' || checked_by, ', ' ORDER BY phrase COLLATE "C") FROM public.ai_knowledge_checks) || ' / ' || (SELECT count(*) FROM public.ai_knowledge_rules) || ' / ' || (SELECT string_agg(summary, ' | ') FROM public.ai_agent_log);`)
+    const agentNoKey = psql(`SELECT (SELECT string_agg(phrase || ':' || verdict || ':' || checked_by, ', ' ORDER BY phrase COLLATE "C") FROM public.ai_knowledge_checks) || ' / ' || (SELECT count(*) FROM public.ai_knowledge_rules) || ' / ' || (SELECT string_agg(summary, ' | ') FROM public.ai_agent_log WHERE task = 'cleanup');`)
     check(agentNoKey === 'конструктор проба:ok:auto, проба для мальчиков:ok:auto, проба линейка:ok:auto, толокар:ok:auto, толокар машинка:ok:auto / 0 / Чистка запросов: проверено 5 запросов, оставлено по названию страницы 5, ИИ не спрашивали — нет ключа модели' && aiLog.calls.length === 0, `агент без ключа ИИ: годное правилами не прячет, модель не спрашивал, запросы про свою страницу проверил сам: ${agentNoKey}`)
 
     // 6) что ИИ знает: разделы (со всеми подразделами и товарами в них), бренды, товары
@@ -743,26 +768,28 @@ async function main() {
     check(leftToast === 'Агент проверил 1 запросМусора не нашёл', `открыли с ключом — непроверенные дочищены сами: «${leftToast}»`)
     check(aiLog.calls.length === 1 && aiLog.calls[0].model === 'claude-haiku-5-5' && aiLog.calls[0].format === 'json_schema' && aiLog.calls[0].system.startsWith('Ты помогаешь детскому магазину') && aiLog.calls[0].list.join() === 'игрушки алматы', `модель — Haiku по умолчанию, со схемой; ей — только то, что без неё не решить: ${JSON.stringify(aiLog.calls)}`)
     await page.locator('[data-testid=ak-agent-checked]').filter({ hasText: 'проверены' }).waitFor({ timeout: 20000 })
-    // Робот с ключом: свежий итог «поднял» — радуется; без него — готов писать
+    // Команда с ключом: свежий итог «поднял» — Проверяющий радуется, образец — в знаниях Главного
+    check(await teamSettled(), 'с ключом — обход команды закончен')
     if (psql(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'ai_agent_drafts' AND column_name = 'result_at';`) === '1') {
+      const checker = page.locator('[data-testid=ak-team-robot][data-robot=checker]')
       const better = psql(`INSERT INTO public.ai_agent_drafts (page_kind, product_id, page, status, before, after, impressions, position, model, decided_at, result, result_verdict, result_at)
         VALUES ('product', :'p', '/catalog/products/robot', 'approved', '{}', '{"description": "<p>Поднял</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', now() - interval '40 days', '{}', 'better', now() - interval '1 day') RETURNING id;`, { p: ids.product }).split('\n')[0]
       try {
         await page.reload({ waitUntil: 'networkidle' })
-        await page.locator('[data-testid=ak-robot]').waitFor({ timeout: 20000 })
-        check(await page.locator('[data-testid=ak-robot]').getAttribute('data-mood') === 'happy', `ключ есть, итог «поднял» вчера — робот радуется: ${await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')}`)
-        await page.locator('[data-testid=ak-robot]').click()
-        check((await textOf(page.locator('[data-testid=ak-robot-line]').first())).startsWith('Ура!') && (await page.locator('[data-testid=ak-robot-line]').nth(1).textContent()).includes('1 образец'), 'радуется — «Ура!», образец в счёте')
+        check(await teamSettled(), 'после перезагрузки обход закончен')
+        const said = await textOf(checker.locator('[data-testid=ak-team-think]'))
+        const knows = await textOf(page.locator('[data-testid=ak-team-main] [data-testid=ak-team-think]'))
+        check(await checker.getAttribute('data-mood') === 'happy' && said === `Ура! Страница «${PRODUCT_NAME}» поднялась в Google — текст в образцы` && knows.endsWith(', 1 образец.'), `итог «поднял» вчера — Проверяющий радуется: ${await checker.getAttribute('data-mood')}, «${said}»; Главный: «${knows}»`)
         if (SHOTS)
-          await page.locator('[data-testid=ak-store]').screenshot({ path: `${SHOTS}/ak-robot-1366.png` })
+          await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-happy-1366.png` })
       }
       finally {
         psql(`DELETE FROM public.ai_agent_drafts WHERE id = :'id';`, { id: better })
       }
       await page.reload({ waitUntil: 'networkidle' })
-      await page.locator('[data-testid=ak-robot]').waitFor({ timeout: 20000 })
-      const m = await page.locator('[data-testid=ak-robot]').getAttribute('data-mood')
-      check(m === 'ready' || m === 'clean', `итога нет, черновиков нет — робот готов писать: ${m}`)
+      check(await teamSettled(), 'итог убран — обход закончен')
+      const m = await checker.getAttribute('data-mood')
+      check(m !== 'happy', `итога нет — Проверяющий не радуется: ${m}`)
     }
     // Новое обновление — в нём мусор
     stubState.rows = ROWS_3
@@ -779,8 +806,8 @@ async function main() {
     check(hiddenRows === ['да:auto:слишком короткий', 'на каспи найди:auto:чужой магазин', 'njkjrfh:auto:набор букв', `${JUNK_AI}:ai:вопрос на испанском`].sort().join(', '), `в «Не использовать» — с источником и причиной: ${hiddenRows}`)
     check(psql(`SELECT string_agg(verdict || ':' || checked_by || ':' || n, ', ' ORDER BY verdict, checked_by) FROM (SELECT verdict, checked_by, count(*) AS n FROM public.ai_knowledge_checks GROUP BY 1, 2) x;`) === 'ok:ai:2, ok:auto:9, returned:owner:1, stop:ai:1, stop:auto:3', `проверенные запросы помечены — второй раз не пойдут; «детский мир», убранный владельцем из «не использовать» в шаге 9, — «вернул», агент его не спрячет: ${psql(`SELECT string_agg(verdict || ':' || checked_by || ':' || n, ', ' ORDER BY verdict, checked_by) FROM (SELECT verdict, checked_by, count(*) AS n FROM public.ai_knowledge_checks GROUP BY 1, 2) x;`)}`)
     // Haiku: $0.10 и $0.50 за миллион — 1 000 000 и 100 000 токенов заглушки = $0.15
-    check(psql(`SELECT task || '|' || status || '|' || cost_usd || '|' || input_tokens || '|' || output_tokens || '|' || (admin_id = :'a') FROM public.ai_agent_log ORDER BY id;`, { a: adminId }) === 'cleanup|done|0.0000|0|0|true\ncleanup|done|0.0000|0|0|true\ncleanup|done|0.1500|1000000|100000|true\ncleanup|done|0.1500|1000000|100000|true', `журнал агента — по записи на проход с токенами и ценой; два прохода без ключа — по названиям страниц, бесплатно: ${psql(`SELECT task || '|' || status || '|' || cost_usd FROM public.ai_agent_log ORDER BY id;`)}`)
-    check(psql(`SELECT model || '|' || input_tokens || '|' || output_tokens || '|' || posts FROM public.ai_usage_daily;`) === 'anthropic/claude-haiku-5-5|2000000|200000|0', 'расход — и в общий счётчик ИИ (батарейки, бюджет)')
+    check(psql(`SELECT task || '|' || status || '|' || cost_usd || '|' || input_tokens || '|' || output_tokens || '|' || (admin_id = :'a') FROM public.ai_agent_log WHERE task = 'cleanup' ORDER BY id;`, { a: adminId }) === 'cleanup|done|0.0000|0|0|true\ncleanup|done|0.0000|0|0|true\ncleanup|done|0.1500|1000000|100000|true\ncleanup|done|0.1500|1000000|100000|true', `журнал агента — по записи на проход с токенами и ценой; два прохода без ключа — по названиям страниц, бесплатно: ${psql(`SELECT task || '|' || status || '|' || cost_usd FROM public.ai_agent_log ORDER BY id;`)}`)
+    check(psql(`SELECT model || '|' || input_tokens || '|' || output_tokens || '|' || posts FROM public.ai_usage_daily WHERE model LIKE '%haiku%';`) === 'anthropic/claude-haiku-5-5|2000000|200000|0', 'расход — и в общий счётчик ИИ (батарейки, бюджет)')
     await page.locator('[data-testid=ak-agent-checked]').filter({ hasText: 'проверены' }).waitFor({ timeout: 20000 })
     check(await textOf(page.locator('[data-testid=ak-agent-checked]')) === 'Все 16 запросов проверены' && await textOf(page.locator('[data-testid=ak-agent-hidden]')) === 'Спрятано правилами — 3, ИИ — 1', `карточка агента: «${await textOf(page.locator('[data-testid=ak-agent-checked]'))}», «${await textOf(page.locator('[data-testid=ak-agent-hidden]'))}»`)
     check((await textOf(page.locator('[data-testid=ak-agent-budget]'))).endsWith('— $0,30 из $10,00'), `расход агента за месяц: «${await textOf(page.locator('[data-testid=ak-agent-budget]'))}»`)
@@ -854,6 +881,7 @@ finally {
     restoreKnowledge()
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 DELETE FROM public.ai_knowledge_checks; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
+DELETE FROM public.ai_agent_drafts; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
 DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic');
 DO $$ BEGIN IF to_regclass('public.ai_merchant_refreshes') IS NOT NULL THEN DELETE FROM public.ai_merchant_refreshes WHERE true; END IF; END $$;
 DELETE FROM public.products WHERE slug IN (:'p', :'k');

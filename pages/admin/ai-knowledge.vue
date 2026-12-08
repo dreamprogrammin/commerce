@@ -3,6 +3,7 @@ import type { AkEntity, AkPanel, AkPhrase, AkRule, AkScope } from '@/utils/aiKno
 import type { AkCleanupResult } from '@/utils/aiKnowledgeCleanup'
 import { Ban, Bot, ExternalLink, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { useAgentTeam } from '@/composables/admin/useAgentTeam'
 import { adminFetch } from '@/utils/adminFetch'
 import { AK_RULE_MAX, AK_RULES_LIMIT, AK_SCOPE_LABEL } from '@/utils/aiKnowledge'
 import { plural } from '@/utils/restockOrder'
@@ -37,9 +38,10 @@ const phrasesWord = (n: number) => `${num(n)} ${plural(n, 'запрос', 'за�
 // ---------- обновление из Search Console ----------
 
 const refreshing = ref(false)
-async function refreshFromGoogle() {
+/** chain — после налива сразу почистить новые запросы (кнопки); обход Главного чистит сам, следующим шагом */
+async function refreshFromGoogle(chain = true): Promise<boolean> {
   if (refreshing.value)
-    return
+    return false
   refreshing.value = true
   try {
     const r = await adminFetch<{ phrases: number, pages: number, newPhrases: number }>('/api/admin/ai-knowledge/refresh', { method: 'POST' })
@@ -48,31 +50,25 @@ async function refreshFromGoogle() {
     })
     await refresh()
     // Новые запросы — агенту на чистку, без владельца
-    runCleanup()
+    if (chain)
+      runCleanup()
+    return true
   }
   catch (err) {
     toast.error('Не обновилось', { description: errorText(err, 'Search Console не ответил') })
+    return false
   }
   finally {
     refreshing.value = false
   }
 }
 
-// Старше суток или ещё не было, а ключ есть — обновить самой, один раз за открытие
-let autoTried = false
-watch(ok, (v) => {
-  if (v?.stale && !autoTried) {
-    autoTried = true
-    refreshFromGoogle()
-  }
-}, { immediate: true })
-
 // ---------- канистра Merchant Center (7.12.2026) ----------
 
 const merchantRefreshing = ref(false)
-async function refreshMerchant(manual = true) {
+async function refreshMerchant(manual = true): Promise<boolean> {
   if (merchantRefreshing.value)
-    return
+    return false
   merchantRefreshing.value = true
   try {
     const r = await adminFetch<{ products: number, impressions: number, clicks: number, notEligible: number }>('/api/admin/ai-knowledge/merchant', { method: 'POST' })
@@ -82,25 +78,18 @@ async function refreshMerchant(manual = true) {
       })
     }
     await refresh()
+    return true
   }
   catch (err) {
     // Сам при открытии — молча: причина видна в канистре по кнопке
     if (manual)
       toast.error('Не налилось', { description: errorText(err, 'Merchant Center не ответил') })
+    return false
   }
   finally {
     merchantRefreshing.value = false
   }
 }
-
-// Старше суток или ещё не было, а ключ есть — налить самой, один раз за открытие
-let merchantTried = false
-watch(ok, (v) => {
-  if (v?.merchantStale && !merchantTried) {
-    merchantTried = true
-    refreshMerchant(false)
-  }
-}, { immediate: true })
 
 // ---------- агент: чистка запросов (4.12.2026) ----------
 // План владельца 4.12: новые запросы после обновления проходят правила и
@@ -111,9 +100,9 @@ const cleaning = ref(false)
 const usd = (n: number) => `$${n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'Asia/Almaty' }).format(new Date())
 
-async function runCleanup(manual = false) {
+async function runCleanup(manual = false): Promise<{ checked: number, hidden: number } | null> {
   if (cleaning.value)
-    return
+    return null
   cleaning.value = true
   const total = { checked: 0, hiddenAuto: 0, hiddenAi: 0 }
   let last: AkCleanupResult | null = null
@@ -140,24 +129,27 @@ async function runCleanup(manual = false) {
     if (last?.error)
       toast.error('ИИ не ответил', { description: last.error })
     await refresh()
+    return { checked: total.checked, hidden: total.hiddenAuto + total.hiddenAi }
   }
   catch (err) {
     toast.error('Чистка не прошла', { description: errorText(err, '') })
+    return null
   }
   finally {
     cleaning.value = false
   }
 }
 
-// Остались непроверенные (прошлый раз не успел) — дочистить, один раз за открытие;
-// старые знания сначала обновятся — чистка пойдёт после обновления
-let cleanupTried = false
-watch(cleanup, (c) => {
-  if (c && c.left > 0 && !cleanupTried && !refreshing.value && !ok.value?.stale) {
-    cleanupTried = true
-    runCleanup()
-  }
-}, { immediate: true })
+// ---------- команда агентов (7.12.2026) ----------
+// Прежде здесь были три самостоятельных запуска при открытии: налив Search Console,
+// налив Merchant Center и дочистка. Теперь их по очереди будит Главный робот — вместе
+// со спросом, итогами и черновиками (composables/admin/useAgentTeam.ts)
+
+const { view: team, running: teamRunning } = useAgentTeam(ok, { pouring: computed(() => refreshing.value || merchantRefreshing.value), cleaning }, {
+  pour: async ({ gsc, merchant }) => (await Promise.all([gsc ? refreshFromGoogle(false) : true, merchant ? refreshMerchant(false) : true])).every(Boolean),
+  clean: () => runCleanup(),
+  refreshPanel: () => refresh(),
+})
 
 const ownerStops = computed(() => ok.value?.stops.filter(s => (s.source ?? 'owner') === 'owner') ?? [])
 const agentStops = computed(() => ok.value?.stops.filter(s => s.source === 'auto' || s.source === 'ai').reverse() ?? [])
@@ -346,8 +338,11 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
         Нужна миграция 20261202120000 — ключ Search Console
       </p>
 
+      <!-- Команда агентов: Главный будит остальных, над каждым — облако (7.12.2026) -->
+      <AdminAkTeam :view="team" :running="teamRunning" />
+
       <!-- Как это работает: канистры, склад, дорога (7.12.2026); заменила «Откуда знания» -->
-      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" :cleaning="cleaning" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
+      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <!-- Что ИИ знает -->

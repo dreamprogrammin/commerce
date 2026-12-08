@@ -1,23 +1,63 @@
 <script setup lang="ts">
-import type { AkRobotMood } from '@/utils/aiKnowledgeFlow'
+import type { TeamMood, TeamRobotId } from '@/utils/aiAgentTeam'
 
 /*
  * Робот агента «Прокачать ИИ» (7.12.2026). Владелец: «можно даже сделать
- * анимационного робота»; на план — «да делай робота». Рисунок и анимация —
- * свои, SVG и CSS; при «уменьшить движение» стоит. Настроение задаёт
- * akRobotMood: пьёт, чистит, спит, радуется, ждёт вас, готов.
+ * анимационного робота»; потом — «другим агентам тоже должен быть аватар
+ * робота». Рисунок и анимация — свои, SVG и CSS; при «уменьшить движение»
+ * стоит.
+ *
+ * role — кто это: цвет и инструмент (Главный — планшет с планом, Чистильщик —
+ * метла, Счётчик спроса — счёты, Проверяющий — лупа, Писатель — клавиатура);
+ * mood — что делает сейчас (настроение считает utils/aiAgentTeam.ts); failed —
+ * сбой сегодня, красная мигающая лампа; look — куда повернуться (Главный
+ * смотрит на того, кого будит), x и y от −1 до 1.
  */
-defineProps<{ mood: AkRobotMood }>()
+const props = withDefaults(defineProps<{
+  mood: TeamMood
+  role?: TeamRobotId
+  failed?: boolean
+  look?: { x: number, y: number } | null
+}>(), { role: 'main', failed: false, look: null })
+
+const TONE: Record<TeamRobotId, { bulb: string, band: string }> = {
+  main: { bulb: 'fill-sky-400', band: 'fill-sky-300' },
+  cleaner: { bulb: 'fill-amber-400', band: 'fill-amber-300' },
+  counter: { bulb: 'fill-emerald-400', band: 'fill-emerald-300' },
+  checker: { bulb: 'fill-rose-400', band: 'fill-rose-300' },
+  writer: { bulb: 'fill-violet-400', band: 'fill-violet-300' },
+}
+const EYES: Partial<Record<TeamMood, string>> = {
+  wait: 'ak-eyes--look',
+  clean: 'ak-eyes--dart',
+  count: 'ak-eyes--dart',
+  type: 'ak-eyes--down',
+  check: 'ak-eyes--side',
+  wake: 'ak-eyes--aim',
+}
+const tone = computed(() => TONE[props.role])
+const asleep = computed(() => props.mood === 'sleep')
+/** Инструмент в обеих руках перед собой — руки согнуты к нему */
+const front = computed(() => props.role === 'writer' || props.role === 'counter')
+const aim = computed(() => props.look ? { '--ak-lx': props.look.x.toFixed(2), '--ak-ly': props.look.y.toFixed(2) } : undefined)
+/** Клавиши Писателя: два ряда, вспыхивают вразнобой */
+const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 0.13 }, { x: 50 + i * 8.5, y: 122, d: 0.4 + i * 0.11 }]).filter(k => k.x + 6 <= 95)
 </script>
 
 <template>
-  <svg viewBox="0 0 140 150" class="ak-robot h-full w-full overflow-visible" :class="`ak-robot--${mood}`" role="img" :aria-label="`Робот агента: ${mood}`">
+  <svg
+    viewBox="0 0 140 150"
+    class="ak-robot h-full w-full overflow-visible"
+    :class="[`ak-robot--${mood}`, `ak-role--${role}`]"
+    :style="aim"
+    aria-hidden="true"
+  >
     <!-- Трубка от канистры — когда пьёт -->
     <path v-if="mood === 'drink'" d="M 40 70 C 20 60, 14 30, 2 4" fill="none" stroke-width="5" stroke-linecap="round" class="ak-straw stroke-emerald-400" />
 
-    <!-- Антенна -->
+    <!-- Антенна: цвет роли; спит — гаснет; сбой сегодня — красная, мигает -->
     <line x1="70" y1="22" x2="70" y2="8" stroke-width="3" class="stroke-slate-400" />
-    <circle cx="70" cy="6" r="5" class="ak-bulb" :class="mood === 'sleep' ? 'fill-slate-300' : mood === 'happy' ? 'fill-amber-400' : 'fill-sky-400'" />
+    <circle cx="70" cy="6" r="5" :class="failed ? 'ak-alarm fill-red-500' : asleep ? 'fill-slate-300' : ['ak-bulb', tone.bulb]" data-testid="ak-bulb" />
 
     <!-- Голова-экран -->
     <g class="ak-head">
@@ -32,37 +72,75 @@ defineProps<{ mood: AkRobotMood }>()
         <path d="M 50 52 q 6 -8 12 0" class="stroke-sky-300" stroke-width="3" fill="none" stroke-linecap="round" />
         <path d="M 78 52 q 6 -8 12 0" class="stroke-sky-300" stroke-width="3" fill="none" stroke-linecap="round" />
       </template>
-      <g v-else class="ak-eyes" :class="{ 'ak-eyes--look': mood === 'wait', 'ak-eyes--dart': mood === 'clean' }">
+      <g v-else class="ak-eyes" :class="EYES[mood]">
         <rect x="51" y="43" width="10" height="13" rx="5" class="ak-eye fill-sky-300" />
         <rect x="79" y="43" width="10" height="13" rx="5" class="ak-eye fill-sky-300" />
       </g>
       <!-- Рот -->
       <path v-if="mood === 'happy'" d="M 60 62 q 10 8 20 0" class="stroke-sky-300" stroke-width="2.5" fill="none" stroke-linecap="round" />
       <rect v-else-if="mood === 'sleep'" x="65" y="63" width="10" height="2.5" rx="1" class="fill-sky-300/60" />
+      <rect v-else-if="mood === 'type' || mood === 'count' || mood === 'check'" x="66" y="62" width="8" height="3" rx="1.5" class="fill-sky-300" />
       <rect v-else x="62" y="62" width="16" height="3" rx="1.5" class="fill-sky-300" />
     </g>
 
-    <!-- Тело -->
+    <!-- Тело: полоса и огонёк — цвет роли -->
     <rect x="40" y="84" width="60" height="44" rx="14" class="fill-slate-200 stroke-slate-400" stroke-width="2" />
-    <circle cx="70" cy="100" r="6" :class="mood === 'sleep' ? 'fill-slate-300' : 'fill-emerald-400'" class="ak-heart" />
-    <rect x="58" y="112" width="24" height="4" rx="2" class="fill-slate-300" />
-
-    <!-- Руки -->
-    <g class="ak-arm-left">
-      <path d="M 40 94 C 28 98, 24 108, 26 118" fill="none" stroke-width="6" stroke-linecap="round" class="stroke-slate-400" />
-      <!-- Метла — когда чистит -->
-      <g v-if="mood === 'clean'">
-        <line x1="26" y1="100" x2="20" y2="138" stroke-width="3" class="stroke-amber-700" />
-        <path d="M 12 138 L 28 138 L 24 148 L 16 148 Z" class="fill-amber-400" />
-      </g>
-    </g>
-    <g class="ak-arm-right" :class="{ 'ak-wave': mood === 'wait' || mood === 'happy' }">
-      <path d="M 100 94 C 112 98, 116 108, 114 118" fill="none" stroke-width="6" stroke-linecap="round" class="stroke-slate-400" />
-    </g>
+    <rect x="45" y="89" width="50" height="4" rx="2" :class="asleep ? 'fill-slate-300' : tone.band" />
+    <circle cx="70" cy="102" r="5" :class="asleep ? 'fill-slate-300' : tone.bulb" />
 
     <!-- Ноги -->
     <rect x="52" y="128" width="10" height="14" rx="4" class="fill-slate-400" />
     <rect x="78" y="128" width="10" height="14" rx="4" class="fill-slate-400" />
+
+    <!-- Руки: с инструментом перед собой — согнуты к нему -->
+    <template v-if="front">
+      <path d="M 40 94 C 30 100, 32 112, 46 117" fill="none" stroke-width="6" stroke-linecap="round" class="ak-hand-left stroke-slate-400" />
+      <path d="M 100 94 C 110 100, 108 112, 94 117" fill="none" stroke-width="6" stroke-linecap="round" class="ak-hand-right stroke-slate-400" />
+    </template>
+    <template v-else>
+      <g class="ak-arm-left">
+        <path d="M 40 94 C 28 98, 24 108, 26 118" fill="none" stroke-width="6" stroke-linecap="round" class="stroke-slate-400" />
+        <!-- Метла Чистильщика -->
+        <g v-if="role === 'cleaner'">
+          <line x1="26" y1="100" x2="20" y2="138" stroke-width="3" class="stroke-amber-700" />
+          <path d="M 12 138 L 28 138 L 24 148 L 16 148 Z" class="fill-amber-400" />
+        </g>
+        <!-- Планшет Главного: план на сегодня -->
+        <g v-else-if="role === 'main'" class="ak-plan">
+          <rect x="9" y="108" width="24" height="30" rx="3" class="fill-white stroke-slate-400" stroke-width="2" />
+          <rect x="16" y="105" width="10" height="5" rx="1.5" class="fill-slate-400" />
+          <path d="M 13 117 l 2 2 4 -4 M 13 124 l 2 2 4 -4 M 13 131 l 2 2 4 -4" fill="none" stroke-width="1.8" stroke-linecap="round" class="stroke-emerald-500" />
+          <path d="M 22 117 h 7 M 22 124 h 7 M 22 131 h 5" stroke-width="1.8" stroke-linecap="round" class="stroke-slate-300" />
+        </g>
+      </g>
+      <g class="ak-arm-right">
+        <path d="M 100 94 C 112 98, 116 108, 114 118" fill="none" stroke-width="6" stroke-linecap="round" class="stroke-slate-400" />
+        <!-- Лупа Проверяющего -->
+        <g v-if="role === 'checker'" class="ak-lens">
+          <line x1="114" y1="118" x2="121" y2="108" stroke-width="4" stroke-linecap="round" class="stroke-slate-500" />
+          <circle cx="126" cy="100" r="9" class="fill-sky-100 stroke-slate-500" stroke-width="3" />
+          <path d="M 121 97 q 2 -4 6 -4" fill="none" stroke-width="1.5" stroke-linecap="round" class="stroke-white" />
+        </g>
+      </g>
+    </template>
+
+    <!-- Счёты Счётчика спроса -->
+    <g v-if="role === 'counter'">
+      <rect x="44" y="110" width="52" height="22" rx="3" class="fill-amber-50 stroke-amber-700" stroke-width="2" />
+      <line x1="46" y1="117" x2="94" y2="117" stroke-width="1.5" class="stroke-amber-700" />
+      <line x1="46" y1="125" x2="94" y2="125" stroke-width="1.5" class="stroke-amber-700" />
+      <g class="ak-beads ak-beads-1 fill-emerald-500">
+        <circle cx="52" cy="117" r="3" /><circle cx="59" cy="117" r="3" /><circle cx="66" cy="117" r="3" />
+      </g>
+      <g class="ak-beads ak-beads-2 fill-emerald-600">
+        <circle cx="74" cy="125" r="3" /><circle cx="81" cy="125" r="3" />
+      </g>
+    </g>
+    <!-- Клавиатура Писателя -->
+    <g v-if="role === 'writer'">
+      <rect x="42" y="113" width="56" height="15" rx="3" class="fill-slate-700" />
+      <rect v-for="(k, i) in KEYS" :key="i" :x="k.x" :y="k.y" width="6" height="3" rx="1" class="ak-key fill-slate-400" :style="{ animationDelay: `${k.d}s` }" />
+    </g>
 
     <!-- Zzz — когда спит -->
     <g v-if="mood === 'sleep'" class="ak-zzz fill-slate-400 text-[14px] font-bold">
@@ -78,21 +156,23 @@ defineProps<{ mood: AkRobotMood }>()
 </template>
 
 <style scoped>
-.ak-robot {
-  --ak-speed: 1;
-}
 .ak-head,
 .ak-arm-right,
 .ak-arm-left,
 .ak-eyes,
 .ak-zzz,
-.ak-spark {
+.ak-spark,
+.ak-lens,
+.ak-beads,
+.ak-hand-left,
+.ak-hand-right {
   transform-box: fill-box;
 }
 /* Дышит — все настроения */
 .ak-head {
   transform-origin: center bottom;
   animation: ak-bob 3s ease-in-out infinite;
+  transition: rotate 0.4s ease;
 }
 .ak-robot--sleep .ak-head {
   animation-duration: 5s;
@@ -100,11 +180,18 @@ defineProps<{ mood: AkRobotMood }>()
 .ak-robot--happy .ak-head {
   animation: ak-hop 0.8s ease-in-out infinite;
 }
+/* Главный будит — голова и глаза к тому, кого будит */
+.ak-robot--wake .ak-head {
+  rotate: calc(var(--ak-lx, 0) * 6deg);
+}
 /* Моргает */
 .ak-eye {
   transform-box: fill-box;
   transform-origin: center;
   animation: ak-blink 4s infinite;
+}
+.ak-eyes {
+  transition: transform 0.4s ease;
 }
 .ak-eyes--look {
   animation: ak-look 3s ease-in-out infinite;
@@ -112,13 +199,49 @@ defineProps<{ mood: AkRobotMood }>()
 .ak-eyes--dart {
   animation: ak-dart 0.9s ease-in-out infinite;
 }
-.ak-wave {
+.ak-eyes--down {
+  transform: translateY(4px);
+}
+.ak-eyes--side {
+  transform: translate(5px, 2px);
+}
+.ak-eyes--aim {
+  transform: translate(calc(var(--ak-lx, 0) * 6px), calc(var(--ak-ly, 0) * 4px));
+}
+.ak-robot--wait .ak-arm-right,
+.ak-robot--happy .ak-arm-right {
   transform-origin: 0% 0%;
   animation: ak-wave 0.9s ease-in-out infinite;
+}
+.ak-robot--wake .ak-arm-right {
+  transform-origin: 0% 0%;
+  animation: ak-point 1.4s ease-in-out infinite;
 }
 .ak-robot--clean .ak-arm-left {
   transform-origin: 100% 0%;
   animation: ak-sweep 0.9s ease-in-out infinite;
+}
+/* Писатель печатает: руки по очереди, клавиши вспыхивают */
+.ak-robot--type .ak-hand-left {
+  animation: ak-tap 0.36s ease-in-out infinite;
+}
+.ak-robot--type .ak-hand-right {
+  animation: ak-tap 0.36s ease-in-out infinite 0.18s;
+}
+.ak-robot--type .ak-key {
+  animation: ak-key 0.9s steps(1) infinite;
+}
+/* Счётчик спроса: костяшки бегают */
+.ak-robot--count .ak-beads-1 {
+  animation: ak-slide 0.8s ease-in-out infinite alternate;
+}
+.ak-robot--count .ak-beads-2 {
+  animation: ak-slide-back 0.8s ease-in-out infinite alternate 0.4s;
+}
+/* Проверяющий: лупа водит по странице */
+.ak-robot--check .ak-lens {
+  transform-origin: 0% 100%;
+  animation: ak-scan 1.6s ease-in-out infinite;
 }
 .ak-straw {
   stroke-dasharray: 6 6;
@@ -126,6 +249,9 @@ defineProps<{ mood: AkRobotMood }>()
 }
 .ak-bulb {
   animation: ak-glow 2s ease-in-out infinite;
+}
+.ak-alarm {
+  animation: ak-alarm 0.8s steps(1) infinite;
 }
 .ak-zzz {
   animation: ak-float 3s ease-in-out infinite;
@@ -182,6 +308,15 @@ defineProps<{ mood: AkRobotMood }>()
     transform: rotate(-35deg);
   }
 }
+@keyframes ak-point {
+  0%,
+  100% {
+    transform: rotate(-55deg);
+  }
+  50% {
+    transform: rotate(-70deg);
+  }
+}
 @keyframes ak-sweep {
   0%,
   100% {
@@ -189,6 +324,42 @@ defineProps<{ mood: AkRobotMood }>()
   }
   50% {
     transform: rotate(-15deg);
+  }
+}
+@keyframes ak-tap {
+  50% {
+    transform: translateY(2px);
+  }
+}
+@keyframes ak-key {
+  0%,
+  100% {
+    fill: #94a3b8;
+  }
+  50% {
+    fill: #c4b5fd;
+  }
+}
+@keyframes ak-slide {
+  to {
+    transform: translateX(14px);
+  }
+}
+@keyframes ak-slide-back {
+  to {
+    transform: translateX(-12px);
+  }
+}
+@keyframes ak-scan {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  33% {
+    transform: translate(-6px, -4px) rotate(-8deg);
+  }
+  66% {
+    transform: translate(-2px, 4px) rotate(6deg);
   }
 }
 @keyframes ak-sip {
@@ -199,6 +370,11 @@ defineProps<{ mood: AkRobotMood }>()
 @keyframes ak-glow {
   50% {
     opacity: 0.5;
+  }
+}
+@keyframes ak-alarm {
+  50% {
+    opacity: 0.25;
   }
 }
 @keyframes ak-float {
@@ -216,6 +392,7 @@ defineProps<{ mood: AkRobotMood }>()
 @media (prefers-reduced-motion: reduce) {
   .ak-robot * {
     animation: none !important;
+    transition: none !important;
   }
 }
 </style>
