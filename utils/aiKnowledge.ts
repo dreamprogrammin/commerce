@@ -26,6 +26,11 @@ export const AK_WINDOW_DAYS = 90
 export const AK_LAG_DAYS = 3
 /** Обновление старше — страница раздела запустит новое сама */
 export const AK_STALE_HOURS = 20
+
+/** Налива не было или он старше hours — пора наливать (страница наливает сама при открытии) */
+export function akPourStale(at: string | null | undefined, now: Date, hours = AK_STALE_HOURS): boolean {
+  return !at || now.getTime() - Date.parse(at) > hours * 3600_000
+}
 export const AK_PHRASE_MAX = 200
 export const AK_PAGE_MAX = 500
 /** Правил — столько, сколько модель прочтёт внимательно; одно правило — одна мысль */
@@ -403,6 +408,8 @@ export type AkPanel
       merchant?: AkMerchantInfo | null | 'not-installed'
       /** Налив старше суток или его нет, а ключ есть — страница нальёт сама */
       merchantStale?: boolean
+      /** Когда налив или чистка последний раз кончились (8.12.2026); пульс новее — страница перечитывает знания */
+      doneAt?: string | null
     }
 
 export const AK_SCOPE_LABEL: Record<AkScope, string> = { category: 'Разделы', brand: 'Бренды', product: 'Товары' }

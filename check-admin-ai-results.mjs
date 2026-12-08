@@ -379,7 +379,7 @@ finally {
       await new Promise(r => setTimeout(r, 1000))
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
-DELETE FROM vault.secrets WHERE name IN ('ai_key_anthropic', 'search_console_key'); DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key = 'ai_agent_draft_lease';
+DELETE FROM vault.secrets WHERE name IN ('ai_key_anthropic', 'search_console_key'); DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.categories WHERE slug = :'c';`, { p: `probe-ar-%-${stamp}`, c: CAT })
   }

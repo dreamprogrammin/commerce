@@ -1,6 +1,6 @@
 import type { TeamFacts, TeamStep, TeamStepId } from '../../utils/aiAgentTeam'
 import { describe, expect, it } from 'vitest'
-import { TEAM_STEPS, teamFailures, teamSteps, teamView, teamWork } from '../../utils/aiAgentTeam'
+import { TEAM_STEPS, teamFailures, teamPourOf, teamSteps, teamView, teamWork } from '../../utils/aiAgentTeam'
 
 /**
  * «Прокачать ИИ», команда агентов (7.12.2026): Главный по очереди будит тех, у
@@ -148,5 +148,29 @@ describe('teamFailures', () => {
       { task: 'result', status: 'skipped' },
       { task: 'demand', status: 'failed' },
     ])).toEqual({ cleaner: 1, counter: 1, checker: 0, writer: 2 })
+  })
+})
+
+describe('налив двух источников — общий итог шага (8.12.2026)', () => {
+  it('сбой важнее всего: причина — в уведомлении', () => {
+    expect(teamPourOf(['done', 'fail'])).toBe('fail')
+    expect(teamPourOf(['busy', 'fail'])).toBe('fail')
+  })
+
+  it('налил хоть один — налито', () => {
+    expect(teamPourOf(['done', 'busy'])).toBe('done')
+    expect(teamPourOf(['fresh', 'done'])).toBe('done')
+    expect(teamPourOf([null, 'done'])).toBe('done')
+  })
+
+  it('хоть один ещё наливается другой вкладкой — «налив уже идёт»', () => {
+    expect(teamPourOf(['busy', 'busy'])).toBe('busy')
+    expect(teamPourOf(['fresh', 'busy'])).toBe('busy')
+    expect(teamPourOf(['busy', null])).toBe('busy')
+  })
+
+  it('оба уже налиты другой вкладкой — свежее', () => {
+    expect(teamPourOf(['fresh', 'fresh'])).toBe('fresh')
+    expect(teamPourOf(['fresh', null])).toBe('fresh')
   })
 })
