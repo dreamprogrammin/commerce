@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
-import type { AgentDraft, AgentDraftsState, AgentRunResult, DraftKind, DraftStatus, ProductTopic, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
+import type { AgentDemandRun, AgentDraft, AgentDraftsState, AgentRunResult, AgentTeamPulse, DraftKind, DraftStatus, ProductTopic, QueuePage, QueueRow } from '~/utils/aiAgentDrafts'
 import type { AkFlow, AkFlowRow } from '~/utils/aiKnowledgeFlow'
 import { randomUUID } from 'node:crypto'
 import {
@@ -19,6 +19,7 @@ import {
   productData,
   skippedPages,
 } from '~/utils/aiAgentDrafts'
+import { resultDue } from '~/utils/aiAgentResults'
 import { aiRequestUsd } from '~/utils/aiCost'
 import { AGENT_BUDGET_USD, agentFailureText } from '~/utils/aiKnowledgeCleanup'
 import { akFlow } from '~/utils/aiKnowledgeFlow'
@@ -148,6 +149,8 @@ interface DemandState {
   topics: Map<string, ProductTopic>
   refreshedAt: string | null
   withVolume: number
+  /** Пересчитан этим вызовом */
+  recounted: boolean
 }
 
 /**
@@ -155,8 +158,8 @@ interface DemandState {
  * Алматы (бесплатно: считает база по уже собранным цифрам «Спроса»), с
  * записью в журнал агента. Миграции нет — пусто, очередь как в шаге 2.
  */
-async function demandState(db: SupabaseClient, now: Date, adminId: string | null): Promise<DemandState> {
-  const empty: DemandState = { installed: false, byProduct: new Map(), topics: new Map(), refreshedAt: null, withVolume: 0 }
+async function demandState(db: SupabaseClient, now: Date, adminId: string | null, recount = true): Promise<DemandState> {
+  const empty: DemandState = { installed: false, byProduct: new Map(), topics: new Map(), refreshedAt: null, withVolume: 0, recounted: false }
   const read = () => allRows<{ product_id: string, search_volume: number | null, topic_id: string | null, refreshed_at: string }>((from, to) => db.from('product_search_volume').select('product_id, search_volume, topic_id, refreshed_at').order('product_id').range(from, to))
   let res = await read()
   if (draftsNotInstalled(res.error))
@@ -164,7 +167,8 @@ async function demandState(db: SupabaseClient, now: Date, adminId: string | null
   if (res.error)
     fail(res.error)
   const last = res.rows.reduce<string | null>((m, r) => (!m || r.refreshed_at > m ? r.refreshed_at : m), null)
-  if (!last || new Date(last).getTime() < new Date(agentDayStart(now)).getTime()) {
+  const due = demandDue(last, now)
+  if (due && recount) {
     const { data, error } = await db.rpc('product_search_volume_refresh')
     if (error)
       fail(error)
@@ -183,7 +187,13 @@ async function demandState(db: SupabaseClient, now: Date, adminId: string | null
     topics: new Map(res.rows.filter(r => r.topic_id).map(r => [r.product_id, { topic: r.topic_id!, volume: r.search_volume === null ? null : Number(r.search_volume) }])),
     refreshedAt: res.rows.reduce<string | null>((m, r) => (!m || r.refreshed_at > m ? r.refreshed_at : m), null),
     withVolume: res.rows.filter(r => r.search_volume !== null).length,
+    recounted: due && recount,
   }
+}
+
+/** Спрос пересчитывается раз в день по Алматы: ещё не было или последний — до начала дня */
+function demandDue(last: string | null, now: Date): boolean {
+  return !last || new Date(last).getTime() < new Date(agentDayStart(now)).getTime()
 }
 
 async function buildQueue(db: SupabaseClient, now: Date, demand: DemandState): Promise<QueuePage[]> {
@@ -542,15 +552,21 @@ function toDraft(r: DraftRow, name: Map<string, string>): AgentDraft {
 }
 
 /** «На одобрение»: ждущие, решённые за 2 недели, счётчики. null — миграции нет */
-export async function agentDraftsState(db: SupabaseClient, now = new Date()): Promise<AgentDraftsState | null> {
+/**
+ * quiet (7.12.2026) — только посмотреть: без проверки итогов и пересчёта спроса.
+ * Так читает «Прокачать ИИ»: там эти шаги по очереди будит Главный робот, и
+ * чтение страницы не должно сделать их раньше него.
+ */
+export async function agentDraftsState(db: SupabaseClient, now = new Date(), opts: { quiet?: boolean } = {}): Promise<AgentDraftsState | null> {
   if (draftsNotInstalled(await expireOld(db, now)))
     return null
   const since = new Date(now.getTime() - DRAFT_TTL_DAYS * 86_400_000).toISOString()
   // Шаг 3: одобренные, чьё окно «после» уже есть в Search Console, — проверить (без модели, бесплатно)
-  await runAgentResults(db, null, now)
-  const demand = await demandState(db, now, null)
+  if (!opts.quiet)
+    await runAgentResults(db, null, now)
+  const demand = await demandState(db, now, null, !opts.quiet)
   const columns = demand.installed ? `${DRAFT_COLUMNS}, search_volume` : DRAFT_COLUMNS
-  const [pending, recent, today, queue, money, key, log, results] = await Promise.all([
+  const [pending, recent, today, queue, money, key, log, results, fails] = await Promise.all([
     db.from('ai_agent_drafts').select(columns).eq('status', 'pending').order('id', { ascending: false }),
     db.from('ai_agent_drafts').select(columns).neq('status', 'pending').gte('created_at', since).order('id', { ascending: false }).limit(50),
     todayCount(db, now),
@@ -559,13 +575,16 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     anthropicKey(db),
     db.from('ai_agent_log').select('at, task, status, summary, cost_usd').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
     agentResultsState(db),
+    failedToday(db, now),
   ])
   for (const r of [pending, recent, log]) {
     if (r.error)
       fail(r.error)
   }
   const rows = [...(pending.data ?? []), ...(recent.data ?? [])] as unknown as DraftRow[]
-  const name = await names(db, rows)
+  // Голова очереди — как её возьмёт writeOne: без страниц со сбоем сегодня
+  const head = queue.find(p => !fails.pages.has(pageKey(p.kind, p.id))) ?? null
+  const name = await names(db, head ? [...rows, { page_kind: head.kind, product_id: head.kind === 'product' ? head.id : null, category_id: head.kind === 'category' ? head.id : null } as DraftRow] : rows)
   return {
     pending: ((pending.data ?? []) as unknown as DraftRow[]).map(r => toDraft(r, name)),
     recent: ((recent.data ?? []) as unknown as DraftRow[]).map(r => toDraft(r, name)),
@@ -579,6 +598,52 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
     results,
     log: ((log.data ?? []) as { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, cost_usd: number | string }[])
       .map(l => ({ at: l.at, task: l.task, status: l.status, summary: l.summary, costUsd: Number(l.cost_usd) })),
+    next: head ? { kind: head.kind, name: name.get(head.id) ?? head.page, page: head.page, impressions: head.impressions, position: head.position, demand: head.demand } : null,
+  }
+}
+
+// ---------- команда агентов на «Прокачать ИИ» (7.12.2026) ----------
+
+/** Шаг 4 по слову Главного: пересчитать спрос, если сегодня ещё не считали */
+export async function runAgentDemand(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<AgentDemandRun> {
+  const d = await demandState(db, now, adminId)
+  return { installed: d.installed, recounted: d.recounted, products: d.byProduct.size, withVolume: d.withVolume }
+}
+
+/**
+ * Пульс команды — то, что меняется из других вкладок: пишет ли кто-то
+ * черновик (аренда), сколько написано и ждёт, пора ли спросу и итогам, журнал
+ * дня. Только чтение, несколько коротких запросов: страница зовёт раз в 5 с.
+ */
+export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Promise<AgentTeamPulse | null> {
+  const dayStart = agentDayStart(now)
+  const [lease, today, pending, demand, results, log] = await Promise.all([
+    db.from('ai_settings').select('value, updated_at').eq('key', LEASE_KEY).maybeSingle(),
+    db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).gte('created_at', dayStart),
+    db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).eq('status', 'pending').gt('expires_at', now.toISOString()),
+    db.from('product_search_volume').select('refreshed_at').order('refreshed_at', { ascending: false }).limit(1),
+    db.from('ai_agent_drafts').select('decided_at').eq('status', 'approved').is('result_at', null).order('decided_at').limit(200),
+    db.from('ai_agent_log').select('at, task, status, summary').gte('at', dayStart).order('id', { ascending: false }).limit(30),
+  ])
+  if (draftsNotInstalled(today.error))
+    return null
+  for (const r of [lease, today, pending, log]) {
+    if (r.error)
+      fail(r.error)
+  }
+  if (demand.error && !draftsNotInstalled(demand.error))
+    fail(demand.error)
+  if (results.error && !resultsNotInstalled(results.error))
+    fail(results.error)
+  const held = lease.data as { value: { token?: string | null } | null, updated_at: string } | null
+  return {
+    at: now.toISOString(),
+    writing: !!held?.value?.token && Date.parse(held.updated_at) > now.getTime() - LEASE_MS,
+    today: today.count ?? 0,
+    pending: pending.count ?? 0,
+    demandDue: demand.error ? null : demandDue((demand.data as { refreshed_at: string }[] | null)?.[0]?.refreshed_at ?? null, now),
+    resultsDue: results.error ? null : ((results.data ?? []) as { decided_at: string | null }[]).filter(r => r.decided_at && resultDue(r.decided_at, now)).length,
+    log: (log.data ?? []) as AgentTeamPulse['log'],
   }
 }
 
@@ -589,7 +654,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date()): Pr
  */
 export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<AkFlow | null> {
   const read = (columns: string) => db.from('ai_agent_drafts').select(columns).in('status', ['pending', 'approved']).order('id')
-  let res = await read('id, page_kind, product_id, category_id, page, status, decided_at, result_verdict, result_at')
+  let res = await read('id, page_kind, product_id, category_id, page, status, decided_at, result_verdict')
   let resultsInstalled = true
   if (resultsNotInstalled(res.error)) {
     resultsInstalled = false
@@ -599,7 +664,7 @@ export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<A
     return null
   if (res.error)
     fail(res.error)
-  const rows = (res.data ?? []) as unknown as (DraftRow & { result_verdict?: AkFlowRow['result_verdict'], result_at?: string | null })[]
+  const rows = (res.data ?? []) as unknown as (DraftRow & { result_verdict?: AkFlowRow['result_verdict'] })[]
   // Имена нужны только точкам в пути: итог уже есть — имя не читаем
   const name = await names(db, rows.filter(r => r.status === 'pending' || !r.result_verdict))
   return akFlow(rows.map(r => ({
@@ -608,8 +673,7 @@ export async function agentFlow(db: SupabaseClient, now = new Date()): Promise<A
     name: name.get((r.page_kind === 'product' ? r.product_id : r.category_id) ?? '') ?? r.page,
     decided_at: r.decided_at,
     result_verdict: r.result_verdict ?? null,
-    result_at: r.result_at ?? null,
-  })), { today: await todayCount(db, now), perDay: DRAFTS_PER_DAY, resultsInstalled, aiKey: await anthropicKey(db) }, now)
+  })), { today: await todayCount(db, now), perDay: DRAFTS_PER_DAY, resultsInstalled }, now)
 }
 
 /** Есть ли ключ Anthropic: агент пишет только Claude */

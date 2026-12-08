@@ -8,15 +8,27 @@ const BUSY_WAIT_MS = 4000
 const BUSY_WAITS = 45
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** Чем кончилась запись: сколько написано, последний ответ агента; stopped — ушли со страницы */
+export interface AgentWriteOutcome {
+  made: number
+  last: AgentRunResult | null
+  stopped: boolean
+}
+
 /**
  * Агент «Прокачать ИИ», шаг 2 (5.12.2026): черновики «На одобрение» — общее
  * для страницы /admin/ai-drafts и карточки на дашборде. Агент пишет, когда
  * админку открывают: по одному черновику на запрос, не больше 5 в день.
+ *
+ * auto: false (7.12.2026) — для «Прокачать ИИ»: сам не пишет и читает тихо
+ * (без проверки итогов и пересчёта спроса) — все шаги там по очереди будит
+ * Главный робот, write() зовёт он.
  */
-export function useAgentDrafts(key: string) {
+export function useAgentDrafts(key: string, opts: { auto?: boolean } = {}) {
+  const auto = opts.auto !== false
   const { data, error, refresh } = useAsyncData(
     key,
-    () => adminFetch<{ state: AgentDraftsState | null }>('/api/admin/ai-agent/drafts'),
+    () => adminFetch<{ state: AgentDraftsState | null }>('/api/admin/ai-agent/drafts', auto ? {} : { query: { quiet: '1' } }),
     { server: false },
   )
   const state = computed(() => data.value?.state ?? null)
@@ -33,9 +45,9 @@ export function useAgentDrafts(key: string) {
   // Страницы удерживаются (`<NuxtPage :keepalive>` в app.vue): уход — это onDeactivated, а не размонтирование
   let away = false
 
-  async function write(manual = false) {
+  async function write(manual = false): Promise<AgentWriteOutcome | null> {
     if (writing.value)
-      return
+      return null
     writing.value = true
     let made = 0
     let last: AgentRunResult | null = null
@@ -61,7 +73,7 @@ export function useAgentDrafts(key: string) {
           break
       }
       if (away && !made)
-        return
+        return { made, last, stopped: true }
       if (made)
         toast.success(`Агент написал ${made} ${plural(made, 'черновик', 'черновика', 'черновиков')}`, { description: 'Ждут вашего решения в «На одобрение»' })
       else if (manual && last?.off === 'limit')
@@ -79,9 +91,11 @@ export function useAgentDrafts(key: string) {
       if (last?.error)
         toast.error('Черновик не написался', { description: last.error })
       await refresh()
+      return { made, last, stopped: away }
     }
     catch (err: any) {
       toast.error('Агент не ответил', { description: err?.data?.message || err?.statusMessage || '' })
+      return null
     }
     finally {
       writing.value = false
@@ -96,7 +110,8 @@ export function useAgentDrafts(key: string) {
       write()
     }
   }
-  watch(canWrite, start, { immediate: true })
+  if (auto)
+    watch(canWrite, start, { immediate: true })
 
   // Вернулись на удержанную страницу — это снова открытие: свежий список (его могли дописать дашборд
   // или другая вкладка) и, если можно, дописать сегодняшние. Включение без ухода (первое, при
@@ -105,6 +120,9 @@ export function useAgentDrafts(key: string) {
     if (!away)
       return
     away = false
+    // Без auto обход заново начинает Главный робот — он же и обновит список
+    if (!auto)
+      return
     tried = false
     refresh().then(start)
   })

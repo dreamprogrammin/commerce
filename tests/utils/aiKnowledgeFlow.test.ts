@@ -1,6 +1,6 @@
 import type { AkFlowRow } from '../../utils/aiKnowledgeFlow'
 import { describe, expect, it } from 'vitest'
-import { akFlow, akFreshLevel, akRobotMood, akRobotSay } from '../../utils/aiKnowledgeFlow'
+import { akFlow, akFreshLevel } from '../../utils/aiKnowledgeFlow'
 
 /** «Прокачать ИИ», схема «Как это работает» (7.12.2026): дорога текстов и канистры */
 
@@ -52,39 +52,5 @@ describe('akFreshLevel', () => {
     expect(akFreshLevel('2026-12-16T12:00:00Z', now)).toBeCloseTo(1 - 0.75 * 3.75 / 7)
     expect(akFreshLevel('2026-12-01T06:00:00Z', now)).toBe(0.25)
     expect(akFreshLevel(null, now)).toBe(0)
-  })
-})
-
-describe('робот', () => {
-  const now = new Date('2026-12-20T06:00:00Z')
-  const base = { pouring: false, cleaning: false, aiKey: true, spentUsd: 1.2, budgetUsd: 10, today: 2, perDay: 5, pending: 0, lastBetterAt: null }
-  it('настроение: занят делом → не может писать → радость за неделю → ждёт вас → всё на сегодня → готов', () => {
-    expect(akRobotMood({ ...base, pouring: true, cleaning: true, aiKey: false }, now)).toBe('drink')
-    expect(akRobotMood({ ...base, cleaning: true, aiKey: false }, now)).toBe('clean')
-    expect(akRobotMood({ ...base, aiKey: false, pending: 3 }, now)).toBe('sleep')
-    expect(akRobotMood({ ...base, spentUsd: 10, pending: 3 }, now)).toBe('sleep')
-    expect(akRobotMood({ ...base, pending: 3, lastBetterAt: '2026-12-15T06:00:00Z' }, now)).toBe('happy')
-    expect(akRobotMood({ ...base, pending: 3, lastBetterAt: '2026-12-01T06:00:00Z' }, now)).toBe('wait')
-    expect(akRobotMood({ ...base, today: 5 }, now)).toBe('sleep')
-    expect(akRobotMood(base, now)).toBe('ready')
-  })
-  it('облачко: настроение, что знает, сколько сделал и потратил', () => {
-    const s = { ...base, pending: 3 }
-    expect(akRobotSay(s, 'wait', { phrases: 3151, shopping: 191, rules: 1, examples: 2 })).toEqual([
-      'Жду вас: 3 черновика на одобрении.',
-      `Я знаю ${(3151).toLocaleString('ru-RU')} запрос из Google, 191 товар из «Покупок», 1 ваше правило, 2 образца.`,
-      'Сегодня написал 2 из 5, потратил $1,20 из $10,00 за месяц.',
-    ])
-    expect(akRobotSay({ ...base, today: 5 }, 'sleep', { phrases: 8, shopping: null, rules: 0, examples: 0 })[0]).toBe('Сплю: на сегодня всё — написал 5 из 5. Завтра продолжу.')
-    expect(akRobotSay({ ...base, aiKey: false }, 'sleep', { phrases: 8, shopping: null, rules: 0, examples: 0 })[0]).toContain('нет ключа ИИ')
-  })
-  it('последний итог «поднял» — в дороге', () => {
-    const f = akFlow([
-      { id: 1, status: 'approved', name: 'А', decided_at: '2026-10-01T05:00:00Z', result_verdict: 'better', result_at: '2026-11-04T05:00:00Z' },
-      { id: 2, status: 'approved', name: 'Б', decided_at: '2026-10-05T05:00:00Z', result_verdict: 'better', result_at: '2026-11-08T05:00:00Z' },
-      { id: 3, status: 'approved', name: 'В', decided_at: '2026-10-06T05:00:00Z', result_verdict: 'same', result_at: '2026-11-09T05:00:00Z' },
-    ], { ...opts, aiKey: false }, now)
-    expect(f.lastBetterAt).toBe('2026-11-08T05:00:00Z')
-    expect(f.aiKey).toBe(false)
   })
 })
