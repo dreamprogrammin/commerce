@@ -1,4 +1,4 @@
-import type { AgentNextPage } from './aiAgentDrafts'
+import type { AgentNextPage, AgentTeamPulse } from './aiAgentDrafts'
 import { plural } from './restockOrder'
 
 /*
@@ -11,6 +11,11 @@ import { plural } from './restockOrder'
  * Главный, пока открыта страница, по очереди будит тех, у кого есть работа:
  * налив → чистка → спрос → итоги → черновики. Здесь — кто чем занят, о чём
  * думает и что сделает дальше: только по живым цифрам, без модели.
+ *
+ * 8.12.2026 владелец: роботы бегают по всей админке, «но при этом работа должна
+ * в действительности идти». Обход живёт в самой админке, с любой её страницы.
+ * Там точных цифр «Прокачать ИИ» нет (они тяжёлые — все запросы покупателей):
+ * обход видит лёгкую сводку, и пара чисел в ней неизвестна — null.
  */
 
 export type TeamAgentId = 'cleaner' | 'counter' | 'checker' | 'writer'
@@ -46,14 +51,17 @@ export interface TeamFacts {
   /** Search Console: ключ, пора ли наливать, когда налито */
   gsc: { key: boolean, stale: boolean, at: string | null }
   merchantStale: boolean
-  /** Чистка: запросов последнего налива, непроверенных, спрятано всего; null — миграции нет */
-  cleanup: { total: number, left: number, hidden: number } | null
+  /**
+   * Чистка: запросов последнего налива, непроверенных, спрятано всего; null — миграции нет.
+   * left null — сколько, неизвестно (лёгкая сводка), но после налива ещё не чистили
+   */
+  cleanup: { total: number, left: number | null, hidden: number } | null
   /** Спрос товаров: пора пересчитать (раз в день), товаров, с цифрой; null — миграции нет */
   demand: { due: boolean, products: number, withVolume: number } | null
   /** Итоги: пора проверить, ждут 4 недели, ближайший день, ключ Search Console, последний «поднял»; null — миграции нет */
   results: { due: number, waiting: number, nextDay: string | null, key: boolean, lastBetter: { name: string, at: string } | null } | null
-  /** Черновики; null — миграции нет */
-  writer: { key: boolean, spentUsd: number, budgetUsd: number, today: number, perDay: number, pending: number, queue: number, next: AgentNextPage | null, failing: boolean } | null
+  /** Черновики; null — миграции нет. queue null — длина очереди неизвестна (лёгкая сводка): решит сервер */
+  writer: { key: boolean, spentUsd: number, budgetUsd: number, today: number, perDay: number, pending: number, queue: number | null, next: AgentNextPage | null, failing: boolean } | null
   /** Что лежит на складе — облако Главного */
   know: { phrases: number, shopping: number | null, rules: number, examples: number }
   /** Сбои сегодня по роботам (журнал агента) */
@@ -63,6 +71,23 @@ export interface TeamFacts {
    * любой другой (аренды на сервере, черновик с 6.12, налив и чистка с 8.12.2026)
    */
   busy: { pouring: boolean, cleaning: boolean, counting: boolean, checking: boolean, writing: boolean }
+}
+
+/**
+ * Лёгкая сводка для обхода со всей админки (8.12.2026): без запросов
+ * покупателей и без очереди Писателя — только счётчики и время. Чего в ней
+ * нет, обход узнаёт делом: чистит после налива, а пустую очередь называет сервер.
+ */
+export interface TeamLight {
+  gsc: TeamFacts['gsc']
+  merchantStale: boolean
+  /** left: 0 — чистить нечего, null — налив был позже чистки */
+  cleanup: { total: number, left: 0 | null, hidden: number } | null
+  demand: { products: number, withVolume: number } | null
+  results: { waiting: number, nextDay: string | null, key: boolean, lastBetter: { name: string, at: string } | null } | null
+  writer: { key: boolean, spentUsd: number, budgetUsd: number, perDay: number } | null
+  know: TeamFacts['know']
+  pulse: AgentTeamPulse | null
 }
 
 /**
@@ -169,6 +194,8 @@ export function teamWork(f: TeamFacts, id: TeamStepId): { has: boolean, why: str
       const c = f.cleanup
       if (!c)
         return { has: false, why: 'нужна миграция' }
+      if (c.left === null)
+        return { has: true, why: 'новые запросы после налива' }
       return c.left > 0 ? { has: true, why: newPhrases(c.left) } : { has: false, why: 'нечего — все запросы проверены' }
     }
     case 'demand': {
@@ -196,7 +223,7 @@ export function teamWork(f: TeamFacts, id: TeamStepId): { has: boolean, why: str
         return { has: false, why: 'модель сегодня сбоила' }
       if (w.today >= w.perDay)
         return { has: false, why: `на сегодня всё: ${w.today} из ${w.perDay}` }
-      if (w.queue <= 0)
+      if (w.queue !== null && w.queue <= 0)
         return { has: false, why: 'очередь пуста' }
       return { has: true, why: `сегодня ещё ${w.perDay - w.today} из ${w.perDay}` }
     }
@@ -218,10 +245,12 @@ function cleaner(f: TeamFacts): TeamRobot {
   if (f.busy.cleaning)
     return robot('cleaner', 'clean', 'метёт', c.left ? `Разбираю ${newPhrases(c.left)}: мусор и чужие магазины — в «Не использовать»` : 'Разбираю новые запросы: мусор и чужие магазины — в «Не использовать»', 'Потом — спать до следующего налива', failed)
   // Правила проходят и без ключа; что осталось — разбирает только модель
-  if (c.left > 0 && f.writer && !f.writer.key)
-    return robot('cleaner', 'sleep', 'спит', `Непроверенных запросов: ${n(c.left)} — без ключа ИИ их не разобрать`, 'Проснусь, когда появится ключ на «Модели ИИ»', failed, MODELS_LINK)
-  if (c.left > 0)
-    return robot('cleaner', 'ready', 'ждёт очереди', `Непроверенных запросов: ${n(c.left)}`, 'Почищу, когда Главный разбудит', failed)
+  // left null — сколько, неизвестно (лёгкая сводка с другой страницы админки), но после налива ещё не чистили
+  const unchecked = c.left === null ? 'После налива есть непроверенные запросы' : `Непроверенных запросов: ${n(c.left)}`
+  if ((c.left === null || c.left > 0) && f.writer && !f.writer.key)
+    return robot('cleaner', 'sleep', 'спит', `${unchecked} — без ключа ИИ их не разобрать`, 'Проснусь, когда появится ключ на «Модели ИИ»', failed, MODELS_LINK)
+  if (c.left === null || c.left > 0)
+    return robot('cleaner', 'ready', 'ждёт очереди', unchecked, 'Почищу, когда Главный разбудит', failed)
   return robot('cleaner', 'sleep', 'спит', c.total ? `Проверены все запросы: ${n(c.total)}, в «Не использовать» убрал ${n(c.hidden)}` : 'Запросов ещё нет — жду налива', 'Проснусь, когда Главный нальёт новые запросы', failed)
 }
 
@@ -271,13 +300,15 @@ function writer(f: TeamFacts, now: Date): TeamRobot {
   const waitYou = `Жду вас: ${drafts(w.pending)} на одобрении`
   if (w.today >= w.perDay)
     return w.pending ? robot('writer', 'wait', 'ждёт вас', waitYou, `Завтра — следующие ${w.perDay}`, failed, DRAFTS_LINK) : robot('writer', 'sleep', 'спит', `На сегодня всё: ${w.today} из ${w.perDay}`, `Завтра — следующие ${w.perDay}`, failed)
-  if (w.queue <= 0) {
+  if (w.queue !== null && w.queue <= 0) {
     const later = 'Проснусь, когда в Google появятся новые страницы'
     return w.pending ? robot('writer', 'wait', 'ждёт вас', waitYou, later, failed, DRAFTS_LINK) : robot('writer', 'sleep', 'спит', 'Очередь пуста: нет страниц на 8–25 месте от 30 показов', later, failed)
   }
   const think = w.next
     ? `Следующая — «${w.next.name}»: ${n(w.next.impressions)} ${plural(w.next.impressions, 'показ', 'показа', 'показов')}, ${Math.max(1, Math.round(w.next.position))}-е место`
-    : `В очереди ${n(w.queue)} ${plural(w.queue, 'страница', 'страницы', 'страниц')}`
+    : w.queue === null
+      ? 'Возьму следующую страницу из очереди'
+      : `В очереди ${n(w.queue)} ${plural(w.queue, 'страница', 'страницы', 'страниц')}`
   return robot('writer', 'ready', 'готов писать', think, `Сегодня ещё ${w.perDay - w.today} из ${w.perDay}${w.pending ? `; ждут вас: ${n(w.pending)}` : ''}`, failed, w.pending ? DRAFTS_LINK : undefined)
 }
 
@@ -325,7 +356,7 @@ function main(f: TeamFacts, steps: readonly TeamStep[], now: Date): TeamMain {
     const then = upcoming(0)
     return base('ready', 'обходит команду', 'Смотрю, у кого есть работа', then ? `Потом — ${then}` : 'Потом — всем спать до завтра')
   }
-  return base('ready', 'план выполнен', knowLine(f.know), 'Завтра обойду всех снова — когда откроете эту страницу')
+  return base('ready', 'план выполнен', knowLine(f.know), 'Завтра обойду всех снова — когда откроете админку')
 }
 
 export function teamView(f: TeamFacts, steps: readonly TeamStep[], now = new Date()): TeamView {

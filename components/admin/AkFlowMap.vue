@@ -187,10 +187,12 @@ const steps = computed(() => {
           @click="pick(c.id)"
         >
           <span class="h-2 w-8 rounded-t-md bg-muted-foreground/30" aria-hidden="true" />
+          <!-- Тело канистры: у него работают роботы (components/admin/Robots.vue) -->
           <span
             class="relative -mt-2 block h-24 w-full max-w-[120px] overflow-hidden rounded-[18px] border-2 bg-muted/40 sm:h-32"
             :class="[picked === c.id ? 'border-primary' : 'border-muted-foreground/25 group-hover:border-muted-foreground/50']"
             aria-hidden="true"
+            :data-testid="`ak-can-${c.id}-body`"
           >
             <span
               class="ak-liquid absolute inset-x-0 bottom-0 transition-[height] duration-1000 ease-out motion-reduce:transition-none"

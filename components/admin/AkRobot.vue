@@ -12,13 +12,17 @@ import type { TeamMood, TeamRobotId } from '@/utils/aiAgentTeam'
  * mood — что делает сейчас (настроение считает utils/aiAgentTeam.ts); failed —
  * сбой сегодня, красная мигающая лампа; look — куда повернуться (Главный
  * смотрит на того, кого будит), x и y от −1 до 1.
+ *
+ * walk (8.12.2026) — идёт или бежит: ноги шагают, руки машут, голова
+ * подпрыгивает в такт. Роботы ходят по всей админке (components/admin/AdminRobots.vue).
  */
 const props = withDefaults(defineProps<{
   mood: TeamMood
   role?: TeamRobotId
   failed?: boolean
   look?: { x: number, y: number } | null
-}>(), { role: 'main', failed: false, look: null })
+  walk?: 'walk' | 'run' | null
+}>(), { role: 'main', failed: false, look: null, walk: null })
 
 const TONE: Record<TeamRobotId, { bulb: string, band: string }> = {
   main: { bulb: 'fill-sky-400', band: 'fill-sky-300' },
@@ -39,7 +43,10 @@ const tone = computed(() => TONE[props.role])
 const asleep = computed(() => props.mood === 'sleep')
 /** Инструмент в обеих руках перед собой — руки согнуты к нему */
 const front = computed(() => props.role === 'writer' || props.role === 'counter')
-const aim = computed(() => props.look ? { '--ak-lx': props.look.x.toFixed(2), '--ak-ly': props.look.y.toFixed(2) } : undefined)
+const aim = computed(() => ({
+  ...(props.look ? { '--ak-lx': props.look.x.toFixed(2), '--ak-ly': props.look.y.toFixed(2) } : {}),
+  ...(props.walk ? { '--ak-step': props.walk === 'run' ? '0.26s' : '0.42s' } : {}),
+}))
 /** Клавиши Писателя: два ряда, вспыхивают вразнобой */
 const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 0.13 }, { x: 50 + i * 8.5, y: 122, d: 0.4 + i * 0.11 }]).filter(k => k.x + 6 <= 95)
 </script>
@@ -48,7 +55,7 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
   <svg
     viewBox="0 0 140 150"
     class="ak-robot h-full w-full overflow-visible"
-    :class="[`ak-robot--${mood}`, `ak-role--${role}`]"
+    :class="[`ak-robot--${mood}`, `ak-role--${role}`, { 'ak-robot--walking': walk }]"
     :style="aim"
     aria-hidden="true"
   >
@@ -89,8 +96,8 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
     <circle cx="70" cy="102" r="5" :class="asleep ? 'fill-slate-300' : tone.bulb" />
 
     <!-- Ноги -->
-    <rect x="52" y="128" width="10" height="14" rx="4" class="fill-slate-400" />
-    <rect x="78" y="128" width="10" height="14" rx="4" class="fill-slate-400" />
+    <rect x="52" y="128" width="10" height="14" rx="4" class="ak-leg ak-leg--l fill-slate-400" />
+    <rect x="78" y="128" width="10" height="14" rx="4" class="ak-leg ak-leg--r fill-slate-400" />
 
     <!-- Руки: с инструментом перед собой — согнуты к нему -->
     <template v-if="front">
@@ -165,8 +172,30 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
 .ak-lens,
 .ak-beads,
 .ak-hand-left,
-.ak-hand-right {
+.ak-hand-right,
+.ak-leg {
   transform-box: fill-box;
+}
+/* Идёт: ноги по очереди, руки навстречу, голова в такт шагам (8.12.2026) */
+.ak-leg {
+  transform-origin: center top;
+}
+.ak-robot--walking .ak-leg--l {
+  animation: ak-stride var(--ak-step, 0.42s) ease-in-out infinite;
+}
+.ak-robot--walking .ak-leg--r {
+  animation: ak-stride var(--ak-step, 0.42s) ease-in-out infinite calc(var(--ak-step, 0.42s) / -2);
+}
+.ak-robot--walking .ak-head {
+  animation: ak-hop calc(var(--ak-step, 0.42s) / 2) ease-in-out infinite;
+}
+.ak-robot--walking .ak-arm-left,
+.ak-robot--walking .ak-arm-right {
+  transform-origin: 50% 0%;
+  animation: ak-swing var(--ak-step, 0.42s) ease-in-out infinite;
+}
+.ak-robot--walking .ak-arm-right {
+  animation-delay: calc(var(--ak-step, 0.42s) / -2);
 }
 /* Дышит — все настроения */
 .ak-head {
@@ -263,6 +292,27 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
 @keyframes ak-bob {
   50% {
     transform: translateY(2px);
+  }
+}
+@keyframes ak-stride {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  25% {
+    transform: translateY(-5px) scaleY(0.8);
+  }
+  50% {
+    transform: translateY(0) scaleY(1);
+  }
+}
+@keyframes ak-swing {
+  0%,
+  100% {
+    transform: rotate(12deg);
+  }
+  50% {
+    transform: rotate(-12deg);
   }
 }
 @keyframes ak-hop {

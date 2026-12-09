@@ -8,6 +8,8 @@ import {
   Package,
 } from 'lucide-vue-next'
 import Button from '@/components/ui/button/Button.vue'
+import { useAdminRobots } from '@/composables/admin/useAdminRobots'
+import { AGENT_WORK, useAgentWork } from '@/composables/admin/useAgentWork'
 import { useAuth } from '@/composables/auth/useAuth'
 import { useCacheManager } from '@/composables/useCacheManager'
 import { useAdminQuestionsStore } from '@/stores/adminStore/adminQuestionsStore'
@@ -67,6 +69,14 @@ watch(() => route.fullPath, () => {
     readHistoryBack()
 })
 const back = computed(() => purchasingBack(route.fullPath, historyBack.value))
+
+// Работа агентов — во всей админке, не на одной «Прокачать ИИ» (8.12.2026): налив,
+// чистка и обход Главного живут, пока открыта любая страница админки
+provide(AGENT_WORK, useAgentWork())
+
+// Роботы ходят по админке поверх страниц. Кнопка в шапке прячет картинку, работа идёт.
+// «Уменьшить движение» — не ходят вовсе, стоят в «Команде агентов»; кнопки тогда нет
+const { hidden: robotsHidden, still: robotsStill, active: robotsActive } = useAdminRobots()
 function goBack(event: MouseEvent) {
   const target = back.value
   // Ctrl/⌘/Shift и средняя кнопка — ссылку откроет сам браузер
@@ -163,6 +173,18 @@ function goBack(event: MouseEvent) {
         </h1>
         <div class="ml-auto flex items-center gap-2">
           <Button
+            v-if="mounted && !robotsStill"
+            variant="outline"
+            size="sm"
+            :aria-label="robotsHidden ? 'Показать роботов' : 'Спрятать роботов'"
+            :title="robotsHidden ? 'Показать роботов' : 'Спрятать роботов'"
+            data-testid="admin-robots-toggle"
+            @click="robotsHidden = !robotsHidden"
+          >
+            <Icon :name="robotsHidden ? 'lucide:bot' : 'lucide:bot-off'" class="w-4 h-4 xl:mr-2" />
+            <span class="hidden xl:inline">{{ robotsHidden ? 'Показать роботов' : 'Спрятать роботов' }}</span>
+          </Button>
+          <Button
             variant="outline"
             size="sm"
             class="hidden sm:inline-flex"
@@ -193,7 +215,7 @@ function goBack(event: MouseEvent) {
     </div>
 
     <!-- Мобильный Bottom Bar -->
-    <div class="fixed bottom-0 left-0 right-0 z-50 border-t bg-background md:hidden">
+    <div class="fixed bottom-0 left-0 right-0 z-50 border-t bg-background md:hidden" data-testid="admin-bottom-bar">
       <nav class="flex items-center justify-around h-16 px-1">
         <NuxtLink
           to="/admin"
@@ -278,6 +300,8 @@ function goBack(event: MouseEvent) {
     <!-- Очередь обновления сайта после правок: adminRevalidateStore -->
     <ClientOnly>
       <AdminRevalidateTimer />
+      <!-- Роботы по всей админке: components/admin/Robots.vue -->
+      <LazyAdminRobots v-if="robotsActive" />
     </ClientOnly>
   </div>
 </template>

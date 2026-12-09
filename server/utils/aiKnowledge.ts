@@ -60,7 +60,7 @@ const ROW_COLUMNS = 'phrase, page, page_kind, product_id, category_id, brand_id,
 interface RefreshRow { id: number, created_at: string, window_start: string, window_end: string, phrases: number, pages: number, new_phrases: number }
 
 /** Последнее обновление; null — обновлений ещё не было */
-async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo | null, error: DbError }> {
+export async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo | null, error: DbError }> {
   const { data, error } = await db.from('ai_knowledge_refreshes')
     .select('id, created_at, window_start, window_end, phrases, pages, new_phrases')
     .order('id', { ascending: false })

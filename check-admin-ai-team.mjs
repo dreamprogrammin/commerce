@@ -539,7 +539,7 @@ async function main() {
     const shopping = goods === null ? '' : `, ${goods} ${plural(goods, 'товар', 'товара', 'товаров')} из «Покупок»`
     const knowLine = `Я знаю ${known} ${plural(known, 'запрос', 'запроса', 'запросов')} из Google${shopping}, 0 ваших правил, 1 образец.`
     check(await attr(MAIN, 'data-mood') === 'ready' && await textOf(page.locator(`${MAIN} [data-testid=ak-team-label]`)) === 'план выполнен' && await think('main') === knowLine
-      && await next('main') === 'Завтра обойду всех снова — когда откроете эту страницу', `Главный: «${await think('main')}» (ждали «${knowLine}») / «${await next('main')}»`)
+      && await next('main') === 'Завтра обойду всех снова — когда откроете админку', `Главный: «${await think('main')}» (ждали «${knowLine}») / «${await next('main')}»`)
     check(await attr(BOT('cleaner'), 'data-mood') === 'sleep' && await think('cleaner') === 'Проверены все запросы: 6, в «Не использовать» убрал 2', `Чистильщик: «${await think('cleaner')}»`)
     const counterThink = volume[0] ? `У ${ru(volume[0])} из ${ru(volume[1])} товаров есть цифра спроса` : 'Цифр спроса нет — Писатель смотрит на показы в Google'
     check(await attr(BOT('counter'), 'data-mood') === 'sleep' && await think('counter') === sp(counterThink) && await next('counter') === 'Пересчитаю завтра', `Счётчик спроса: «${await think('counter')}»`)
@@ -684,13 +684,14 @@ async function main() {
       && await attr(BOT('writer'), 'data-failed') === 'false', 'подпись «сбой сегодня», лампа красная — только у него')
     psql(`DELETE FROM public.ai_agent_log WHERE summary = 'Проба стража: модель не ответила';`)
 
-    // 7) ушли со страницы — пульс стоит; вернулись — пульс и обход заново
+    // 7) ушли со страницы — пульс редкий (с 8.12.2026 обход живёт во всей админке: раз в минуту, а
+    // не раз в 5 с); вернулись — пульс частый и обход заново
     await page.locator(`${BOT('writer')} [data-testid=ak-team-link]`).click()
     await page.waitForURL(`${BASE}/admin/ai-drafts`, { timeout: 20000 })
     await page.waitForTimeout(1000)
     pulses.length = 0
     await page.waitForTimeout(11000)
-    check(pulses.length === 0, `на «На одобрение» пульс «Прокачать ИИ» не ходит: ${pulses.length}`)
+    check(pulses.length === 0, `на «На одобрение» пульс редкий — за 11 с ни одного: ${pulses.length}`)
     reads.length = 0
     await page.goBack({ waitUntil: 'load' })
     await page.locator('[data-testid=ak-team]').waitFor({ timeout: 20000 })

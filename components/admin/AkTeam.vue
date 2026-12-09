@@ -2,6 +2,7 @@
 import type { TeamAgentId, TeamMood, TeamRobotId, TeamStepStatus, TeamView } from '@/utils/aiAgentTeam'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { Check, Loader2, Minus, X } from 'lucide-vue-next'
+import { useAdminRobots } from '@/composables/admin/useAdminRobots'
 
 /*
  * «Прокачать ИИ», команда агентов (7.12.2026). Владелец: «я там сделал робота
@@ -21,6 +22,11 @@ import { Check, Loader2, Minus, X } from 'lucide-vue-next'
  *   кого будят.
  * Двух колонок рядом с Главным нет: облака сжимались до ~100 px, а провод ко
  * второй колонке шёл бы через первую.
+ *
+ * С 8.12.2026 роботы ходят по всей админке (components/admin/Robots.vue), а
+ * здесь их дом: места остаются (по ним идёт провод), самих роботов рисует слой
+ * поверх админки — они приходят сюда и уходят отсюда на работу. Спрятаны
+ * кнопкой в шапке или «Уменьшить движение» — стоят здесь, как раньше.
  */
 const props = defineProps<{ view: TeamView, running: boolean }>()
 
@@ -43,6 +49,13 @@ const ICON: Record<TeamStepStatus, string> = {
 
 const main = computed(() => props.view.main)
 const still = useMediaQuery('(prefers-reduced-motion: reduce)')
+const { active } = useAdminRobots()
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+/** Роботы ходят по админке: здесь только их места */
+const roam = computed(() => mounted.value && active.value)
 
 // ---------- провод от Главного к тому, кого будит ----------
 
@@ -111,7 +124,7 @@ onMounted(() => nextTick(measure))
         Команда агентов
       </h2>
       <p class="text-xs text-muted-foreground text-pretty">
-        Пока эта страница открыта, Главный по очереди будит тех, у кого есть работа. Над каждым — о чём думает и что сделает дальше
+        Пока открыта админка, Главный по очереди будит тех, у кого есть работа. Над каждым — о чём думает и что сделает дальше
       </p>
     </div>
 
@@ -137,8 +150,8 @@ onMounted(() => nextTick(measure))
         </div>
         <!-- pb-1 — зазор над планшетом: по нему провод уходит из-под ног Главного -->
         <div class="flex items-center gap-3 pb-1">
-          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job">
-            <AdminAkRobot role="main" :mood="main.mood" :failed="main.failed" :look="look" />
+          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roam ? 'main' : undefined">
+            <AdminAkRobot role="main" :mood="main.mood" :failed="main.failed" :look="look" :class="{ invisible: roam }" />
           </div>
           <div class="flex min-w-0 flex-col items-start gap-1">
             <span class="text-sm font-semibold">{{ main.name }}</span>
@@ -192,8 +205,8 @@ onMounted(() => nextTick(measure))
         >
           <div class="flex w-[88px] shrink-0 flex-col items-center gap-1 text-center xl:row-start-2 xl:w-auto">
             <!-- xl:mb-3 — «пол» под ногами: по нему провод идёт к дальним, не задевая имён -->
-            <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job">
-              <AdminAkRobot :role="a.id" :mood="a.mood" :failed="a.failed" />
+            <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job" :data-robot-home="roam ? a.id : undefined">
+              <AdminAkRobot :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roam }" />
             </div>
             <span class="text-[13px] font-semibold leading-tight">{{ a.name }}</span>
             <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="chip(a.id, a.mood)" data-testid="ak-team-label">{{ a.label }}</span>
