@@ -42,7 +42,10 @@ export function useAgentWork() {
   const route = useRoute()
   const onKnowledge = computed(() => route.path === KNOWLEDGE)
   const page = shallowRef<AgentWorkPage | null>(null)
-  const exact = computed(() => !!page.value && onKnowledge.value)
+  // Точные знания — пока страница подключена: она сама отключается, уходя. По маршруту
+  // не судить — после «назад» маршрут в макете отстаёт от адреса, и обход вернувшейся
+  // страницы шёл бы вслепую, не перечитав знаний и черновиков
+  const exact = computed(() => !!page.value)
   const panel = computed(() => exact.value ? page.value!.panel.value : null)
 
   const refreshing = ref(false)
