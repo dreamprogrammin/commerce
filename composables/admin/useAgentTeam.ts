@@ -116,9 +116,18 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
     }
   }
 
+  // Одно перечитывание за раз. На бою знания отвечают 3–6 с, а пульс — каждые 5 с:
+  // новый запрос отменял недошедший (useAsyncData, dedupe 'cancel'), знания так и не
+  // обновлялись, и пульс снова видел «отстали» — страница крутилась без конца (9.12.2026)
+  let reloading: Promise<void> | null = null
   /** Перечитать, что видит обход: сводку, а на «Прокачать ИИ» — и точные знания со списком черновиков */
-  async function reload() {
-    await Promise.all([loadLight(), sources.exact.value ? Promise.all([actions.refreshPanel(), drafts.refresh()]) : null])
+  function reload(): Promise<void> {
+    reloading ??= Promise.all([loadLight(), sources.exact.value ? Promise.all([actions.refreshPanel(), drafts.refresh()]) : null])
+      .then(() => {})
+      .finally(() => {
+        reloading = null
+      })
+    return reloading
   }
 
   /**
@@ -137,7 +146,8 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
       const r = await adminFetch<{ state: AgentTeamPulse | null }>('/api/admin/ai-agent/team')
       const before = pulse.value
       pulse.value = r.state
-      if (!r.state || running.value)
+      // Перечитывание ещё идёт — его итог и рассудит, отстали ли знания
+      if (!r.state || running.value || reloading)
         return
       // Другая вкладка дописала черновик или его решили — облака по свежим цифрам
       const drafted = before && (before.today !== r.state.today || before.pending !== r.state.pending)
@@ -147,7 +157,9 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
       // Налив или чистка кончились позже, чем обход прочёл знания: налила или почистила
       // другая вкладка. Свой обход перечитывает сам сразу после работы — у него время совпадает
       const seen = sources.exact.value ? sources.panel.value?.doneAt : light.value?.pulse?.doneAt
-      const behind = !!r.state.doneAt && r.state.doneAt > (seen ?? '')
+      // Страница ещё грузит знания — сравнивать не с чем: придут свежие сами
+      const loading = sources.exact.value && !sources.panel.value
+      const behind = !loading && !!r.state.doneAt && r.state.doneAt > (seen ?? '')
       if (drafted || behind)
         await reload()
     }
