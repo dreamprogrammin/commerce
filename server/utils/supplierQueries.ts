@@ -171,6 +171,8 @@ export interface QueriesOutcome {
   /** Почему не подбирали: нет миграции, ключа ИИ; ошибка провайдера — текстом */
   off: 'migration' | 'key' | null
   error: string | null
+  /** Токены прохода — роботам закупа для их бюджета (11.12.2026); модель не звали — нет */
+  spent?: { model: string, input: number, output: number }
 }
 
 /**
@@ -254,5 +256,5 @@ export async function fillOfferQueries(db: SupabaseClient): Promise<QueriesOutco
       console.error('[supplier-queries] расход не записался:', usageError.message)
   }
   const left = data.length - done
-  return { done, left, more: !failure && done > 0 && left > 0, off: null, error: failure }
+  return { done, left, more: !failure && done > 0 && left > 0, off: null, error: failure, spent: { model: loaded.model, ...spent } }
 }

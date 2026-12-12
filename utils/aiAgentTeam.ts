@@ -23,7 +23,8 @@ export type TeamRobotId = 'main' | TeamAgentId
 export type TeamStepId = 'pour' | 'clean' | 'demand' | 'results' | 'drafts'
 /** wait — ещё не дошёл; run — идёт; done — сделано; skip — работы не было; fail — не вышло */
 export type TeamStepStatus = 'wait' | 'run' | 'done' | 'skip' | 'fail'
-export type TeamMood = 'drink' | 'wake' | 'clean' | 'count' | 'check' | 'type' | 'sleep' | 'happy' | 'wait' | 'ready'
+/** read, weigh, write — роботы «Умного закупа» (utils/buyTeam.ts, 11.12.2026): газета, весы, перо */
+export type TeamMood = 'drink' | 'wake' | 'clean' | 'count' | 'check' | 'type' | 'read' | 'weigh' | 'write' | 'sleep' | 'happy' | 'wait' | 'ready'
 
 export const TEAM_STEPS: readonly { id: TeamStepId, robot: TeamRobotId, title: string }[] = [
   { id: 'pour', robot: 'main', title: 'Налить свежее из Google' },
@@ -106,15 +107,16 @@ export function teamPourOf(parts: readonly (TeamPour | null)[]): TeamPour {
   return 'fresh'
 }
 
-export interface TeamStep {
-  id: TeamStepId
+/** S и R — шаги и роботы команды: у «Умного закупа» свои (utils/buyTeam.ts) */
+export interface TeamStep<S extends string = TeamStepId> {
+  id: S
   status: TeamStepStatus
   /** Почему шаг идёт или пропущен, что вышло */
   note: string | null
 }
 
-export interface TeamRobot {
-  id: TeamRobotId
+export interface TeamRobot<R extends string = TeamRobotId> {
+  id: R
   name: string
   job: string
   mood: TeamMood
@@ -130,23 +132,23 @@ export interface TeamRobot {
   link?: { to: string, text: string }
 }
 
-export interface TeamPlanLine extends TeamStep {
+export interface TeamPlanLine<S extends string = TeamStepId, R extends string = TeamRobotId> extends TeamStep<S> {
   title: string
-  robot: TeamRobotId
+  robot: R
 }
 
-export interface TeamMain extends TeamRobot {
+export interface TeamMain<A extends string = TeamAgentId, S extends string = TeamStepId> extends TeamRobot {
   /** Кого будит сейчас — на него смотрит, к нему бежит искра */
-  target: TeamAgentId | null
+  target: A | null
   /** План на сегодня — шаги обхода с отметками */
-  plan: TeamPlanLine[]
+  plan: TeamPlanLine<S, A | 'main'>[]
   money: string | null
 }
 
-export interface TeamView {
-  main: TeamMain
+export interface TeamView<A extends string = TeamRobotId, S extends string = TeamStepId> {
+  main: TeamMain<A, S>
   /** В порядке обхода */
-  agents: TeamRobot[]
+  agents: TeamRobot<A>[]
 }
 
 const DAY = 86_400_000

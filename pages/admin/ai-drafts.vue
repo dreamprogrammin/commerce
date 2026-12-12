@@ -268,6 +268,9 @@ const dayOnly = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeri
         <span class="text-xs text-muted-foreground">Написан {{ when(d.createdAt) }} · {{ usd(d.costUsd) }}</span>
       </article>
 
+      <!-- Тексты новинкам от Описателя «Умного закупа» (11.12.2026) -->
+      <AdminBuyTexts />
+
       <!-- Шаг 3: результат через 4 недели -->
       <section v-if="state.results && (state.results.checked.length || state.results.waiting)" class="flex flex-col gap-2 p-5" :class="CARD" data-testid="ad-results">
         <h2 class="text-base font-semibold">

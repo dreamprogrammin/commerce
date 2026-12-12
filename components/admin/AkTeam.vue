@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { TeamAgentId, TeamMood, TeamRobotId, TeamStepStatus, TeamView } from '@/utils/aiAgentTeam'
+import type { TeamMood, TeamRobotId, TeamStepStatus, TeamView } from '@/utils/aiAgentTeam'
+import type { BuyAgentId } from '@/utils/buyTeam'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { Check, Loader2, Minus, X } from 'lucide-vue-next'
 import { useAdminRobots } from '@/composables/admin/useAdminRobots'
@@ -28,17 +29,36 @@ import { useAdminRobots } from '@/composables/admin/useAdminRobots'
  * поверх админки — они приходят сюда и уходят отсюда на работу. Спрятаны
  * кнопкой в шапке или «Уменьшить движение» — стоят здесь, как раньше.
  */
-const props = defineProps<{ view: TeamView, running: boolean }>()
+/*
+ * 11.12.2026 — и команда «Умного закупа» (utils/buyTeam.ts): Главный тот же,
+ * трое своих. По админке пока ходят только Главный и четверо «Прокачать ИИ»
+ * (WALKERS) — роботы закупа стоят здесь, на своих местах. Главный приходит
+ * домой в сцену той страницы, где она есть: на «Умном закупе» — сюда.
+ */
+type RobotId = TeamRobotId | BuyAgentId
+const props = withDefaults(defineProps<{
+  view: TeamView<RobotId, string>
+  running: boolean
+  title?: string
+  about?: string
+}>(), {
+  title: 'Команда агентов',
+  about: 'Пока открыта админка, Главный по очереди будит тех, у кого есть работа. Над каждым — о чём думает и что сделает дальше',
+})
 
-const WORKING: TeamMood[] = ['drink', 'wake', 'clean', 'count', 'check', 'type']
-const CHIP: Record<TeamRobotId, string> = {
+const WORKING: TeamMood[] = ['drink', 'wake', 'clean', 'count', 'check', 'type', 'read', 'weigh', 'write']
+const CHIP: Record<RobotId, string> = {
   main: 'bg-sky-100 text-sky-800',
   cleaner: 'bg-amber-100 text-amber-900',
   counter: 'bg-emerald-100 text-emerald-800',
   checker: 'bg-rose-100 text-rose-800',
   writer: 'bg-violet-100 text-violet-800',
+  reader: 'bg-teal-100 text-teal-800',
+  assessor: 'bg-orange-100 text-orange-900',
+  describer: 'bg-fuchsia-100 text-fuchsia-800',
 }
-const chip = (id: TeamRobotId, mood: TeamMood) => WORKING.includes(mood) ? CHIP[id] : mood === 'wait' || mood === 'happy' ? 'bg-amber-50 text-amber-900' : 'bg-muted text-muted-foreground'
+const WALKERS: RobotId[] = ['main', 'cleaner', 'counter', 'checker', 'writer']
+const chip = (id: RobotId, mood: TeamMood) => WORKING.includes(mood) ? CHIP[id] : mood === 'wait' || mood === 'happy' ? 'bg-amber-50 text-amber-900' : 'bg-muted text-muted-foreground'
 const ICON: Record<TeamStepStatus, string> = {
   done: 'bg-emerald-100 text-emerald-700',
   run: 'bg-sky-100 text-sky-700',
@@ -56,16 +76,17 @@ onMounted(() => {
 })
 /** Роботы ходят по админке: здесь только их места */
 const roam = computed(() => mounted.value && active.value)
+const roams = (id: RobotId) => roam.value && WALKERS.includes(id)
 
 // ---------- провод от Главного к тому, кого будит ----------
 
 const scene = ref<HTMLElement | null>(null)
 const mainBot = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
-const bots: Partial<Record<TeamAgentId, HTMLElement>> = {}
-function setBot(id: TeamRobotId, el: unknown) {
+const bots: Partial<Record<RobotId, HTMLElement>> = {}
+function setBot(id: RobotId, el: unknown) {
   if (el instanceof HTMLElement)
-    bots[id as TeamAgentId] = el
+    bots[id] = el
 }
 
 const wire = ref<string | null>(null)
@@ -121,10 +142,10 @@ onMounted(() => nextTick(measure))
   <section class="flex flex-col gap-4 rounded-[20px] bg-background p-5 shadow-sm" data-testid="ak-team">
     <div class="flex flex-col gap-0.5">
       <h2 class="text-base font-semibold">
-        Команда агентов
+        {{ title }}
       </h2>
       <p class="text-xs text-muted-foreground text-pretty">
-        Пока открыта админка, Главный по очереди будит тех, у кого есть работа. Над каждым — о чём думает и что сделает дальше
+        {{ about }}
       </p>
     </div>
 
@@ -150,7 +171,7 @@ onMounted(() => nextTick(measure))
         </div>
         <!-- pb-1 — зазор над планшетом: по нему провод уходит из-под ног Главного -->
         <div class="flex items-center gap-3 pb-1">
-          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roam ? 'main' : undefined">
+          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roam ? 'main' : undefined" :data-robot-mood="roam ? main.mood : undefined">
             <AdminAkRobot role="main" :mood="main.mood" :failed="main.failed" :look="look" :class="{ invisible: roam }" />
           </div>
           <div class="flex min-w-0 flex-col items-start gap-1">
@@ -193,7 +214,7 @@ onMounted(() => nextTick(measure))
 
       <!-- Команда — в порядке обхода. Две колонки — только на телефоне пошире: с md рядом боковое меню,
            с lg — Главный. На xl все в ряд: облака — одной строкой сетки, роботы — другой (subgrid), на одной высоте -->
-      <ol ref="list" class="relative z-[1] grid content-start gap-4 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-4 xl:gap-y-3">
+      <ol ref="list" class="relative z-[1] grid content-start gap-4 sm:grid-cols-2 md:grid-cols-1 xl:gap-y-3" :class="view.agents.length === 3 ? 'xl:grid-cols-3' : 'xl:grid-cols-4'">
         <li
           v-for="a in view.agents"
           :key="a.id"
@@ -205,8 +226,8 @@ onMounted(() => nextTick(measure))
         >
           <div class="flex w-[88px] shrink-0 flex-col items-center gap-1 text-center xl:row-start-2 xl:w-auto">
             <!-- xl:mb-3 — «пол» под ногами: по нему провод идёт к дальним, не задевая имён -->
-            <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job" :data-robot-home="roam ? a.id : undefined">
-              <AdminAkRobot :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roam }" />
+            <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job" :data-robot-home="roams(a.id) ? a.id : undefined" :data-robot-mood="roams(a.id) ? a.mood : undefined">
+              <AdminAkRobot :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roams(a.id) }" />
             </div>
             <span class="text-[13px] font-semibold leading-tight">{{ a.name }}</span>
             <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="chip(a.id, a.mood)" data-testid="ak-team-label">{{ a.label }}</span>

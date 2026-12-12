@@ -24,6 +24,7 @@ import {
 import { toast } from 'vue-sonner'
 import DemandChart from '@/components/admin/purchasing/DemandChart.vue'
 import SearchConsoleCard from '@/components/admin/purchasing/SearchConsoleCard.vue'
+import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
 import { dataUntilLabel, DEMAND_REFRESH_COST, formatUsd, formatVolume, peakLabel, sparkPoints, trendKind, trendLabel } from '@/utils/marketDemand'
 import { plural } from '@/utils/restockOrder'
 import { nextAutoRefresh, PURCHASING_PAGES, purchasingSteps, refreshesLeft, seriesMonths } from '@/utils/smartPurchasing'
@@ -31,6 +32,16 @@ import { visionCost } from '@/utils/supplierOfferList'
 import { usageBatteries } from '@/utils/usageBatteries'
 
 definePageMeta({ layout: 'admin' })
+
+// «Команда закупа» (11.12.2026): Главный будит Читателя, Оценщика и Описателя —
+// обход в макете админки (useAgentWork); здесь их дом и облака
+const work = useInjectedAgentWork()
+const buyView = computed(() => work.buy.view.value)
+const buyRunning = computed(() => work.buy.running.value)
+onMounted(() => {
+  if (!work.buy.facts.value)
+    work.buy.load()
+})
 
 /*
  * «Умный закуп» — дашборд (3.11.2026; вид — по макету Canvas-2.dc.html из
@@ -338,6 +349,15 @@ const ringSegments = computed(() => {
             <span class="text-[13px] text-muted-foreground" data-testid="tile-note">{{ t.note }}</span>
           </div>
         </div>
+
+        <AdminAkTeam
+          v-if="buyView"
+          :view="buyView"
+          :running="buyRunning"
+          title="Команда закупа"
+          about="Пока открыта админка, Главный будит Читателя, Оценщика и Описателя — у кого есть работа. Над каждым — о чём думает и что сделает дальше"
+          data-testid="buy-team"
+        />
 
         <!--
           Две колонки на широком экране: слева график и темы, справа шаги, поставщики
