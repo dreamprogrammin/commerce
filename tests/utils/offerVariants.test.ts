@@ -91,4 +91,13 @@ describe('«Цвет» варианта', () => {
   it('«Цвета» на сайте нет — характеристики как в форме', () => {
     expect(variantAttributeValues(formValues, null, 'Красный')).toEqual(formValues)
   })
+
+  // Цвет варианта всегда с «ё» («Жёлтый» — по названию), а в списке сайта он бывает
+  // и через «е»: в локальной базе из миграции «Желтый», и вариант оставался без «Цвета» (12.12.2026)
+  it('«ё» и «е» — один цвет', () => {
+    const plainE = { id: 1, attribute_options: [{ id: 13, value: 'Желтый' }] }
+    expect(variantAttributeValues(formValues, plainE, 'Жёлтый')).toEqual([{ attribute_id: 7, option_id: 70 }, { attribute_id: 1, option_id: 13 }])
+    const withYo = { id: 1, attribute_options: [{ id: 14, value: 'Зелёный' }] }
+    expect(variantAttributeValues(formValues, withYo, 'зеленый')).toEqual([{ attribute_id: 7, option_id: 70 }, { attribute_id: 1, option_id: 14 }])
+  })
 })
