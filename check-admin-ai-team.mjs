@@ -307,6 +307,8 @@ const emails = { admin: `at-admin-${stamp}@probe.local`, buyer: `at-buyer-${stam
 const users = []
 const errors = []
 const failedResponses = []
+// Тело и время отказа — рядом, по записи «код путь»
+const failedDetails = new Map()
 let started = false
 let mcInstalled = false
 
@@ -446,9 +448,13 @@ async function main() {
         if (r.method() === 'GET' && (path === '/api/admin/ai-knowledge' || path === '/api/admin/ai-agent/drafts'))
           reads.push(r.url().replace(BASE, ''))
       })
-      page.on('response', (r) => {
-        if (r.url().startsWith(`${BASE}/api/`) && r.status() >= 400)
-          failedResponses.push(`${r.status()} ${r.url().replace(BASE, '').replace(/\?.*$/, '')}`)
+      page.on('response', async (r) => {
+        if (!r.url().startsWith(`${BASE}/api/`) || r.status() < 400)
+          return
+        const key = `${r.status()} ${r.url().replace(BASE, '').replace(/\?.*$/, '')}`
+        failedResponses.push(key)
+        // 500 бывают не каждый прогон — по одному коду причину не найти (12.12.2026)
+        failedDetails.set(key, `в ${new Date().toISOString().slice(11, 19)}: ${sp(await r.text().catch(() => '')).slice(0, 300)}`)
       })
     })
     const page = await ctx.newPage()
@@ -847,7 +853,7 @@ async function main() {
     await browser.close()
   }
   check(!errors.length, `ошибок консоли нет${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
-  check(!failedResponses.length, `неудачных ответов API нет${failedResponses.length ? `: ${failedResponses.slice(0, 3).join(', ')}` : ''}`)
+  check(!failedResponses.length, `неудачных ответов API нет${failedResponses.length ? `: ${failedResponses.slice(0, 3).map(r => `${r} ${failedDetails.get(r)}`).join(', ')}` : ''}`)
 }
 
 try {

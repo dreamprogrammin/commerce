@@ -90,7 +90,9 @@ const OLD_LINKS = [
 ]
 // Страницы закупа — кнопками на дашборде, в меню их нет
 const PAGES = [['/admin/suppliers', 'Поставщики'], ['/admin/telegram', 'Аккаунт Telegram'], ['/admin/supplier-offers', 'Товары поставщиков'], ['/admin/demand', 'Спрос на рынке'], ['/admin/kaspi', 'Цифры Kaspi'], ['/admin/ai', 'Модели ИИ'], ['/admin/restock', 'К закупке'], ['/admin/deliveries', 'Поставки'], ['/admin/receiving', 'Приёмка товаров']]
-const MENU = [...OLD_LINKS.filter(h => !PAGES.some(([p]) => p === h)), '/admin/purchasing']
+// Пункты, появившиеся в меню позже: «Прокачать ИИ» (3.12.2026) и «На одобрение» (5.12.2026)
+const LATER_LINKS = ['/admin/ai-knowledge', '/admin/ai-drafts']
+const MENU = [...OLD_LINKS.filter(h => !PAGES.some(([p]) => p === h)), '/admin/purchasing', ...LATER_LINKS]
 
 if (!/localhost|127\.0\.0\.1/.test(BASE))
   throw new Error('Только локальный стенд: страж заводит пользователей, поставщиков, цифры спроса и пробные ключи')
@@ -241,6 +243,10 @@ let probeAiKey = false
 let probeModel = false
 let probeQuery = false
 let renamed = false
+// Дашборд (шаг ниже) сам пересчитывает спрос товаров раз в день — кеш product_search_volume
+// и строка журнала агента (с 6.12.2026). Стражи знаний на непустых таблицах не стартуют:
+// пересчитанное убирается, если до стража кеш был пуст (12.12.2026)
+let demandFrom = null
 
 function cleanup() {
   if (runIds.length)
@@ -256,6 +262,8 @@ function cleanup() {
   if (probeModel)
     psql(`DELETE FROM public.ai_settings WHERE key = 'supplier_vision_model';`)
   psql(`DELETE FROM public.suppliers WHERE name = '${SUPPLIER}';`)
+  if (demandFrom)
+    psql(`DELETE FROM public.product_search_volume; DELETE FROM public.ai_agent_log WHERE task = 'demand' AND at >= :'t';`, { t: demandFrom })
 }
 
 const browser = await chromium.launch()
@@ -266,6 +274,8 @@ try {
     || num(`SELECT count(*) FROM public.ai_settings WHERE key = 'supplier_vision_model'`) > 0
   const hadRuns = num(`SELECT count(*) FROM public.market_demand_runs`) > 0
   const hadNumbers = num(`SELECT count(*) FROM public.market_demand_monthly`) > 0
+  if (num(`SELECT count(*) FROM public.product_search_volume`) === 0)
+    demandFrom = psql(`SELECT now();`)
   const adminId = await createUser(emails.admin)
   const buyerId = await createUser(emails.buyer)
   users.push(adminId, buyerId)
@@ -311,12 +321,46 @@ try {
   const errors = []
   const failed = []
   const chunkFails = []
+  // Что у страницы в сети — для отчёта, когда тишины не дождались (12.12.2026: обрывы по 30 с,
+  // а через минуты Docker зависал целиком; по списку видно, кто висит — база, стенд или код)
+  const nets = new WeakMap()
+  function trackNet(page) {
+    const net = { pending: new Map(), asked: new Map() }
+    page.on('request', (r) => {
+      net.pending.set(r, Date.now())
+      const path = new URL(r.url()).pathname
+      net.asked.set(path, (net.asked.get(path) ?? 0) + 1)
+    })
+    const done = r => net.pending.delete(r)
+    page.on('requestfinished', done)
+    page.on('requestfailed', done)
+    nets.set(page, net)
+  }
+  async function networkIdle(page) {
+    try {
+      await page.waitForLoadState('networkidle')
+    }
+    catch (e) {
+      const net = nets.get(page)
+      if (!net)
+        throw e
+      const hang = [...net.pending].map(([r, t]) => `${r.method()} ${r.url().replace(BASE, '')} — ${Date.now() - t} мс`).join(', ') || 'ничего'
+      const often = [...net.asked].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, n]) => `${p} ×${n}`).join(', ')
+      throw new Error(`${e.message}\nв сети висят: ${hang}\nчаще всего спрашивали: ${often}`)
+    }
+  }
   async function newPage(viewport) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
+    // С 9.12 роботы обходят с любой страницы админки: считают спрос, пишут черновики, читают
+    // каналы — здесь оставляли журнал и аренду черновиков, с ними стражи знаний не стартуют.
+    // Роботов проверяют check-admin-robots и check-admin-buy-team, здесь сводки им пустые,
+    // и обход не начинается (12.12.2026)
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     // Кусок кода не загрузился — Nuxt перезагрузит страницу по адресу перехода (reloadNuxtApp)
     await ctx.addInitScript(() => addEventListener('vite:preloadError', e => console.warn(`[chunk] ${e.payload?.message ?? e.payload}`)))
     const page = await ctx.newPage()
+    trackNet(page)
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => m.text().startsWith('[chunk]') && chunkFails.push(m.text()))
     page.on('requestfailed', r => r.url().includes('/_nuxt/') && chunkFails.push(`${r.failure()?.errorText} ${r.url().replace(BASE, '')}`))
@@ -357,7 +401,7 @@ try {
   async function openHub(page) {
     await page.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
     await page.locator('[data-testid=purchasing-steps]').waitFor({ timeout: 30000 })
-    await page.waitForLoadState('networkidle')
+    await networkIdle(page)
   }
   const steps = page => page.evaluate(() => [...document.querySelectorAll('[data-testid=purchasing-steps] > li[data-testid]')].map(el => ({
     id: el.dataset.testid.replace(/^step-/, ''),
@@ -430,15 +474,21 @@ try {
 
   const rows0 = await supplierRows(page)
   check(rows0.length === j.supplierLoad.length && rows0.every((r, i) => r[0] === j.supplierLoad[i].name && r[1].startsWith(goods(j.supplierLoad[i].products))), `поставщики — ${rows0.length} строк, товары как в базе`)
-  check(!nUnassigned || sp(await page.locator('[data-testid=supplier-row-none] [data-testid=supplier-meta]').textContent()).startsWith(goods(nUnassigned)), 'строка «Без поставщика» — с числом товаров')
+  // Строка «Без поставщика» — в списке поставщиков; без поставщиков списка нет, вместо него —
+  // «Поставщиков ещё нет» (так с 4.11.2026). Страж ждал строку и на пустой базе падал (12.12.2026)
+  if (j.supplierLoad.length)
+    check(!nUnassigned || sp(await page.locator('[data-testid=supplier-row-none] [data-testid=supplier-meta]').textContent()).startsWith(goods(nUnassigned)), 'строка «Без поставщика» — с числом товаров')
+  else
+    check(sp(await page.locator('[data-testid=supplier-card]').textContent()).includes('Поставщиков ещё нет — добавьте на странице «Поставщики».') && await page.locator('[data-testid=supplier-row-none]').count() === 0, 'поставщиков нет — так и сказано, строки «Без поставщика» нет')
 
   const all = await steps(page)
   check(all.map(s => s.id).join() === 'suppliers,demand,ai,offers,order,deliveries', `шесть шагов по порядку: ${all.map(s => s.id).join(', ')}`)
   check(all.map(s => s.href).join() === '/admin/suppliers,/admin/demand,/admin/ai,/admin/supplier-offers,/admin/restock,/admin/deliveries', 'ссылки шагов — на их страницы')
   const [sup, dem, ai, offers, order, deliveries] = all
-  check(sup.facts.startsWith(`${nSuppliers} ${word(nSuppliers, 'поставщик', 'поставщика', 'поставщиков')}`), `шаг 1 — поставщиков столько же, сколько в базе: «${sup.facts}»`)
+  // Без поставщиков — «поставщиков нет» (так с 3.11.2026); страж писался на базе, где поставщики были (12.12.2026)
+  check(sup.facts.startsWith(nSuppliers ? `${nSuppliers} ${word(nSuppliers, 'поставщик', 'поставщика', 'поставщиков')}` : 'поставщиков нет'), `шаг 1 — поставщиков столько же, сколько в базе: «${sup.facts}»`)
   if (!nChannels)
-    check(sup.state === 'action' && sup.facts.includes('каналов в Telegram нет') && /«Каналы в Telegram»/.test(sup.next), `шаг 1 без каналов — ждёт владельца, как добавить: «${sup.next}»`)
+    check(sup.state === 'action' && sup.facts.includes('каналов в Telegram нет') && (nSuppliers ? /«Каналы в Telegram»/ : /^Добавьте поставщика: «Добавить поставщика»/).test(sup.next), `шаг 1 без каналов — ждёт владельца, как добавить: «${sup.next}»`)
   check(dem.facts.startsWith(`${nTopics} тем`), `шаг 2 — тем столько же, сколько в базе: «${dem.facts}»`)
   if (!hadCreds && !hadRuns)
     check(dem.state === 'action' && dem.facts.includes('цифр ещё нет') && dem.facts.includes('ключ DataForSEO не задан') && /\$0,18/.test(dem.next), `шаг 2 без ключа — ждёт владельца, с ценой: «${dem.next}»`)
@@ -475,7 +525,7 @@ try {
   for (const [href, label] of PAGES) {
     await page.locator(`[data-testid=purchasing-pages] a[href="${href}"]`).click()
     await page.waitForURL(`**${href}`, { timeout: 30000 })
-    await page.waitForLoadState('networkidle')
+    await networkIdle(page)
     check(await item.getAttribute('aria-current') === 'page', `«${label}» — открылась кнопкой, «Умный закуп» в меню горит`)
     // «Назад» (23.11.2026): пришли с дашборда — на него же историей, вперёд — эта страница
     const back = page.locator('[data-testid=admin-back]')
@@ -498,7 +548,7 @@ try {
 
   // Компьютер (23.11.2026): шапка сайта плавала при прокрутке поверх строки админки с «назад» и верха меню
   await page.goto(`${BASE}/admin/demand`, { waitUntil: 'load', timeout: 120000 })
-  await page.waitForLoadState('networkidle')
+  await networkIdle(page)
   await wheelDown(page)
   const deskPinned = await page.evaluate(() => {
     const seen = (el) => {
@@ -533,7 +583,9 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
   else
     check(sup2.state === 'done' && sup2.badge === 'Готово', 'каналы есть — шаг 1 «Готово»')
   if (!nChannels) {
-    check(sup2.facts === `${nSup2} ${word(nSup2, 'поставщик', 'поставщика', 'поставщиков')} · 2 канала в Telegram — у 1 из ${nSup2} ${word(nSup2, 'поставщика', 'поставщиков', 'поставщиков')} · через аккаунт: 1`, `сколько каналов, у скольких поставщиков, сколько через аккаунт: «${sup2.facts}»`)
+    // «у 1 из N» — только когда каналы есть не у всех: на пустой базе пробный поставщик — единственный
+    const spread = nSuppliers ? ` — у 1 из ${nSup2} ${word(nSup2, 'поставщика', 'поставщиков', 'поставщиков')}` : ''
+    check(sup2.facts === `${nSup2} ${word(nSup2, 'поставщик', 'поставщика', 'поставщиков')} · 2 канала в Telegram${spread} · через аккаунт: 1`, `сколько каналов, у скольких поставщиков, сколько через аккаунт: «${sup2.facts}»`)
     const ts = await text(page, 'supplier-summary')
     check(ts === `${nSup2} ${word(nSup2, 'поставщик', 'поставщика', 'поставщиков')} · 2 канала в Telegram — у 1 из ${nSup2}`, `«Поставщики» — «${ts}»`)
   }
@@ -748,7 +800,7 @@ INSERT INTO public.market_demand_candidates (keyword, search_volume, trend_pct) 
     // Фильтр в адресе «Спроса на рынке» — ссылки дашборда ведут сразу в него
     await page.goto(`${BASE}/admin/demand?filter=growing`, { waitUntil: 'load', timeout: 120000 })
     await page.locator('[data-testid=demand-filter-growing]').waitFor({ timeout: 30000 })
-    await page.waitForLoadState('networkidle')
+    await networkIdle(page)
     // Нажатая кнопка фильтра выглядит иначе, чем остальные, а остальные — одинаково
     const [growingClass, allClass, missingClass] = await Promise.all(['growing', 'all', 'missing'].map(f => page.locator(`[data-testid=demand-filter-${f}]`).getAttribute('class')))
     const growingOn = growingClass !== allClass && allClass === missingClass
@@ -809,7 +861,7 @@ INSERT INTO public.market_demand_candidates (keyword, search_volume, trend_pct) 
   await sheet.waitFor({ state: 'hidden' })
   await mobile.locator('[data-testid=purchasing-pages] a[href="/admin/suppliers"]').click()
   await mobile.waitForURL('**/admin/suppliers', { timeout: 30000 })
-  await mobile.waitForLoadState('networkidle')
+  await networkIdle(mobile)
   check(/\btext-primary\b/.test(await tab.getAttribute('class')), 'на «Поставщиках» вкладка «Закупки» горит')
   await mobile.getByRole('button', { name: 'Меню' }).click()
   await sheet.waitFor()
@@ -845,10 +897,10 @@ INSERT INTO public.market_demand_candidates (keyword, search_volume, trend_pct) 
       return location.pathname + location.search === p && app?.$router.currentRoute.value.fullPath === p && app.$nuxt._route.fullPath === p
     }, path, { timeout: 30000 })
     await mobile.evaluate(() => new Promise(r => requestAnimationFrame(() => r())))
-    await mobile.waitForLoadState('networkidle')
+    await networkIdle(mobile)
   }
   await mobile.goto(`${BASE}/admin/demand`, { waitUntil: 'load', timeout: 120000 })
-  await mobile.waitForLoadState('networkidle')
+  await networkIdle(mobile)
   check(await mLabel() === 'Умный закуп' && await mobile.locator('header h1').count() === 0, 'телефон, «Спрос на рынке» по прямой ссылке: в шапке «‹ Умный закуп» вместо «Панель администратора»')
   if (SHOTS)
     await mobile.screenshot({ path: `${SHOTS}/back-390-top.png` })
@@ -902,7 +954,7 @@ INSERT INTO public.market_demand_candidates (keyword, search_volume, trend_pct) 
   // Планшет: рядом боковое меню и «Очистить кеш» / «Полный сброс» — имя не влезало («Умный з…»), там «‹ Назад»
   const tablet = await newPage({ width: 820, height: 900 })
   await tablet.goto(`${BASE}/admin/supplier-offers`, { waitUntil: 'load', timeout: 120000 })
-  await tablet.waitForLoadState('networkidle')
+  await networkIdle(tablet)
   const tb = await tablet.evaluate(() => {
     const el = document.querySelector('[data-testid=admin-back]')
     const shown = [...el.querySelectorAll('span')].filter(s => s.offsetParent).map(s => ({ text: s.textContent.trim(), cut: s.scrollWidth > s.clientWidth }))
