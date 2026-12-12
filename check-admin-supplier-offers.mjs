@@ -737,6 +737,34 @@ try {
   const errors = []
   const failedResponses = []
   // idle: false — не ждать тишины в сети: придержанный ответ ИИ держит запрос открытым
+  // Что у страницы в сети — для отчёта, когда тишины не дождались (12.12.2026: обрывы по 30 с,
+  // а через минуты Docker зависал целиком; по списку видно, кто висит — база, стенд или код)
+  const nets = new WeakMap()
+  function trackNet(page) {
+    const net = { pending: new Map(), asked: new Map() }
+    page.on('request', (r) => {
+      net.pending.set(r, Date.now())
+      const path = new URL(r.url()).pathname
+      net.asked.set(path, (net.asked.get(path) ?? 0) + 1)
+    })
+    const done = r => net.pending.delete(r)
+    page.on('requestfinished', done)
+    page.on('requestfailed', done)
+    nets.set(page, net)
+  }
+  async function networkIdle(page) {
+    try {
+      await page.waitForLoadState('networkidle')
+    }
+    catch (e) {
+      const net = nets.get(page)
+      if (!net)
+        throw e
+      const hang = [...net.pending].map(([r, t]) => `${r.method()} ${r.url().replace(BASE, '')} — ${Date.now() - t} мс`).join(', ') || 'ничего'
+      const often = [...net.asked].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, n]) => `${p} ×${n}`).join(', ')
+      throw new Error(`${e.message}\nв сети висят: ${hang}\nчаще всего спрашивали: ${often}`)
+    }
+  }
   async function newPage(viewport, path = '/admin/supplier-offers', idle = true) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
@@ -754,6 +782,7 @@ try {
         .observe(document, { childList: true, subtree: true })
     })
     const page = await ctx.newPage()
+    trackNet(page)
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(m.text()))
     page.on('response', async (r) => {
@@ -779,7 +808,7 @@ try {
       throw new Error(`вход: ${loginError}`)
     await page.goto(`${BASE}${path}`, { waitUntil: 'load', timeout: 120000 })
     if (idle)
-      await page.waitForLoadState('networkidle')
+      await networkIdle(page)
     return page
   }
   const toastWith = (page, text) => page.locator('[data-sonner-toast]', { hasText: text })
@@ -896,6 +925,21 @@ try {
     'none', count(*) FILTER (WHERE NOT exact AND NOT approx AND NOT waiting),
     'waiting', count(*) FILTER (WHERE NOT exact AND NOT approx AND waiting))
   FROM judged;`))
+  // После сбора и «Прочитать» страница сама подбирает запросы и разбирает прочитанное (fillQueries):
+  // дождаться конца прохода. Перезагрузка посреди него обрывала разбор, и товары оставались
+  // неразобранными («Не разобрано ИИ: 13 товаров», чистая dev, 12.12.2026). Нечего подбирать — прохода нет
+  async function fillDone(page) {
+    const busy = page.locator('[data-testid=offers-narrow-busy]')
+    if (!await busy.waitFor({ timeout: 3000 }).then(() => true, () => false))
+      return
+    const from = Date.now()
+    // В конце прохода страница перечитывает список — дождаться и его (30 с, без падения)
+    const relisted = page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/supplier-offers' && r.request().method() === 'GET', { timeout: 30000 }).catch(() => null)
+    await busy.waitFor({ state: 'detached', timeout: 180000 })
+    await relisted
+    await painted(page)
+    console.log(`  (разбор после «Прочитать» шёл ещё ${Date.now() - from} мс — дождались)`)
+  }
   // «Прочитать»: текст уведомления и сколько раз страница позвала сервер
   async function reread(page, toastText) {
     await noToasts(page)
@@ -910,6 +954,7 @@ try {
     await relisted
     await painted(page)
     page.off('request', onRequest)
+    await fillDone(page)
     return { text, calls }
   }
   // Карточка товара по артикулу из подписи — прочитанное ИИ

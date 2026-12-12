@@ -319,6 +319,8 @@ const emails = { admin: `ak-admin-${stamp}@probe.local`, buyer: `ak-buyer-${stam
 const users = []
 const errors = []
 const failedResponses = []
+// Тело и время отказа — рядом, по записи «код путь»: по ней сценарии убирают свои ожидаемые отказы
+const failedDetails = new Map()
 const apiBodies = []
 let started = false
 
@@ -399,9 +401,14 @@ async function main() {
       page.on('response', async (r) => {
         if (!r.url().startsWith(`${BASE}/api/`))
           return
-        if (r.status() >= 400)
-          failedResponses.push(`${r.status()} ${r.url().replace(BASE, '').replace(/\?.*$/, '')}`)
-        apiBodies.push(await r.text().catch(() => ''))
+        const body = await r.text().catch(() => '')
+        if (r.status() >= 400) {
+          const key = `${r.status()} ${r.url().replace(BASE, '').replace(/\?.*$/, '')}`
+          failedResponses.push(key)
+          // 500 бывают не каждый прогон — по одному коду причину не найти (12.12.2026)
+          failedDetails.set(key, `в ${new Date().toISOString().slice(11, 19)}: ${sp(body).slice(0, 300)}`)
+        }
+        apiBodies.push(body)
       })
     })
     const page = await ctx.newPage()
@@ -872,7 +879,7 @@ async function main() {
     await browser.close()
   }
   check(!errors.length, `ошибок консоли нет${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
-  check(!failedResponses.length, `неудачных ответов API нет${failedResponses.length ? `: ${failedResponses.slice(0, 3).join(', ')}` : ''}`)
+  check(!failedResponses.length, `неудачных ответов API нет${failedResponses.length ? `: ${failedResponses.slice(0, 3).map(r => `${r} ${failedDetails.get(r)}`).join(', ')}` : ''}`)
 }
 
 try {

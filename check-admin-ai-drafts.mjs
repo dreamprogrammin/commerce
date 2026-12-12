@@ -135,7 +135,7 @@ const aiStub = http.createServer(async (req, res) => {
   const user = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
   const name = /- (?:Название товара \(не менять\)|Название раздела): ([^\n]+)/.exec(user)?.[1] ?? '?'
   const product = system.includes('ЗАДАНИЕ: тексты для карточки товара')
-  ai.calls.push({ name, product, model: body.model, effort: body.output_config?.effort, format: body.output_config?.format?.type, cache: body.system?.[0]?.cache_control?.type ?? null, ownerRules: system.includes('- Пиши «толокар», а не «каталка»'), queries: /ЗАПРОСЫ СТРАНИЦЫ[^\n]*\n((?:- [^\n]*\n?)*)/.exec(user)?.[1]?.trim().split('\n') ?? [], user })
+  ai.calls.push({ name, at: new Date().toISOString().slice(11, 19), product, model: body.model, effort: body.output_config?.effort, format: body.output_config?.format?.type, cache: body.system?.[0]?.cache_control?.type ?? null, ownerRules: system.includes('- Пиши «толокар», а не «каталка»'), queries: /ЗАПРОСЫ СТРАНИЦЫ[^\n]*\n((?:- [^\n]*\n?)*)/.exec(user)?.[1]?.trim().split('\n') ?? [], user })
   if (ai.delay)
     await new Promise(r => setTimeout(r, ai.delay))
   if (ai.fail.has(name))
@@ -160,7 +160,7 @@ async function main() {
     throw new Error('На локальной базе нет миграции 20261205120000_ai_agent_drafts')
   if (psql(`SELECT to_regprocedure('public.product_search_volume_refresh()') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет миграции 20261206120000_product_search_volume')
-  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model'));`) !== '0')
+  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model'));`) !== '0')
     throw new Error('На локальной базе уже есть черновики, журнал агента, спрос товаров, знания ИИ, ключ или настройки ИИ — страж их не трогает')
   started = true
 
@@ -230,7 +230,13 @@ async function main() {
 
   const browser = await chromium.launch()
   try {
+    // С 9.12 обход Главного идёт с любой страницы админки и сам пишет черновики (шаг «черновики»):
+    // через 8 с после открытия дашборда — уже на «Товарах», куда ушёл шаг 12. Здесь проверяются
+    // карточка дашборда и «На одобрение», обход — в check-admin-ai-team: сводки ему пустые,
+    // и он не начинается. Без этого шаги 12–13 считали его черновики своими (12.12.2026)
+    const quietRobots = c => c.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 })
+    await quietRobots(ctx)
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     ctx.on('page', (page) => {
       page.on('pageerror', e => page.url().startsWith(BASE) && errors.push(e.message))
@@ -417,10 +423,11 @@ async function main() {
     check(await writeStarted(awayFrom), 'дашборд начал писать')
     await page.locator('a[href="/admin/products"]').first().click()
     await page.waitForURL('**/admin/products')
+    const awayLeft = new Date().toISOString().slice(11, 19)
     // Фоновому циклу хватило бы на ещё два черновика
     await page.waitForTimeout(9000)
     const awayDrafts = psql(`SELECT string_agg(p.name, ', ' ORDER BY d.id) FROM public.ai_agent_drafts d JOIN public.products p ON p.id = d.product_id WHERE d.created_at > :'t';`, { t: awayAt })
-    check(ai.calls.length - awayFrom === 1 && awayDrafts === 'Толокар проба Е', `ушли с дашборда — начатый дописан, следующие не начаты: вызовов ${ai.calls.length - awayFrom}, черновики: ${awayDrafts}`)
+    check(ai.calls.length - awayFrom === 1 && awayDrafts === 'Толокар проба Е', `ушли с дашборда — начатый дописан, следующие не начаты: вызовов ${ai.calls.length - awayFrom} (${ai.calls.slice(awayFrom).map(c => `${c.name} в ${c.at}`).join(', ')}; ушли в ${awayLeft}), черновики: ${awayDrafts}`)
 
     // Снова дашборд — и по ссылке карточки в «На одобрение», пока пишется. Страница ждёт «занято» и дописывает очередь сама
     psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id IN (:'a', :'d');`, { a: ids.products.a, d: ids.products.e })
@@ -466,6 +473,7 @@ async function main() {
 
     // 13) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
+    await quietRobots(phone)
     const p2 = await phone.newPage()
     p2.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`390: ${m.text()}`))
     await p2.goto(`${BASE}/admin/ai-drafts`, { waitUntil: 'load' })
@@ -495,6 +503,8 @@ finally {
   if (started) {
     psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
+-- Проверки Чистильщика «Прокачать ИИ» по фразам стража (12.12.2026: оставались 19, и ai-team с ai-knowledge не стартовали)
+DELETE FROM public.ai_knowledge_checks;
 DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.brands WHERE slug = :'b';
