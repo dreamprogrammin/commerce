@@ -243,6 +243,9 @@ export function extractSpecs(name: string, descriptionHtml?: string | null): Spe
   )
 }
 
+/** Вариант атрибута — без различия регистра и «ё»/«е»: «Зелёный» по названию — это и «Зеленый» сайта (12.12.2026) */
+const optionKey = (s: string) => s.toLowerCase().replace(/ё/g, 'е')
+
 /**
  * То же, но только по атрибутам раздела и с номерами вариантов — для формы
  * админки. Значение, которого нет среди вариантов атрибута, пропускается.
@@ -256,7 +259,7 @@ export function matchSpecsToOptions(
     const value = specs[attr.slug]
     if (!value)
       continue
-    const option = attr.attribute_options?.find(o => o.value.toLowerCase() === value.toLowerCase())
+    const option = attr.attribute_options?.find(o => optionKey(o.value) === optionKey(value))
     if (option)
       out[attr.id] = option.id
   }
