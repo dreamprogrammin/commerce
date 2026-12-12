@@ -1,0 +1,128 @@
+import type { BuyFacts } from '../../utils/buyTeam'
+import { describe, expect, it } from 'vitest'
+import { BUY_STEPS, buyFailures, buyMoneyOut, buySteps, buyView, buyWork, describeCandidates, isBuyTask, isSince } from '../../utils/buyTeam'
+import { markedQueries } from '../../utils/offerQueries'
+
+/**
+ * Роботы «Умного закупа» (11.12.2026): Читатель, Оценщик, Описатель. Здесь —
+ * решения обхода по живым цифрам и очередь Описателя: новинки с высоким
+ * спросом (лучшая фраза от 100 поисков в месяц), от частых к редким.
+ */
+
+function facts(over: Partial<BuyFacts> = {}): BuyFacts {
+  return {
+    channels: { total: 2, due: 1, failing: 0, failNote: null, lastAt: '2026-12-11T06:59:56Z' },
+    assess: { queries: 0, guess: 0 },
+    demand: { key: true, unchecked: 0, pending: false, today: false, lastAt: null },
+    describe: { candidates: 0, today: 0, perDay: 5, failing: false, pending: 0 },
+    key: { read: true, write: true },
+    money: { spentUsd: 0, budgetUsd: 10, globalOut: false },
+    busy: { collecting: false, assessing: false, describing: false },
+    failed: { reader: 0, assessor: 0, describer: 0 },
+    ...over,
+  }
+}
+
+describe('задачи закупа в журнале агента', () => {
+  it('отличаются приставкой buy_ — их расход в своём бюджете', () => {
+    expect(isBuyTask('buy_collect')).toBe(true)
+    expect(isBuyTask('buy_describe')).toBe(true)
+    expect(isBuyTask('draft')).toBe(false)
+    expect(isBuyTask('cleanup')).toBe(false)
+  })
+
+  it('сбои дня — по роботам; чужие задачи и удачи не считаются', () => {
+    const log = [
+      { task: 'buy_collect', status: 'failed' },
+      { task: 'buy_assess', status: 'failed' },
+      { task: 'buy_demand', status: 'failed' },
+      { task: 'buy_describe', status: 'done' },
+      { task: 'draft', status: 'failed' },
+    ]
+    expect(buyFailures(log)).toEqual({ reader: 1, assessor: 2, describer: 0 })
+  })
+
+  it('порядок обхода: сбор → запросы → спрос → тексты', () => {
+    expect(BUY_STEPS.map(s => s.id)).toEqual(['collect', 'assess', 'demand', 'describe'])
+  })
+})
+
+describe('есть ли работа у робота', () => {
+  it('читатель — только когда каналу пора и есть ключ и деньги', () => {
+    expect(buyWork(facts(), 'collect').has).toBe(true)
+    expect(buyWork(facts({ channels: { total: 2, due: 0, failing: 0, failNote: null, lastAt: null } }), 'collect')).toEqual({ has: false, why: 'все каналы собраны за 6 ч' })
+    expect(buyWork(facts({ channels: { total: 0, due: 0, failing: 0, failNote: null, lastAt: null } }), 'collect').has).toBe(false)
+    // Канал не собрался — не дёргать его при каждом открытии админки: повтор через 6 ч, причина — в облаке
+    const broken = facts({ channels: { total: 2, due: 0, failing: 1, failNote: 'Посты канала больше не видны без аккаунта', lastAt: null } })
+    expect(buyWork(broken, 'collect')).toEqual({ has: false, why: '1 канал не собрался — повтор через 6 ч' })
+    expect(buyView(broken, buySteps()).agents[0]).toMatchObject({ mood: 'wait', think: '1 канал не собрался: Посты канала больше не видны без аккаунта', next: 'Попробую снова через 6 ч после сбоя' })
+    expect(buyWork(facts({ key: { read: false, write: true } }), 'collect').why).toBe('нет ключа модели чтения')
+    expect(buyWork(facts({ busy: { collecting: true, assessing: false, describing: false } }), 'collect').why).toBe('собирает другая вкладка')
+  })
+
+  it('бюджет закупа или общий бюджет кончился — модель не зовут', () => {
+    const out = facts({ money: { spentUsd: 10, budgetUsd: 10, globalOut: false }, assess: { queries: 5, guess: 0 }, describe: { candidates: 3, today: 0, perDay: 5, failing: false, pending: 0 } })
+    expect(buyMoneyOut(out.money)).toBe(true)
+    for (const id of ['collect', 'assess', 'describe'] as const)
+      expect(buyWork(out, id)).toEqual({ has: false, why: 'бюджет закупа на месяц кончился' })
+    expect(buyMoneyOut({ spentUsd: 1, budgetUsd: 10, globalOut: true })).toBe(true)
+  })
+
+  it('оценщик и DataForSEO: раз в день и только когда есть непроверенные фразы', () => {
+    expect(buyWork(facts({ demand: { key: true, unchecked: 120, pending: false, today: false, lastAt: null } }), 'demand').has).toBe(true)
+    expect(buyWork(facts({ demand: { key: true, unchecked: 120, pending: false, today: true, lastAt: null } }), 'demand'))
+      .toEqual({ has: false, why: `сегодня уже проверяли; ${(120).toLocaleString('ru-RU')} фраз ждут завтра` })
+    expect(buyWork(facts({ demand: { key: true, unchecked: 0, pending: false, today: false, lastAt: null } }), 'demand').has).toBe(false)
+    expect(buyWork(facts({ demand: { key: false, unchecked: 50, pending: false, today: false, lastAt: null } }), 'demand').why).toBe('нет ключа DataForSEO')
+    // Проверка идёт — забрать ответы можно и без ключа, и сегодня
+    expect(buyWork(facts({ demand: { key: false, unchecked: 0, pending: true, today: true, lastAt: null } }), 'demand').has).toBe(true)
+  })
+
+  it('описатель — до дневного предела и не после сбоев дня', () => {
+    expect(buyWork(facts({ describe: { candidates: 2, today: 4, perDay: 5, failing: false, pending: 0 } }), 'describe').has).toBe(true)
+    expect(buyWork(facts({ describe: { candidates: 2, today: 5, perDay: 5, failing: false, pending: 0 } }), 'describe').why).toBe('на сегодня всё: 5 из 5')
+    expect(buyWork(facts({ describe: { candidates: 2, today: 0, perDay: 5, failing: true, pending: 0 } }), 'describe').has).toBe(false)
+    expect(buyWork(facts({ describe: { candidates: 2, today: 0, perDay: 5, failing: false, pending: 0 }, key: { read: true, write: false } }), 'describe').why).toBe('нет ключа Anthropic')
+    expect(buyWork(facts(), 'describe').has).toBe(false)
+  })
+})
+
+describe('очередь Описателя', () => {
+  const volumes = { 'кукла барби': 1300, 'кукла барби ветеринар': 40, 'машинка трансформер': 210, 'тесто для лепки': 90, 'набор доктора': null }
+
+  it('только высокий спрос (от 100), по убыванию; у поста — каждый товар отдельно', () => {
+    const rows = [
+      { id: 'a', search_queries: [markedQueries(['тесто для лепки']), markedQueries(['машинка трансформер'])] },
+      { id: 'b', search_queries: [markedQueries(['кукла барби ветеринар', 'кукла барби'])] },
+      { id: 'c', search_queries: [markedQueries(['набор доктора'])] },
+      { id: 'd', search_queries: null },
+    ]
+    expect(describeCandidates(rows, volumes)).toEqual([
+      { offerId: 'b', item: 0, phrase: 'кукла барби', volume: 1300 },
+      { offerId: 'a', item: 1, phrase: 'машинка трансформер', volume: 210 },
+    ])
+  })
+
+  it('уже написанные, наши и сбойные сегодня — мимо', () => {
+    const rows = [{ id: 'b', search_queries: [markedQueries(['кукла барби'])] }, { id: 'a', search_queries: [[], markedQueries(['машинка трансформер'])] }]
+    expect(describeCandidates(rows, volumes, new Set(['b:0'])).map(c => `${c.offerId}:${c.item}`)).toEqual(['a:1'])
+  })
+
+  it('фраза ещё не проверена DataForSEO — не кандидат', () => {
+    expect(describeCandidates([{ id: 'x', search_queries: [markedQueries(['новая фраза'])] }], volumes)).toEqual([])
+  })
+})
+
+describe('isSince — «сегодня по Алматы» числами, а не строкой', () => {
+  // Начало 12.12 по Алматы — 19:00 UTC 11.12; база отдаёт время в UTC
+  const dayStart = '2026-12-12T00:00:00+05:00'
+
+  it('запуск в 00:01 по Алматы — сегодня, хотя в UTC это ещё 11-е', () => {
+    expect(isSince('2026-12-11T19:01:00.123456+00:00', dayStart)).toBe(true)
+  })
+
+  it('минута до полуночи по Алматы — вчера; нет запуска — не сегодня', () => {
+    expect(isSince('2026-12-11T18:59:00+00:00', dayStart)).toBe(false)
+    expect(isSince(null, dayStart)).toBe(false)
+  })
+})

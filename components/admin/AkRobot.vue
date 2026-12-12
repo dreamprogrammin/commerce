@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TeamMood, TeamRobotId } from '@/utils/aiAgentTeam'
+import type { BuyAgentId } from '@/utils/buyTeam'
 
 /*
  * Робот агента «Прокачать ИИ» (7.12.2026). Владелец: «можно даже сделать
@@ -15,21 +16,28 @@ import type { TeamMood, TeamRobotId } from '@/utils/aiAgentTeam'
  *
  * walk (8.12.2026) — идёт или бежит: ноги шагают, руки машут, голова
  * подпрыгивает в такт. Роботы ходят по всей админке (components/admin/AdminRobots.vue).
+ *
+ * 11.12.2026 — команда «Умного закупа»: Читатель с газетой (читает посты
+ * поставщиков), Оценщик с весами (взвешивает спрос), Описатель с пером и
+ * листом (пишет тексты новинкам).
  */
 const props = withDefaults(defineProps<{
   mood: TeamMood
-  role?: TeamRobotId
+  role?: TeamRobotId | BuyAgentId
   failed?: boolean
   look?: { x: number, y: number } | null
   walk?: 'walk' | 'run' | null
 }>(), { role: 'main', failed: false, look: null, walk: null })
 
-const TONE: Record<TeamRobotId, { bulb: string, band: string }> = {
+const TONE: Record<TeamRobotId | BuyAgentId, { bulb: string, band: string }> = {
   main: { bulb: 'fill-sky-400', band: 'fill-sky-300' },
   cleaner: { bulb: 'fill-amber-400', band: 'fill-amber-300' },
   counter: { bulb: 'fill-emerald-400', band: 'fill-emerald-300' },
   checker: { bulb: 'fill-rose-400', band: 'fill-rose-300' },
   writer: { bulb: 'fill-violet-400', band: 'fill-violet-300' },
+  reader: { bulb: 'fill-teal-400', band: 'fill-teal-300' },
+  assessor: { bulb: 'fill-orange-400', band: 'fill-orange-300' },
+  describer: { bulb: 'fill-fuchsia-400', band: 'fill-fuchsia-300' },
 }
 const EYES: Partial<Record<TeamMood, string>> = {
   wait: 'ak-eyes--look',
@@ -38,11 +46,14 @@ const EYES: Partial<Record<TeamMood, string>> = {
   type: 'ak-eyes--down',
   check: 'ak-eyes--side',
   wake: 'ak-eyes--aim',
+  read: 'ak-eyes--dart',
+  weigh: 'ak-eyes--side',
+  write: 'ak-eyes--down',
 }
 const tone = computed(() => TONE[props.role])
 const asleep = computed(() => props.mood === 'sleep')
 /** Инструмент в обеих руках перед собой — руки согнуты к нему */
-const front = computed(() => props.role === 'writer' || props.role === 'counter')
+const front = computed(() => ['writer', 'counter', 'reader', 'describer'].includes(props.role))
 const aim = computed(() => ({
   ...(props.look ? { '--ak-lx': props.look.x.toFixed(2), '--ak-ly': props.look.y.toFixed(2) } : {}),
   ...(props.walk ? { '--ak-step': props.walk === 'run' ? '0.26s' : '0.42s' } : {}),
@@ -86,7 +97,7 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
       <!-- Рот -->
       <path v-if="mood === 'happy'" d="M 60 62 q 10 8 20 0" class="stroke-sky-300" stroke-width="2.5" fill="none" stroke-linecap="round" />
       <rect v-else-if="mood === 'sleep'" x="65" y="63" width="10" height="2.5" rx="1" class="fill-sky-300/60" />
-      <rect v-else-if="mood === 'type' || mood === 'count' || mood === 'check'" x="66" y="62" width="8" height="3" rx="1.5" class="fill-sky-300" />
+      <rect v-else-if="['type', 'count', 'check', 'read', 'weigh', 'write'].includes(mood)" x="66" y="62" width="8" height="3" rx="1.5" class="fill-sky-300" />
       <rect v-else x="62" y="62" width="16" height="3" rx="1.5" class="fill-sky-300" />
     </g>
 
@@ -122,8 +133,17 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
       </g>
       <g class="ak-arm-right">
         <path d="M 100 94 C 112 98, 116 108, 114 118" fill="none" stroke-width="6" stroke-linecap="round" class="stroke-slate-400" />
+        <!-- Весы Оценщика: коромысло качается, пока взвешивает спрос -->
+        <g v-if="role === 'assessor'">
+          <line x1="114" y1="118" x2="114" y2="94" stroke-width="3" stroke-linecap="round" class="stroke-orange-700" />
+          <g class="ak-beam">
+            <line x1="101" y1="94" x2="127" y2="94" stroke-width="3" stroke-linecap="round" class="stroke-orange-700" />
+            <path d="M 101 94 l -4 9 h 8 Z M 127 94 l -4 9 h 8 Z" fill="none" stroke-width="1.2" class="stroke-orange-700" />
+            <path d="M 95 103 q 6 5 12 0 Z M 121 103 q 6 5 12 0 Z" class="fill-orange-300 stroke-orange-700" stroke-width="1.2" />
+          </g>
+        </g>
         <!-- Лупа Проверяющего -->
-        <g v-if="role === 'checker'" class="ak-lens">
+        <g v-else-if="role === 'checker'" class="ak-lens">
           <line x1="114" y1="118" x2="121" y2="108" stroke-width="4" stroke-linecap="round" class="stroke-slate-500" />
           <circle cx="126" cy="100" r="9" class="fill-sky-100 stroke-slate-500" stroke-width="3" />
           <path d="M 121 97 q 2 -4 6 -4" fill="none" stroke-width="1.5" stroke-linecap="round" class="stroke-white" />
@@ -141,6 +161,23 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
       </g>
       <g class="ak-beads ak-beads-2 fill-emerald-600">
         <circle cx="74" cy="125" r="3" /><circle cx="81" cy="125" r="3" />
+      </g>
+    </g>
+    <!-- Газета Читателя: заголовок и колонки, пока читает — подрагивает в руках -->
+    <g v-if="role === 'reader'" class="ak-paper">
+      <rect x="42" y="104" width="56" height="30" rx="2" class="fill-white stroke-slate-400" stroke-width="2" />
+      <line x1="70" y1="106" x2="70" y2="132" stroke-width="1" class="stroke-slate-300" />
+      <rect x="46" y="108" width="20" height="4" rx="1" class="fill-teal-500" />
+      <rect x="74" y="108" width="20" height="4" rx="1" class="fill-slate-400" />
+      <path d="M 46 116 h 20 M 46 121 h 17 M 46 126 h 20 M 74 116 h 20 M 74 121 h 20 M 74 126 h 14" stroke-width="1.5" stroke-linecap="round" class="stroke-slate-300" />
+    </g>
+    <!-- Лист и перо Описателя: строки появляются, перо выводит -->
+    <g v-if="role === 'describer'">
+      <rect x="44" y="108" width="44" height="24" rx="2" class="fill-white stroke-slate-400" stroke-width="2" />
+      <path d="M 49 115 h 30 M 49 120 h 34 M 49 125 h 22" stroke-width="1.6" stroke-linecap="round" class="ak-line stroke-fuchsia-300" />
+      <g class="ak-quill">
+        <path d="M 92 118 L 108 96 q 6 -4 4 4 L 94 120 Z" class="fill-fuchsia-300 stroke-fuchsia-700" stroke-width="1.2" />
+        <line x1="92" y1="118" x2="88" y2="124" stroke-width="2" stroke-linecap="round" class="stroke-slate-600" />
       </g>
     </g>
     <!-- Клавиатура Писателя -->
@@ -173,6 +210,9 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
 .ak-beads,
 .ak-hand-left,
 .ak-hand-right,
+.ak-paper,
+.ak-beam,
+.ak-quill,
 .ak-leg {
   transform-box: fill-box;
 }
@@ -266,6 +306,44 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
 }
 .ak-robot--count .ak-beads-2 {
   animation: ak-slide-back 0.8s ease-in-out infinite alternate 0.4s;
+}
+/* Читатель: газета подрагивает, глаза бегут по строкам */
+.ak-robot--read .ak-paper {
+  transform-origin: center bottom;
+  animation: ak-tap 1.2s ease-in-out infinite;
+}
+/* Оценщик: коромысло весов качается */
+.ak-beam {
+  transform-origin: 50% 0%;
+}
+.ak-robot--weigh .ak-beam {
+  animation: ak-tilt 1.4s ease-in-out infinite alternate;
+}
+@keyframes ak-tilt {
+  from {
+    rotate: -9deg;
+  }
+  to {
+    rotate: 9deg;
+  }
+}
+/* Описатель: перо выводит, строки проступают */
+.ak-quill {
+  transform-origin: 0% 100%;
+}
+.ak-robot--write .ak-quill {
+  animation: ak-tilt 0.5s ease-in-out infinite alternate;
+}
+.ak-robot--write .ak-line {
+  animation: ak-ink 0.9s ease-in-out infinite alternate;
+}
+@keyframes ak-ink {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
 }
 /* Проверяющий: лупа водит по странице */
 .ak-robot--check .ak-lens {

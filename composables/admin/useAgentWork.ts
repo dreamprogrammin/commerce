@@ -4,6 +4,7 @@ import type { AkPanel } from '@/utils/aiKnowledge'
 import type { AkCleanupResult } from '@/utils/aiKnowledgeCleanup'
 import { toast } from 'vue-sonner'
 import { useAgentTeam } from '@/composables/admin/useAgentTeam'
+import { useBuyTeam } from '@/composables/admin/useBuyTeam'
 import { adminFetch } from '@/utils/adminFetch'
 import { teamPourOf } from '@/utils/aiAgentTeam'
 import { plural } from '@/utils/restockOrder'
@@ -198,6 +199,16 @@ export function useAgentWork() {
   })
   reloadLight = team.loadLight
 
+  // «Умный закуп» (11.12.2026): Главный один на всех — после знаний будит Читателя,
+  // Оценщика и Описателя. Одна очередь: команды не спорят за модель и не мешают друг другу
+  const buy = useBuyTeam()
+  async function run(opts: { fresh?: boolean } = {}) {
+    await team.run(opts)
+    await buy.run()
+  }
+  /** Главный — каким его видят роботы по админке: пока будит закуп, его облака — про закуп */
+  const main = computed(() => buy.running.value && buy.view.value ? buy.view.value.main : team.view.value.main)
+
   /**
    * «Прокачать ИИ» открылась (или вернулись на удержанную): её точные знания —
    * обходу; обход — заново, как только знания и список черновиков на месте
@@ -205,14 +216,14 @@ export function useAgentWork() {
   function attach(p: AgentWorkPage, opts: { first: boolean }) {
     page.value = p
     if (!opts.first) {
-      team.run()
+      run()
       return
     }
     team.drafts.refresh()
     const stop = watch([p.panel, () => team.drafts.data.value, () => team.drafts.error.value], ([v, d, e]) => {
       if (v && (d != null || e != null)) {
         queueMicrotask(() => stop())
-        team.run({ fresh: true })
+        run({ fresh: true })
       }
     }, { immediate: true })
   }
@@ -227,21 +238,26 @@ export function useAgentWork() {
   // Со страницы знаний обход начнёт она сама
   onMounted(() => {
     if (!onKnowledge.value)
-      setTimeout(() => team.run(), OWN_WRITER.includes(route.path) ? 8000 : 1500)
+      setTimeout(() => run(), OWN_WRITER.includes(route.path) ? 8000 : 1500)
   })
 
   return {
     view: team.view,
+    main,
     known: team.known,
     steps: team.steps,
+    /** Идёт обход знаний — плашка «идёт обход» в их сцене; у закупа — buy.running */
     running: team.running,
+    /** Главный занят — идёт обход знаний или закупа (роботы по админке) */
+    busy: computed(() => team.running.value || buy.running.value),
+    buy,
     refreshing,
     merchantRefreshing,
     cleaning,
     refreshFromGoogle,
     refreshMerchant,
     runCleanup,
-    run: team.run,
+    run,
     attach,
     detach,
     onKnowledge,

@@ -15,6 +15,7 @@ import {
   cleanupMessage,
   parseCleanupReply,
 } from '~/utils/aiKnowledgeCleanup'
+import { isBuyTask } from '~/utils/buyTeam'
 import { aiLeased, AK_CLEAN_LEASE } from './aiLease'
 import { loadTextAsk } from './supplierQueries'
 import { readFailure } from './supplierVision'
@@ -145,12 +146,16 @@ async function known(db: SupabaseClient): Promise<{ checked: Set<string>, stops:
   }
 }
 
-/** Расход агента с начала месяца по Алматы, $ */
-export async function agentSpent(db: SupabaseClient, now: Date): Promise<number> {
-  const res = await allRows<{ cost_usd: number | string }>((from, to) => db.from('ai_agent_log').select('cost_usd').gte('at', agentMonthStart(now)).order('id').range(from, to))
+/**
+ * Расход агента с начала месяца по Алматы, $. С 11.12.2026 у роботов «Умного
+ * закупа» свой бюджет (владелец: «отдельный закупу, $10»): их задачи (buy_*)
+ * считаются только в 'buy', остальные — только в 'knowledge'
+ */
+export async function agentSpent(db: SupabaseClient, now: Date, team: 'knowledge' | 'buy' = 'knowledge'): Promise<number> {
+  const res = await allRows<{ task: string, cost_usd: number | string }>((from, to) => db.from('ai_agent_log').select('task, cost_usd').gte('at', agentMonthStart(now)).order('id').range(from, to))
   if (res.error)
     fail(res.error)
-  return res.rows.reduce((s, r) => s + Number(r.cost_usd), 0)
+  return res.rows.filter(r => isBuyTask(r.task) === (team === 'buy')).reduce((s, r) => s + Number(r.cost_usd), 0)
 }
 
 export async function logEntry(db: SupabaseClient, entry: {
@@ -189,7 +194,7 @@ export async function aiKnowledgeCleanupState(db: SupabaseClient, now = new Date
   const [{ phrases }, spentUsd, log] = await Promise.all([
     latestPhrases(db),
     agentSpent(db, now),
-    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').order('id', { ascending: false }).limit(LOG_LIMIT),
+    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').not('task', 'like', 'buy_%').order('id', { ascending: false }).limit(LOG_LIMIT),
   ])
   if (log.error)
     fail(log.error)

@@ -31,6 +31,16 @@ export const MC_POUR_LEASE: AiLease = { key: 'ai_merchant_pour_lease', ms: WORK_
 export const AK_CLEAN_LEASE: AiLease = { key: 'ai_knowledge_clean_lease', ms: WORK_MS }
 const WORK_LEASES = [AK_POUR_LEASE, MC_POUR_LEASE, AK_CLEAN_LEASE]
 
+/*
+ * Роботы «Умного закупа» (11.12.2026): сбор канала — чтение до 2 мин и
+ * Telegram; разбор — два прохода модели по 45 с; текст — Sonnet с фото.
+ * Две вкладки админки не собирают и не пишут одно и то же дважды.
+ */
+export const BUY_COLLECT_LEASE: AiLease = { key: 'buy_collect_lease', ms: WORK_MS }
+export const BUY_ASSESS_LEASE: AiLease = { key: 'buy_assess_lease', ms: WORK_MS }
+export const BUY_DESCRIBE_LEASE: AiLease = { key: 'buy_describe_lease', ms: WORK_MS }
+export const BUY_LEASE_KEYS = [BUY_COLLECT_LEASE, BUY_ASSESS_LEASE, BUY_DESCRIBE_LEASE].map(l => l.key)
+
 const FREE = '1970-01-01T00:00:00Z'
 
 /** Строка аренды; at — когда работу последний раз отпустили, у занятой его нет */

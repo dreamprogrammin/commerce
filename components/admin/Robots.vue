@@ -42,7 +42,8 @@ const BAR = 64
 /** Ниже этой линии — шапка админки: место работы над ней не видно */
 const HEADER = 64
 
-const robotOf = (id: Id): TeamRobot => id === 'main' ? work.view.value.main : work.view.value.agents.find(a => a.id === id)!
+// Главный один на всех (11.12.2026): пока будит закуп — его облака про закуп
+const robotOf = (id: Id): TeamRobot => id === 'main' ? work.main.value : work.view.value.agents.find(a => a.id === id)!
 
 interface BotUi {
   id: Id
@@ -174,9 +175,13 @@ function underBar(el: Element): Surface {
 
 // ---------- дом и места работы ----------
 
+/**
+ * Дом — место робота в сцене команды на открытой странице: на «Прокачать ИИ»
+ * у всех пятерых, на «Умном закупе» (11.12.2026) — у Главного. Место
+ * отмечает сама сцена (AkTeam, data-robot-home) — и прячет своего робота:
+ * без похода домой там стояла бы дыра
+ */
 function homeOf(id: Id): Element | null {
-  if (route.path !== KNOWLEDGE)
-    return null
   const el = document.querySelector(`[data-robot-home="${id}"]`)
   return shown(el) ? el : null
 }
@@ -439,7 +444,7 @@ async function idle(b: Bot, g: number) {
   b.ui.mode = b.ui.mode === 'inside' ? 'inside' : 'idle'
   b.spotEl = null
   b.spotAt = null
-  if (b.ui.id === 'main' && work.running.value)
+  if (b.ui.id === 'main' && work.busy.value)
     return supervise(b, g)
   const r = Math.random()
   if (r < 0.3)
@@ -466,7 +471,9 @@ async function stayHome(b: Bot, g: number, el: Element) {
   b.on = homeAt(el)
   b.ui.face = 1
   while (homeOf(b.ui.id) === el) {
-    b.ui.mood = robotOf(b.ui.id).mood
+    // Дома — как велит своя сцена (AkTeam, data-robot-mood): с её облаком и проводом.
+    // Главный один на две команды, и на «Умном закупе» он дома у закупа
+    b.ui.mood = ((el as HTMLElement).dataset.robotMood as TeamMood | undefined) ?? robotOf(b.ui.id).mood
     await wait(b, g, 0.4)
   }
 }
@@ -608,7 +615,7 @@ let nextCloud = 4
 function wantCloud(b: Bot) {
   if (!work.known.value || b.ui.mode === 'home' || b.ui.mode === 'inside')
     return false
-  if (b.ui.mode === 'work' || (b.ui.id === 'main' && work.running.value))
+  if (b.ui.mode === 'work' || (b.ui.id === 'main' && work.busy.value))
     return true
   return clock < b.cloudUntil
 }

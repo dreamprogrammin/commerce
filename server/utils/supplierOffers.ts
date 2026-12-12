@@ -184,7 +184,7 @@ function dbError(error: { code?: string, message: string }) {
  * прочлись — null: карточки без пометки, а не сбой страницы; заказы не
  * прочлись — без «Уже в заказе».
  */
-async function loadStockContext(db: SupabaseClient): Promise<StockContext | null> {
+export async function loadStockContext(db: SupabaseClient): Promise<StockContext | null> {
   const [products, suppliers, drafts] = await Promise.all([
     allRows<{ id: string, name: string, sku: string, stock_quantity: number | null, supplier_id: string | null, restock_quantity: number | null }>((from, to) => db.from('products')
       .select('id, name, sku, stock_quantity, supplier_id, restock_quantity')
@@ -696,6 +696,8 @@ export interface ReadOutcome {
   left: number
   /** Почему не читали вовсе: нет миграции чтения, ключа ИИ или чтение не запустилось */
   off: 'migration' | 'key' | 'error' | null
+  /** Токены прохода — роботам закупа для их бюджета (11.12.2026); модель не звали — нет */
+  spent?: { model: string, input: number, output: number }
 }
 
 /** Есть ли колонки чтения ИИ — миграция 20261105120000 */
@@ -778,7 +780,7 @@ async function readOffers(db: SupabaseClient, jobs: { id: string, post: Supplier
   }))
   outcome.left = jobs.length - next
   await saveUsage(db, reader.model, spent, limits)
-  return outcome
+  return { ...outcome, spent: { model: reader.model, input: spent.input, output: spent.output } }
 }
 
 /**
@@ -896,9 +898,16 @@ export async function collectSupplierOffers(db: SupabaseClient, channelId: strin
     fresh = data
   }
   const collectedAt = new Date().toISOString()
-  const { error: updateError } = await db.from('supplier_channels')
+  // Прочитанное пишется, только если его не сдвинул другой сбор, пока этот листал канал.
+  // Читатель команды закупа и кнопка «Собрать» бывают в одном канале разом, и сбор,
+  // кончившийся позже, откатывал ушедшего дальше: следующий листал канал заново (11.12.2026).
+  // Не записалось — значит, записал тот, другой, вместе со своим временем сбора
+  const update = db.from('supplier_channels')
     .update({ collected_up_to: read.upTo ?? channel.collected_up_to, collected_at: collectedAt })
     .eq('id', channel.id)
+  const { error: updateError } = await (channel.collected_up_to === null
+    ? update.is('collected_up_to', null)
+    : update.eq('collected_up_to', channel.collected_up_to))
   if (updateError)
     throw dbError(updateError)
 

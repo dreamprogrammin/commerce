@@ -740,6 +740,11 @@ try {
   async function newPage(viewport, path = '/admin/supplier-offers', idle = true) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // Обход роботов идёт с любой страницы админки: Читатель закупа собирает те же каналы
+    // одновременно с кнопкой, Оценщик и Чистильщик зовут модель своими запросами (заглушка
+    // ниже их не ждёт). Здесь проверяется страница, а роботы — в check-admin-robots и
+    // check-admin-buy-team: сводки им пустые, и обход не начинается (12.12.2026)
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     // «Показать ещё N» в группе (макет) — раскрывать сразу: проверки ниже считают все карточки.
     // Саму кнопку проверяет отдельный блок, выключая это флагом manualMore в sessionStorage
     await ctx.addInitScript(() => {
