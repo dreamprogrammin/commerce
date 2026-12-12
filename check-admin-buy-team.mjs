@@ -128,10 +128,12 @@ const aiStub = http.createServer((req, res) => {
   const chunks = []
   req.on('data', c => chunks.push(c))
   req.on('end', async () => {
-    if (req.method === 'GET' && pathname === '/nbk/rates_all.xml') {
-      res.writeHead(200, { 'content-type': 'text/xml; charset=utf-8' })
-      return res.end('<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><item><title>USD</title><pubDate>10.12.2026</pubDate><description>500.00</description><quant>1</quant></item></channel></rss>')
-    }
+    // Курс Нацбанка заглушка не отдаёт: сервер держит удачный курс в памяти до конца дня
+    // по Алматы, и стражи после этого на том же стенде видели бы его вместо своего
+    // (check-admin-supplier-offers сверяет и курс, и что сервер спросил его сам). Без
+    // ленты сервер берёт курс из кода и не запоминает его; тенге здесь не проверяются (12.12.2026)
+    if (req.method === 'GET' && pathname === '/nbk/rates_all.xml')
+      return res.writeHead(404).end()
     if (req.headers['x-api-key'] !== AI_KEY)
       return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })
     if (req.method === 'GET' && pathname.startsWith('/v1/models/'))
