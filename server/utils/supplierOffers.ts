@@ -21,6 +21,7 @@ import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
 import { aiKnowledgeSiteShows, kindProducts } from './aiKnowledge'
 import { pgrstTableNotFound } from './pgrstErrors'
+import { serpCards } from './serpCheck'
 import { loadVisionReader, offerItemsReader, readFailure, visionModel } from './supplierVision'
 import { meterNotInstalled } from './usageMeters'
 
@@ -367,16 +368,22 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
   const offerRows = (offers.data ?? []) as unknown as OfferRow[]
   // Вид товара (13.12.2026, utils/offerKind.ts): свои товары и показы Google по словам запроса разбора ИИ,
   // а не всей темы. Свои товары не прочлись — null, карточка показывает тему, как раньше
+  const kindPhrases = offerRows.flatMap(o => (guessesOf(o.demand_guess) ?? []).map(g => g?.query ?? ''))
   const kinds: Record<string, OfferKind> | null = ourProducts
-    ? offerKinds(offerRows.flatMap(o => (guessesOf(o.demand_guess) ?? []).map(g => g?.query ?? '')), ourProducts, shows?.rows ?? [], shows?.stops)
+    ? offerKinds(kindPhrases, ourProducts, shows?.rows ?? [], shows?.stops)
     : null
-  // Цифры Kaspi по товарам (20.11.2026); миграции нет — null
-  const kaspi = await kaspiSummariesFor(db, 'offer', offerRows.map(o => o.id))
+  // Цифры Kaspi по товарам (20.11.2026); миграции нет — null. Выдача Google по запросам
+  // разбора (13.12.2026, utils/serpCheck.ts); миграции нет — null: ни строк, ни кнопки
+  const [kaspi, serps] = await Promise.all([
+    kaspiSummariesFor(db, 'offer', offerRows.map(o => o.id)),
+    serpCards(db, kindPhrases.filter(Boolean)),
+  ])
   return {
     installed: true as const,
     topics,
     narrow,
     kinds,
+    serps,
     kaspi,
     // Страж check-admin-supplier-offers.mjs не собирает, пока не увидит подделку Telegram и заглушки t.me и ИИ
     ...(process.env.TELEGRAM_FAKE === '1' ? { fake: true as const, web: telegramWebBase(), aiStub: aiStubBase() } : {}),

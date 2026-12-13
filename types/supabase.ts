@@ -1592,6 +1592,42 @@ export interface Database {
         }
         Relationships: []
       }
+      market_phrase_checks: {
+        Row: {
+          checked_at: string
+          cost: number | null
+          phrase: string
+          questions: string[]
+          related: string[]
+          requested_by: string | null
+          results: Json
+          shops: number
+          total: number
+        }
+        Insert: {
+          checked_at?: string
+          cost?: number | null
+          phrase: string
+          questions?: string[]
+          related?: string[]
+          requested_by?: string | null
+          results?: Json
+          shops: number
+          total: number
+        }
+        Update: {
+          checked_at?: string
+          cost?: number | null
+          phrase?: string
+          questions?: string[]
+          related?: string[]
+          requested_by?: string | null
+          results?: Json
+          shops?: number
+          total?: number
+        }
+        Relationships: []
+      }
       material_questions: {
         Row: {
           answer_text: string | null

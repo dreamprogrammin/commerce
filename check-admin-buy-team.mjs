@@ -267,7 +267,7 @@ async function main() {
 
   // 1) доступ
   const paths = ['facts', 'texts']
-  const posts_ = ['collect', 'assess', 'demand', 'describe']
+  const posts_ = ['collect', 'assess', 'demand', 'serp', 'describe']
   const denied = [...await Promise.all(paths.map(p => api(`/api/admin/buy-agent/${p}`, buyerToken))), ...await Promise.all(posts_.map(p => api(`/api/admin/buy-agent/${p}`, buyerToken, {})))]
   check(denied.every(r => r.status === 403), `покупателю — 403: ${denied.map(r => r.status).join(', ')}`)
   check((await api('/api/admin/buy-agent/facts', null)).status === 401, 'без входа — 401')
@@ -375,7 +375,9 @@ async function main() {
     check(plan[0] === 'collect:skip:1 канал не собрался — повтор через 6 ч', `Читатель пропущен — один канал свежий, другой сбоил: ${plan[0]}`)
     check(plan[1] === 'assess:done:запросы — 3, разбор — 3', `Оценщик подобрал запросы трём новинкам: ${plan[1]}`)
     check(plan[2]?.startsWith('demand:skip:нет ключа DataForSEO'), `DataForSEO без ключа — пропуск: ${plan[2]}`)
-    check((plan[3] ?? '').startsWith('describe:done:готово: 1 текст'), `Описатель написал один текст: ${plan[3]}`)
+    // С 13.12.2026 — выдача Google: фраз разбора с объёмом нет (DataForSEO без ключа) — смотреть нечего
+    check(plan[3] === 'serp:skip:ходовых фраз без свежей выдачи нет', `выдача Google — пропуск, ходовых фраз нет: ${plan[3]}`)
+    check((plan[4] ?? '').startsWith('describe:done:готово: 1 текст'), `Описатель написал один текст: ${plan[4]}`)
     check(ai.writes.length === 1 && ai.writes[0].article === 'PB-HOT-1' && ai.writes[0].demand, `текст — ходовой новинке, со спросом в задании: ${JSON.stringify(ai.writes)}`)
     check(ai.queries >= 1 && ai.guesses >= 1, `запросы и разбор — моделью: ${ai.queries}, ${ai.guesses}`)
     const log = psql(`SELECT task || ':' || status || ':' || (cost_usd > 0) FROM public.ai_agent_log WHERE task LIKE 'buy%' ORDER BY id;`).split('\n')

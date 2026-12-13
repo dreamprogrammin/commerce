@@ -59,6 +59,47 @@ export async function dataforseoAccount(login: string, password: string): Promis
   return { balance: num(money?.balance), total: num(money?.total), dayLimit: num(money?.limits?.day?.total), daySpent: num(money?.statistics?.day?.total) }
 }
 
+export interface DataforseoCreds { login: string, password: string }
+
+/**
+ * POST к DataForSEO от имени ключа магазина (13.12.2026: выдача Google,
+ * server/utils/serpCheck.ts). Отказы — понятным текстом; ответ — тело как есть.
+ */
+export async function dataforseoPost<T>(path: string, body: unknown, creds: DataforseoCreds, timeoutMs = 30_000): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${apiBase()}${path}`, {
+      method: 'POST',
+      headers: { 'Authorization': `Basic ${Buffer.from(`${creds.login}:${creds.password}`).toString('base64')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  }
+  catch {
+    throw createError({ statusCode: 502, message: 'DataForSEO не ответил — попробуйте позже' })
+  }
+  const json = await res.json().catch(() => null) as { status_code?: number, status_message?: string } | null
+  const refused = dataforseoRefusal(json?.status_code, json?.status_message, res.status)
+  if (refused)
+    throw refused
+  return json as T
+}
+
+/**
+ * Отказ DataForSEO по коду — понятным текстом; успех (20000) — null. Коды
+ * приходят и в ответе целиком, и в задаче при HTTP 200 (docs: appendix/errors):
+ * 40100 — не тот ключ, 40200 и 40210 — нет денег на счёте.
+ */
+export function dataforseoRefusal(code: number | undefined, message: string | undefined, http = 200) {
+  if (http === 401 || code === 40100)
+    return createError({ statusCode: 400, message: 'DataForSEO не принял логин и пароль API' })
+  if (http === 402 || code === 40200 || code === 40210)
+    return createError({ statusCode: 402, message: 'На счёте DataForSEO не хватает денег — пополните баланс' })
+  if (http >= 400 || code !== 20000)
+    return createError({ statusCode: 502, message: `DataForSEO ответил ошибкой: ${message ?? http}` })
+  return null
+}
+
 /*
  * Миграция спроса ещё не применена: таблицы или функции нет. PostgREST
  * отвечает PGRST202 (функция); таблицы нет — на чтение 42P01 от Postgres, на

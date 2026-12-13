@@ -91,7 +91,7 @@ describe('подпись поставщика — без контактов и �
 })
 
 describe('запрос к модели', () => {
-  it('ДАННЫЕ — подписи кнопки «Скопировать промпт», без цены поставщика', () => {
+  it('дАННЫЕ — подписи кнопки «Скопировать промпт», без цены поставщика', () => {
     const data = offerProductData(item, 'Цена 1 500 тг\nКрутая машинка', 1)
     expect(data).toContain('- Название сейчас (с коробки / от поставщика): Машинка на пульте PO-1013')
     expect(data).toContain('- Бренд: Roadster')
@@ -135,6 +135,14 @@ describe('запрос к модели', () => {
     const system = productSystem(categories, brands)
     expect(system).toContain('ПОИСК ПО САЙТУ: если в сообщении есть этот блок')
     expect(system).toContain('Опечатку или запрос латиницей в текст не переноси')
+  })
+
+  it('блок ВЫДАЧА GOOGLE — что это и как с ним быть: не копировать, не выдумывать ответы', () => {
+    const system = productSystem(categories, brands)
+    expect(system).toContain('ВЫДАЧА GOOGLE: если в сообщении есть этот блок')
+    expect(system).toContain('Заголовки и тексты чужих сайтов не копируй')
+    expect(system).toContain('Ответа в ДАННЫХ нет — вопрос пропусти, не выдумывай')
+    expect(system).toContain('магазинов в выдаче меньше половины')
   })
 })
 

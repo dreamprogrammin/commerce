@@ -22,12 +22,13 @@ import { plural } from './restockOrder'
  */
 
 export type BuyAgentId = 'reader' | 'assessor' | 'describer'
-export type BuyStepId = 'collect' | 'assess' | 'demand' | 'describe'
+export type BuyStepId = 'collect' | 'assess' | 'demand' | 'serp' | 'describe'
 
 export const BUY_STEPS: readonly { id: BuyStepId, robot: BuyAgentId, title: string }[] = [
   { id: 'collect', robot: 'reader', title: 'Собрать и прочитать посты' },
   { id: 'assess', robot: 'assessor', title: 'Подобрать запросы новинкам' },
   { id: 'demand', robot: 'assessor', title: 'Узнать спрос в Google' },
+  { id: 'serp', robot: 'assessor', title: 'Посмотреть выдачу Google' },
   { id: 'describe', robot: 'describer', title: 'Написать тексты новинкам' },
 ]
 
@@ -41,7 +42,7 @@ export const BUY_ROBOTS: Record<BuyAgentId, { name: string, whom: string, job: s
 export const BUY_BUDGET_USD = 10
 
 /** Задачи закупа в журнале агента (ai_agent_log.task); расход — в своём бюджете */
-export const BUY_TASKS = { collect: 'buy_collect', assess: 'buy_assess', demand: 'buy_demand', describe: 'buy_describe' } as const satisfies Record<BuyStepId, string>
+export const BUY_TASKS = { collect: 'buy_collect', assess: 'buy_assess', demand: 'buy_demand', serp: 'buy_serp', describe: 'buy_describe' } as const satisfies Record<BuyStepId, string>
 export const isBuyTask = (task: string) => task.startsWith('buy_')
 
 /**
@@ -52,7 +53,7 @@ export const isBuyTask = (task: string) => task.startsWith('buy_')
 export function isSince(at: string | null | undefined, since: string): boolean {
   return !!at && Date.parse(at) >= Date.parse(since)
 }
-const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_describe: 'describer' }
+const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_serp: 'assessor', buy_describe: 'describer' }
 
 /**
  * Канал — собрать, если прошлому сбору больше 6 ч. Посты выходят ~50 в день
@@ -79,6 +80,12 @@ export interface BuyFacts {
    */
   demand: { key: boolean, unchecked: number, pending: boolean, today: boolean, lastAt: string | null } | null
   /**
+   * Выдача Google (13.12.2026, utils/serpCheck.ts): ключ DataForSEO; ходовых
+   * фраз (от 100 поисков), чью выдачу за 30 дней не смотрели; посмотрено
+   * сегодня и можно в день; сбоил ли сегодня. null — миграции выдачи нет
+   */
+  serp: { key: boolean, due: number, today: number, perDay: number, failing: boolean } | null
+  /**
    * Описатель: новинок с высоким спросом без текста, написано сегодня, в день
    * можно, сбоил ли сегодня; pending — его тексты, ждущие владельца (пост ещё «новый»)
    */
@@ -87,7 +94,7 @@ export interface BuyFacts {
   key: { read: boolean, write: boolean }
   money: { spentUsd: number, budgetUsd: number, globalOut: boolean }
   /** Идёт прямо сейчас — в любой вкладке (аренды на сервере) */
-  busy: { collecting: boolean, assessing: boolean, describing: boolean }
+  busy: { collecting: boolean, assessing: boolean, checking: boolean, describing: boolean }
   /** Сбои сегодня по роботам (журнал агента) */
   failed: Record<BuyAgentId, number>
 }
@@ -150,6 +157,23 @@ export function buyWork(f: BuyFacts, id: BuyStepId): { has: boolean, why: string
       if (d.today)
         return { has: false, why: `сегодня уже проверяли; ${n(d.unchecked)} ${plural(d.unchecked, 'фраза ждёт', 'фразы ждут', 'фраз ждут')} завтра` }
       return { has: true, why: `${n(d.unchecked)} ${plural(d.unchecked, 'фраза ждёт', 'фразы ждут', 'фраз ждут')} проверки` }
+    }
+    case 'serp': {
+      // Деньги — с баланса DataForSEO ($0,002 за выдачу), не из бюджета модели
+      const s = f.serp
+      if (!s)
+        return { has: false, why: 'выдачи Google ещё нет в базе' }
+      if (!s.due)
+        return { has: false, why: 'ходовых фраз без свежей выдачи нет' }
+      if (!s.key)
+        return { has: false, why: 'нет ключа DataForSEO' }
+      if (s.today >= s.perDay)
+        return { has: false, why: `на сегодня всё: ${n(s.today)} из ${n(s.perDay)}` }
+      if (s.failing)
+        return { has: false, why: 'DataForSEO сегодня сбоил — завтра' }
+      if (f.busy.checking)
+        return { has: false, why: 'смотрит другая вкладка' }
+      return { has: true, why: `${n(s.due)} ${plural(s.due, 'ходовая фраза ждёт', 'ходовые фразы ждут', 'ходовых фраз ждут')} выдачи Google` }
     }
     case 'describe': {
       const w = f.describe
@@ -272,14 +296,18 @@ function assessor(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   const failed = f.failed.assessor > 0
   const a = f.assess
   const d = f.demand
+  const s = f.serp
   const assessing = stepOf(steps, 'assess')
   const asking = stepOf(steps, 'demand')
+  const looking = stepOf(steps, 'serp')
   if (!a && !d)
     return bot('assessor', 'sleep', 'спит', 'Оценки новинок ещё нет на этой базе', 'Проснусь после миграции', failed)
   if (assessing?.status === 'run' || f.busy.assessing)
     return bot('assessor', 'weigh', 'взвешивает', 'Подбираю новинкам запросы покупателей: как такую вещь ищут', 'Потом — спрошу Google, сколько их ищут', failed)
   if (asking?.status === 'run')
-    return bot('assessor', 'weigh', 'спрашивает Google', asking.note ? `Спрашиваю Google: ${asking.note}` : 'Спрашиваю Google, сколько ищут новинки', 'Потом — Описателю: тексты самым ходовым', failed)
+    return bot('assessor', 'weigh', 'спрашивает Google', asking.note ? `Спрашиваю Google: ${asking.note}` : 'Спрашиваю Google, сколько ищут новинки', 'Потом — посмотрю, что Google показывает по ходовым', failed)
+  if (looking?.status === 'run' || f.busy.checking)
+    return bot('assessor', 'weigh', 'смотрит Google', looking?.status === 'run' && looking.note ? `Смотрю выдачу Google: ${looking.note}` : 'Смотрю, что Google показывает по ходовым фразам: магазины или статьи', 'Потом — Описателю: тексты по живой выдаче', failed)
   const left = a ? Math.max(a.queries, a.guess ?? 0) : 0
   if (left && buyMoneyOut(f.money))
     return bot('assessor', 'sleep', 'спит', NO_MONEY, NEXT_MONTH, failed)
@@ -291,8 +319,13 @@ function assessor(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
     return bot('assessor', 'wait', 'ждёт ключ', `${n(d.unchecked)} ${plural(d.unchecked, 'фраза ждёт', 'фразы ждут', 'фраз ждут')} проверки — нет ключа DataForSEO`, 'Ключ — на странице «Спрос на рынке»', failed, DEMAND_LINK)
   if (d?.unchecked && !d.today)
     return bot('assessor', 'ready', 'ждёт очереди', `${n(d.unchecked)} ${plural(d.unchecked, 'фраза ждёт', 'фразы ждут', 'фраз ждут')} проверки в Google`, 'Спрошу Google — раз в день, $0,09 до 1 000 фраз', failed)
+  const seeing = buyWork(f, 'serp')
+  if (seeing.has)
+    return bot('assessor', 'ready', 'ждёт очереди', seeing.why, 'Посмотрю — до 10 фраз в день, $0,002 за фразу', failed)
   if (d?.unchecked)
     return bot('assessor', 'sleep', 'спит', 'Сегодня Google уже спрашивали', `Завтра — ${n(d.unchecked)} ${plural(d.unchecked, 'фраза', 'фразы', 'фраз')}`, failed)
+  if (s?.due && s.key && s.today >= s.perDay)
+    return bot('assessor', 'sleep', 'спит', `Выдачу Google сегодня смотрел: ${n(s.today)} из ${n(s.perDay)}`, `Завтра — ещё до ${n(s.perDay)} фраз`, failed)
   return bot('assessor', 'sleep', 'спит', 'Все новинки оценены', 'Новые посты Читателя — оценю', failed)
 }
 

@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AkSiteTopic } from '~/utils/aiKnowledge'
 import type { SavedOfferProduct, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
+import type { SerpCheck } from '~/utils/serpCheck'
 import type { OfferItem } from '~/utils/supplierOfferList'
 import type { WriterDemand } from '~/utils/writerDemand'
 import { Buffer } from 'node:buffer'
@@ -11,6 +12,7 @@ import { toSavedOfferProduct } from '~/utils/aiWriter'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
 import { kindStems } from '~/utils/offerKind'
+import { serpWriterBlock } from '~/utils/serpCheck'
 import { demandBlock, demandPhrases, normPhrase, writerDemand, writerTopics } from '~/utils/writerDemand'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
 
@@ -263,13 +265,18 @@ async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex:
 interface WriterContext {
   demand: WriterDemand | null
   site: AkSiteTopic[]
+  /** Выдача Google по запросу вида (13.12.2026); не смотрели 30 дней — null */
+  serp: SerpCheck | null
   rules: string[]
 }
 
 /**
  * Всё, что модель знает о спросе (3.12.2026): СПРОС с рынка, запросы, по
  * которым Google уже показывает сайт (ПОИСК ПО САЙТУ), и правила владельца
- * из «Прокачать ИИ». Фраза из СПРОСА в ПОИСК ПО САЙТУ не повторяется.
+ * из «Прокачать ИИ». Фраза из СПРОСА в ПОИСК ПО САЙТУ не повторяется. С
+ * 13.12.2026 — и ВЫДАЧА GOOGLE по запросу вида: что Google показывает
+ * покупателю. Её смотрит Оценщик или владелец кнопкой; здесь — только
+ * сохранённая, Описатель за выдачу не платит и не ждёт её.
  */
 async function writerContext(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }): Promise<WriterContext> {
   const knowledge = await aiKnowledgeForWriter(db)
@@ -277,10 +284,13 @@ async function writerContext(db: SupabaseClient, offerId: string, itemIndex: num
   const skip = new Set(demandPhrases(demand).map(p => p.phrase))
   // Вид товара (13.12.2026): запросы о таких же товарах («кибер собака» у робота-собаки), а не всей темы
   // «Роботы» с «гидроэлектрическим роботом». Разбора ИИ нет или в нём одни общие слова — по темам, как раньше
-  const site = kind && kindStems(kind).length
-    ? await aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
-    : await aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign)
-  return { demand, site, rules: knowledge.rules }
+  const [site, serp] = await Promise.all([
+    kind && kindStems(kind).length
+      ? aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
+      : aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign),
+    kind ? serpFreshCheck(db, kind) : null,
+  ])
+  return { demand, site, serp, rules: knowledge.rules }
 }
 
 // ---------- ответ модели ----------
@@ -319,6 +329,12 @@ ${adminPromptTask('product')}
 Блока СПРОС нет — пиши как обычно.
 
 ПОИСК ПО САЙТУ: если в сообщении есть этот блок — это запросы, по которым Google уже показывает наш сайт с похожими товарами: сколько раз за 3 месяца и на каком месте в среднем. Это слова, которыми ищут именно у нас. Подходящие товару используй по тем же правилам, что и запросы из СПРОСА; из равных бери тот, у которого место от 4 до 20 — сайт уже близко к первой странице. Опечатку или запрос латиницей в текст не переноси — пиши слово правильно; запросы с названиями других магазинов и сайтов не используй; числа показов и места в текст не пиши.
+
+ВЫДАЧА GOOGLE: если в сообщении есть этот блок — это то, что Google сейчас показывает покупателю в Казахстане по запросу вида товара: первые обычные результаты (магазин или статья, видео), подсказки «с этим ещё ищут» и вопросы, которые задают. Как с ним быть:
+- по заголовкам магазинов видно, как такой товар называют продавцы, — слово, которое подходит именно этому товару, можно взять в название или описание. Заголовки и тексты чужих сайтов не копируй; названия магазинов, сайтов и чужих брендов из выдачи в текст не пиши;
+- подсказку, которая подходит товару, используй по тем же правилам, что и запросы из СПРОСА;
+- на вопрос, ответ на который есть в ДАННЫХ или виден на фото, ответь в абзаце описания одной фразой, своими словами, без раздела «Вопросы и ответы». Ответа в ДАННЫХ нет — вопрос пропусти, не выдумывай;
+- магазинов в выдаче меньше половины — по этому запросу чаще ищут узнать, а не купить: главным запросом его не ставь, если в СПРОСЕ есть другой подходящий.
 ${ownerRules ? `\n${ownerRules}\n` : ''}
 ОТКУДА ДАННЫЕ: товар пришёл от оптового поставщика. К блоку ДАННЫЕ приложено фото из его поста — что на нём видно (вид товара, цвет, детали комплекта, надписи на коробке), тоже данные. Название от поставщика бывает машинным переводом — перепиши его по схеме из задания.
 
@@ -474,7 +490,7 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
     throw createError({ statusCode: 409, message: 'ИИ ещё не прочитал этот товар — нажмите «Прочитать» в «Товарах поставщиков»' })
 
   // Спрос и знания — заодно с ключом модели: всё это круги до базы
-  const [claude, { demand, site, rules }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, offerId, itemIndex, offer)])
+  const [claude, { demand, site, serp, rules }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, offerId, itemIndex, offer)])
   // Курс для строки «Расход» — пока модель пишет; не бросает (server/utils/usdKzt.ts)
   const rate = usdKztRate()
   const reply = await claude.client.messages.create({
@@ -486,7 +502,7 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
       role: 'user',
       content: [
         ...(photo ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: photo.mediaType, data: photo.data } }] : []),
-        { type: 'text' as const, text: [offerProductData(item, offer.caption, items.length), demandBlock(demand), akSiteBlock(site)].filter(Boolean).join('\n\n') },
+        { type: 'text' as const, text: [offerProductData(item, offer.caption, items.length), demandBlock(demand), akSiteBlock(site), serpWriterBlock(serp)].filter(Boolean).join('\n\n') },
       ],
     }],
   }).catch(providerFailure)
