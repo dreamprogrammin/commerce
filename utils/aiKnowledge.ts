@@ -2,8 +2,10 @@ import type { AkCleanupState } from './aiKnowledgeCleanup'
 import type { AkFlow } from './aiKnowledgeFlow'
 import type { AkMerchantInfo } from './aiMerchant'
 import type { OfferDemandTopic } from './offerDemand'
+import type { KindProduct } from './offerKind'
 import type { ScApiRow, ScPageKind } from './searchConsole'
 import { topicMatches } from './offerDemand'
+import { kindFits, kindStems } from './offerKind'
 import { plural } from './restockOrder'
 import { scPageRef, scPath, scShiftDay } from './searchConsole'
 
@@ -261,6 +263,8 @@ export function akEntities(rows: AkStoredRow[], scope: AkScope, names: Map<strin
 export interface AkSiteTopic {
   name: string
   phrases: AkPhrase[]
+  /** Не тема, а вид товара — запрос разбора ИИ (13.12.2026, utils/offerKind.ts) */
+  kind?: boolean
 }
 
 /**
@@ -299,6 +303,26 @@ export function akSiteTopics(phrases: AkPhrase[], topics: Pick<OfferDemandTopic,
   return out
 }
 
+/** Строка хранилища с карточкой товара — для вида товара */
+export type AkSiteRow = Pick<AkStoredRow, 'phrase' | 'impressions' | 'clicks' | 'position' | 'first_seen'> & { productId: string | null }
+
+/**
+ * Запросы вида товара для блока ПОИСК ПО САЙТУ (13.12.2026, utils/offerKind.ts):
+ * со всеми словами вида и со страниц своих товаров этого вида — как строка
+ * вида на «Товарах поставщиков». Мимо — с одним показом, уже ушедшие в СПРОС
+ * и «Не использовать» (skip) и со словом чужой темы.
+ */
+export function akKindPhrases(rows: AkSiteRow[], kindPhrase: string, products: KindProduct[], skip: ReadonlySet<string> = new Set(), foreign: Pick<OfferDemandTopic, 'keywords' | 'match_terms'>[] = [], limit = AK_WRITER_PHRASES): AkPhrase[] {
+  const stems = kindStems(kindPhrase)
+  if (!stems.length)
+    return []
+  const ours = new Set(products.filter(p => kindFits(stems, kindStems(p.text))).map(p => p.id))
+  const picked = rows.filter(r => (r.productId && ours.has(r.productId)) || kindFits(stems, kindStems(r.phrase)))
+  return akMerge(picked, skip)
+    .filter(p => p.impressions >= AK_SITE_MIN_IMPRESSIONS && !foreign.some(t => topicMatches(t, p.phrase)))
+    .slice(0, limit)
+}
+
 const shows = (n: number) => `${n.toLocaleString('ru-RU').replace(/\s/g, ' ')} ${plural(n, 'показ', 'показа', 'показов')}`
 
 /** Блок ПОИСК ПО САЙТУ для сообщения модели; запросов нет — пустая строка */
@@ -308,7 +332,7 @@ export function akSiteBlock(topics: AkSiteTopic[]): string {
   return [
     'ПОИСК ПО САЙТУ (запросы, по которым Google уже показывает uhti.kz: показов за 3 месяца и среднее место сайта):',
     ...topics.flatMap(t => [
-      `Тема «${t.name}»:`,
+      t.kind ? `Такие товары («${t.name}»):` : `Тема «${t.name}»:`,
       ...t.phrases.map(p => `- ${p.phrase} — ${shows(p.impressions)}${p.position ? `, место ${Math.max(1, Math.round(p.position))}` : ''}`),
     ]),
   ].join('\n')

@@ -10,6 +10,7 @@ import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/uti
 import { toSavedOfferProduct } from '~/utils/aiWriter'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
+import { kindStems } from '~/utils/offerKind'
 import { demandBlock, demandPhrases, normPhrase, writerDemand, writerTopics } from '~/utils/writerDemand'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
 
@@ -202,6 +203,8 @@ interface OfferWriterDemand {
   topics: DemandTopicRow[]
   /** Темы про другие товары: запрос с их словом — не этому товару */
   foreign: DemandTopicRow[]
+  /** Вид товара — запрос разбора ИИ («робот собака»); null — разбора нет */
+  kind: string | null
 }
 
 /**
@@ -212,7 +215,7 @@ interface OfferWriterDemand {
  * дальше. stops — «Не использовать» из «Прокачать ИИ» (3.12.2026).
  */
 async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }, stops: ReadonlySet<string>): Promise<OfferWriterDemand> {
-  const none: OfferWriterDemand = { demand: null, topics: [], foreign: [] }
+  const none: OfferWriterDemand = { demand: null, topics: [], foreign: [], kind: null }
   try {
     const [row, topicsRes] = await Promise.all([
       db.from('supplier_offers').select('search_queries, demand_guess').eq('id', offerId).maybeSingle(),
@@ -249,7 +252,7 @@ async function offerWriterDemand(db: SupabaseClient, offerId: string, itemIndex:
         volumes.set(normPhrase(k.keyword), k.search_volume)
     }
     const chosen = writerTopics(pool, guess?.topic, text, itemText, volumes)
-    return { demand: writerDemand(own, chosen, volumes, stops), topics: chosen, foreign: akForeignTopics(topics, chosen, text) }
+    return { demand: writerDemand(own, chosen, volumes, stops), topics: chosen, foreign: akForeignTopics(topics, chosen, text), kind: guess?.query ?? null }
   }
   catch (e) {
     console.error('[content-writer] спрос не собран', (e as Error).message)
@@ -270,8 +273,13 @@ interface WriterContext {
  */
 async function writerContext(db: SupabaseClient, offerId: string, itemIndex: number, offer: { caption: string, items: OfferItem[] | null }): Promise<WriterContext> {
   const knowledge = await aiKnowledgeForWriter(db)
-  const { demand, topics, foreign } = await offerWriterDemand(db, offerId, itemIndex, offer, knowledge.stops)
-  const site = await aiKnowledgeSiteTopics(db, knowledge, topics, new Set(demandPhrases(demand).map(p => p.phrase)), foreign)
+  const { demand, topics, foreign, kind } = await offerWriterDemand(db, offerId, itemIndex, offer, knowledge.stops)
+  const skip = new Set(demandPhrases(demand).map(p => p.phrase))
+  // Вид товара (13.12.2026): запросы о таких же товарах («кибер собака» у робота-собаки), а не всей темы
+  // «Роботы» с «гидроэлектрическим роботом». Разбора ИИ нет или в нём одни общие слова — по темам, как раньше
+  const site = kind && kindStems(kind).length
+    ? await aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
+    : await aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign)
   return { demand, site, rules: knowledge.rules }
 }
 
