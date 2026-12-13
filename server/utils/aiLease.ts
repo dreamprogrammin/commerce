@@ -39,7 +39,9 @@ const WORK_LEASES = [AK_POUR_LEASE, MC_POUR_LEASE, AK_CLEAN_LEASE]
 export const BUY_COLLECT_LEASE: AiLease = { key: 'buy_collect_lease', ms: WORK_MS }
 export const BUY_ASSESS_LEASE: AiLease = { key: 'buy_assess_lease', ms: WORK_MS }
 export const BUY_DESCRIBE_LEASE: AiLease = { key: 'buy_describe_lease', ms: WORK_MS }
-export const BUY_LEASE_KEYS = [BUY_COLLECT_LEASE, BUY_ASSESS_LEASE, BUY_DESCRIBE_LEASE].map(l => l.key)
+/** Оценщик смотрит выдачу Google (13.12.2026): две вкладки не платят за одну фразу дважды */
+export const BUY_SERP_LEASE: AiLease = { key: 'buy_serp_lease', ms: WORK_MS }
+export const BUY_LEASE_KEYS = [BUY_COLLECT_LEASE, BUY_ASSESS_LEASE, BUY_SERP_LEASE, BUY_DESCRIBE_LEASE].map(l => l.key)
 
 const FREE = '1970-01-01T00:00:00Z'
 

@@ -6,6 +6,7 @@ import { plural } from '@/utils/restockOrder'
 interface CollectRun { off?: string, added?: number, read?: number, failed?: number, noKey?: boolean, more?: boolean, error?: string }
 interface AssessRun { off?: string, queries?: number, guess?: number, more?: boolean, error?: string | null }
 interface DemandRun { off?: string, phrases?: number, collected?: number, pending?: number, error?: string }
+interface SerpRun { off?: string, phrase?: string, total?: number, shops?: number, more?: boolean, error?: string }
 interface DescribeRun { off?: string, name?: string, more?: boolean, error?: string }
 
 const errorText = (e: any) => e?.data?.message || e?.statusMessage || e?.message || 'не ответил'
@@ -18,7 +19,8 @@ const ROUNDS = 10
  * Описателя по очереди — у кого есть работа (utils/buyTeam.ts). Живёт в
  * макете админки вместе с обходом «Прокачать ИИ» (useAgentWork): одна
  * очередь — сначала знания, потом закуп. Лимиты держит сервер: бюджет
- * закупа $10 в месяц, DataForSEO — раз в день, тексты — до 5 в день.
+ * закупа $10 в месяц, DataForSEO — объёмы раз в день и выдача Google до 10
+ * фраз в день, тексты — до 5 в день.
  *
  * Сводка (/api/admin/buy-agent/facts) читается в начале обхода и после
  * каждого шага: следующему шагу нужно видеть, что сделал прошлый (собрал —
@@ -105,6 +107,27 @@ export function useBuyTeam() {
         if (r.phrases != null)
           return { ok: true, note: `отправил в Google ${n(r.phrases)} ${plural(r.phrases, 'фразу', 'фразы', 'фраз')} — цифры придут сами` }
         return { ok: true, note: r.pending ? 'Google ещё считает' : 'цифры спроса пришли' }
+      }
+      case 'serp': {
+        let seen = 0
+        for (let i = 0; i < ROUNDS; i++) {
+          if (away)
+            break
+          const r = await adminFetch<SerpRun>('/api/admin/buy-agent/serp', { method: 'POST' })
+          if (r.error)
+            return { ok: false, note: seen ? `посмотрено ${n(seen)}, потом сбой: ${r.error}` : r.error }
+          if (r.off === 'busy' && !seen)
+            return { ok: true, skip: true, note: 'смотрит другая вкладка' }
+          if (r.off || !r.phrase)
+            break
+          seen++
+          set('serp', 'run', `«${r.phrase}» — из ${n(r.total ?? 0)} магазинов ${n(r.shops ?? 0)}`)
+          if (!r.more)
+            break
+        }
+        return seen
+          ? { ok: true, note: `посмотрел ${n(seen)} ${plural(seen, 'фразу', 'фразы', 'фраз')} — выдача на карточках товаров` }
+          : { ok: true, skip: true, note: 'смотреть нечего' }
       }
       case 'describe': {
         const names: string[] = []
