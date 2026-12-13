@@ -106,7 +106,7 @@ async function api(path, token, body, method = body ? 'POST' : 'GET') {
 
 // ---------- заглушка ИИ ----------
 
-const ai = { kaspi: [], photo: [], mode: 'one' }
+const ai = { kaspi: [], photo: [], other: [], mode: 'one' }
 const aiServer = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, AI_WEB)
   const send = (status, body) => {
@@ -126,9 +126,18 @@ const aiServer = http.createServer((req, res) => {
     if (req.method !== 'POST' || pathname !== '/v1/messages')
       return send(404, { type: 'error', error: { type: 'not_found_error', message: pathname } })
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    const content = body.messages?.[0]?.content ?? []
+    // Заглушка знает два запроса: чтение скриншота и сверку по фото. Чужой (13.12.2026: Оценщик
+    // закупа прислал текстом, `content.filter` уронил процесс мимо `finally`, база осталась
+    // грязной) — записать и ответить ошибкой, страж его покажет
+    const content = body.messages?.[0]?.content
+    const reading = typeof body.system === 'string' && body.system.startsWith('Ты читаешь скриншот Kaspi')
+    const matching = typeof body.system === 'string' && body.system.startsWith('Ты сверяешь товар')
+    if (!Array.isArray(content) || (!reading && !matching)) {
+      ai.other.push(String(typeof body.system === 'string' ? body.system : body.system?.[0]?.text ?? '').slice(0, 60))
+      return send(500, { type: 'error', error: { type: 'api_error', message: 'заглушка kaspi: чужой запрос' } })
+    }
     // Сверка с выдачей по фото: «Конструктор» — второй из списка, «Пазл» — ни один
-    if (typeof body.system === 'string' && body.system.startsWith('Ты сверяешь товар')) {
+    if (matching) {
       const text = content.find(b => b.type === 'text')?.text ?? ''
       ai.photo.push({ model: body.model, format: body.output_config?.format?.type, text, images: content.filter(b => b.type === 'image').map(b => b.source?.type === 'url' ? b.source.url : `${b.source?.type}:${b.source?.media_type}`) })
       const answer = text.includes('Конструктор') ? { match: 2, confidence: 'high' } : { match: null, confidence: 'low' }
@@ -139,7 +148,7 @@ const aiServer = http.createServer((req, res) => {
       effort: body.output_config?.effort,
       format: body.output_config?.format?.type,
       schema: Object.keys(body.output_config?.format?.schema?.properties?.items?.items?.properties ?? {}).join(','),
-      system: typeof body.system === 'string' && body.system.startsWith('Ты читаешь скриншот Kaspi'),
+      system: reading,
       images: content.filter(b => b.type === 'image').map(b => b.source?.media_type),
     })
     const one = { title: 'Кукла проверочная со скриншота', price: 15990, reviews: 321, rating: 4.7, sellers: 5 }
@@ -288,6 +297,10 @@ try {
   async function newContext(viewport = { width: 1366, height: 900 }) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 })
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // С 9.12 роботы обходят с любой страницы админки и ходят к модели — 13.12.2026 Оценщик закупа
+    // попал в эту заглушку. Роботов проверяют check-admin-robots и check-admin-buy-team, здесь
+    // сводки им пустые, и обход не начинается
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     // kaspi.kz — только подставные страницы, наружу ни одного запроса
     await ctx.route('https://kaspi.kz/**', (route) => {
       const { pathname } = new URL(route.request().url())
@@ -569,6 +582,7 @@ try {
 
   check(kaspiRequests.length > 0 && kaspiRequests.every(p => p in KASPI_PAGES), `kaspi.kz — только подставные страницы (${[...new Set(kaspiRequests)].join(', ')})`)
   check(!bodies.some(b => b.includes(AI_KEY) || b.includes('PROBEkaspi')), 'ключа ИИ нет ни в одном ответе')
+  check(!ai.other.length, `к модели — только чтение скриншота и сверка по фото${ai.other.length ? `; чужие: ${ai.other.join(' | ')}` : ''}`)
   // 409 без миграции — ожидаемый
   const unexpected = failedResponses.filter(r => !r.startsWith('409 /api/admin/kaspi/snapshots'))
   check(!unexpected.length, `нет неожиданных ошибок ответов${unexpected.length ? `: ${unexpected.join(', ')}` : ''}`)
