@@ -1263,7 +1263,8 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   await reload(page)
   const demandOf = article => page.locator('[data-testid=offer-card]', { hasText: article }).locator('[data-testid=offer-demand]').innerText().then(sp)
   const d16 = await demandOf('PO-1016')
-  check(d16.startsWith('Проверка спроса 2 400 поисков в месяц') && d16.includes('На сайте такого нет'), `тема нашла товар по прочитанному ИИ: «${d16}»`)
+  // 13.12.2026: под запросом разбора ИИ — свои товары этого вида (check-admin-offer-kind.mjs), строка «На сайте» темы спрятана
+  check(d16.startsWith('Проверка спроса 2 400 поисков в месяц') && d16.endsWith('Такое ищут как «похожие игрушки 1016» спрос ещё не проверен Таких на сайте нет') && !d16.includes('На сайте такого нет'), `тема нашла товар по прочитанному ИИ, «На сайте» — у вида товара: «${d16}»`)
   const d18 = await demandOf('PO-1018')
   check(d18.startsWith('Проверка спроса без цифр цифр спроса ещё нет'), `тема без цифр — так и сказано: «${d18}»`)
   if (SHOTS) {
@@ -1282,6 +1283,10 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   // Шаг 5 агента (7.12.2026): показы сайта в Google по запросам темы — из хранилища знаний ИИ.
   // У темы без цифр DataForSEO уровень — по ним, «по Google»; у темы с цифрами — строка, уровень прежний
   if (psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't') {
+    // С 13.12.2026 у товара с разбором ИИ показы Google — по виду товара (check-admin-offer-kind.mjs), а строки темы
+    // спрятаны; здесь — показы темы: разбор PO-1016 и PO-1018 на время проверки убран, потом возвращён
+    const guessed = JSON.parse(psql(`SELECT json_object_agg(id, demand_guess) FROM public.supplier_offers WHERE channel_id = :'c' AND post_url ~ '/(1016|1018)$';`, { c: openId }))
+    psql(`UPDATE public.supplier_offers SET demand_guess = '[{"v": 2}]' WHERE id = ANY(:'ids'::uuid[]);`, { ids: `{${Object.keys(guessed).join(',')}}` })
     psql(`
 INSERT INTO public.ai_knowledge_refreshes (source, window_start, window_end, phrases, pages) VALUES ('search_console', current_date - 92, current_date - 3, 4, 2) RETURNING id AS cur \\gset
 INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, impressions, clicks, position, refresh_id) VALUES
@@ -1302,13 +1307,14 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('stop', 'po-1018 ка
     check(sp(await page.locator('[data-testid=offer-card]', { hasText: 'PO-1020' }).locator('[data-testid=offer-demand]').textContent()).includes('Google показал') === false, 'без темы — строки Google нет')
     if (SHOTS)
       await page.locator('[data-testid=offer-card]', { hasText: 'PO-1018' }).screenshot({ path: `${SHOTS}/offer-demand-site.png` })
+    psql(`UPDATE public.supplier_offers o SET demand_guess = CASE WHEN json_typeof(g.value) = 'null' THEN NULL ELSE g.value::jsonb END FROM json_each(:'g'::json) g WHERE o.id = g.key::uuid;`, { g: JSON.stringify(guessed) })
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
     await reload(page)
     check((await levelOf('PO-1018')).level === 'unknown', 'знаний нет — как раньше, «нет данных»')
   }
   const d20 = await demandOf('PO-1020')
-  // 22.11.2026: под темой — как такое ищут (разбор ИИ), пока DataForSEO не ответил
-  check(d20 === 'Темы спроса нет · Добавить тему Такое ищут как «похожие игрушки 1020» спрос ещё не проверен', `темы нет — предложение добавить, под ним — как такое ищут: «${d20}»`)
+  // 22.11.2026: под темой — как такое ищут (разбор ИИ), пока DataForSEO не ответил; с 13.12.2026 под ним — свои товары этого вида
+  check(d20 === 'Темы спроса нет · Добавить тему Такое ищут как «похожие игрушки 1020» спрос ещё не проверен Таких на сайте нет', `темы нет — предложение добавить, под ним — как такое ищут и таких у нас нет: «${d20}»`)
   // «Высокий спрос» (18.11.2026) — уровень «высокий», как метка на фото. Тема с цифрами пока одна —
   // делить на трети не на что, высокого нет ни у кого
   await page.locator('[data-testid=offers-demand-high]').click()
@@ -1725,6 +1731,10 @@ INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, impres
   ('search_console', 'совсем другое', '/catalog/z', 'category', 999, 0, 5, :cur);
 INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Проверка правила: пиши «машинка», а не «авто»'), ('stop', 'po-1013 каспи'), ('stop', 'кукла');`)
   }
+  // С 13.12.2026 у товара с разбором ИИ ПОИСК ПО САЙТУ — по виду товара (check-admin-offer-kind.mjs); здесь —
+  // по теме, как прежде: разбор PO-1013 на время текста убран, потом возвращён
+  const guess13 = psql(`SELECT coalesce(demand_guess::text, '') FROM public.supplier_offers WHERE id = :'o';`, { o: offerIdOf(1013) })
+  psql(`UPDATE public.supplier_offers SET demand_guess = '[{"v": 2}]' WHERE id = :'o';`, { o: offerIdOf(1013) })
   await page.locator('[data-testid=offer-card]', { hasText: 'PO-1013' }).locator('[data-testid=offer-to-site]').click()
   await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1013), { timeout: 30000 })
   const t13 = TEXTS['PO-1013']
@@ -1776,6 +1786,7 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
     check(!(w13?.data ?? '').includes('ПОИСК ПО САЙТУ') && !w13?.ownerRules, 'без миграции «Прокачать ИИ» — тексты пишутся как прежде, без знаний')
   }
   psql(`DELETE FROM public.market_demand_topics WHERE name = 'Проверка спроса персонаж'; DELETE FROM public.market_demand_keywords WHERE keyword = 'проверка персонажа po-1013';`)
+  psql(`UPDATE public.supplier_offers SET demand_guess = NULLIF(:'g', '')::jsonb WHERE id = :'o';`, { g: guess13, o: offerIdOf(1013) })
   check(ai.writerRetrieved <= 1, `справка о модели текстов — не больше одной на сервер: ${ai.writerRetrieved}`)
   const lines13 = await usageLines(page)
   check(ai.rates <= 1 && lines13[0] === SPENT_LINE && lines13.at(-1) === RATE_LINE, `курс — не больше одного запроса за день на сервер (${ai.rates}), расход второго описания — той же строкой`)

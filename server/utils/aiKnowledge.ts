@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
-import type { OfferDemandTopic, TopicSite } from '~/utils/offerDemand'
+import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteRow, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
+import type { OfferDemandTopic } from '~/utils/offerDemand'
+import type { KindProduct } from '~/utils/offerKind'
 import type { ScKeyFile } from '~/utils/searchConsole'
-import { akEntities, akMerge, akPourStale, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
-import { topicSiteDemand } from '~/utils/offerDemand'
+import { akEntities, akKindPhrases, akMerge, akPourStale, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
 import { aiKnowledgeCleanupState } from './aiKnowledgeCleanup'
 import { aiLeased, AK_POUR_LEASE } from './aiLease'
 import { searchConsoleKey, searchConsoleQueryPages, searchConsoleSite } from './searchConsole'
@@ -305,30 +305,74 @@ export async function aiKnowledgeForWriter(db: SupabaseClient): Promise<AiKnowle
 
 /*
  * Шаг 5 агента (7.12.2026): показы сайта в Google по темам «Спроса» — для
- * «Товаров поставщиков». Запросы обновления (около 3 000 строк) держим в
- * памяти, пока не придёт новое обновление: страницу открывают часто, а
- * трафик Supabase ограничен.
+ * «Товаров поставщиков»; с 13.12.2026 и по виду товара (utils/offerKind.ts):
+ * ему нужна и карточка товара, на которой Google показывал сайт. Запросы
+ * обновления (около 3 000 строк) держим в памяти, пока не придёт новое
+ * обновление: страницу открывают часто, а трафик Supabase ограничен.
  */
-let sitePhrases: { refreshId: number, rows: { phrase: string, impressions: number }[] } | null = null
+let sitePhrases: { refreshId: number, rows: AkSiteRow[] } | null = null
 
-/** Тема → показы сайта; знаний нет или ошибка — пусто (страница работает как раньше) */
-export async function aiKnowledgeTopicSite(db: SupabaseClient, topics: Pick<OfferDemandTopic, 'topic_id' | 'keywords' | 'match_terms' | 'is_active'>[]): Promise<Map<string, TopicSite>> {
-  const knowledge = await aiKnowledgeForWriter(db)
-  if (!knowledge.refreshId || !topics.length)
-    return new Map()
-  if (sitePhrases?.refreshId !== knowledge.refreshId) {
-    const res = await allRows<{ phrase: string, impressions: number }>((from, to) => db.from('ai_knowledge_phrases')
-      .select('phrase, impressions')
-      .eq('refresh_id', knowledge.refreshId!)
+/**
+ * Запросы последнего обновления знаний и «Не использовать»; знаний нет или
+ * ошибка — null (страница работает как раньше). `knowledge` — уже прочитанные
+ * знания Писателя: без лишнего круга до базы.
+ */
+export async function aiKnowledgeSiteShows(db: SupabaseClient, knowledge?: AiKnowledgeForWriter): Promise<{ rows: AkSiteRow[], stops: ReadonlySet<string> } | null> {
+  const k = knowledge ?? await aiKnowledgeForWriter(db)
+  if (!k.refreshId)
+    return null
+  if (sitePhrases?.refreshId !== k.refreshId) {
+    const res = await allRows<Omit<AkSiteRow, 'productId'> & { product_id: string | null }>((from, to) => db.from('ai_knowledge_phrases')
+      .select('phrase, impressions, clicks, position, first_seen, product_id')
+      .eq('refresh_id', k.refreshId!)
       .order('id')
       .range(from, to))
     if (res.error) {
-      console.error('[ai-knowledge] показы по темам не прочитаны', res.error.message)
-      return new Map()
+      console.error('[ai-knowledge] показы сайта не прочитаны', res.error.message)
+      return null
     }
-    sitePhrases = { refreshId: knowledge.refreshId, rows: res.rows.map(r => ({ phrase: r.phrase, impressions: Number(r.impressions) })) }
+    sitePhrases = {
+      refreshId: k.refreshId,
+      rows: res.rows.map(r => ({
+        phrase: r.phrase,
+        impressions: Number(r.impressions),
+        clicks: Number(r.clicks),
+        position: r.position === null ? null : Number(r.position),
+        first_seen: r.first_seen,
+        productId: r.product_id,
+      })),
+    }
   }
-  return topicSiteDemand(topics, sitePhrases.rows, knowledge.stops)
+  return { rows: sitePhrases.rows, stops: k.stops }
+}
+
+interface KindProductRow { id: string, name: string, stock_quantity: number | null, brands: { name: string } | null, categories: { name: string } | null }
+
+/** Свои активные товары для вида товара (utils/offerKind.ts): название, бренд и раздел, как у тем; не прочлись — null */
+export async function kindProducts(db: SupabaseClient): Promise<KindProduct[] | null> {
+  const res = await allRows<KindProductRow>((from, to) => db.from('products')
+    .select('id, name, stock_quantity, brands(name), categories(name)')
+    .eq('is_active', true)
+    .order('id')
+    .range(from, to) as unknown as PromiseLike<{ data: KindProductRow[] | null, error: DbError }>)
+  if (res.error) {
+    console.error('[ai-knowledge] свои товары для вида не прочлись', res.error.message)
+    return null
+  }
+  return res.rows.map(p => ({ id: p.id, text: [p.name, p.brands?.name, p.categories?.name].filter(Boolean).join(' · '), inStock: (p.stock_quantity ?? 0) > 0 }))
+}
+
+/**
+ * Запросы сайта по виду товара — блок ПОИСК ПО САЙТУ Описателя и «На сайт»
+ * (13.12.2026): как строка вида на «Товарах поставщиков», а не вся тема.
+ * Знаний нет или ошибка — пусто.
+ */
+export async function aiKnowledgeKindSite(db: SupabaseClient, knowledge: AiKnowledgeForWriter, kindPhrase: string, skip: ReadonlySet<string>, foreign: Pick<OfferDemandTopic, 'keywords' | 'match_terms'>[]): Promise<AkSiteTopic[]> {
+  const [shows, products] = await Promise.all([aiKnowledgeSiteShows(db, knowledge), kindProducts(db)])
+  if (!shows)
+    return []
+  const phrases = akKindPhrases(shows.rows, kindPhrase, products ?? [], new Set([...skip, ...shows.stops]), foreign)
+  return phrases.length ? [{ name: kindPhrase, kind: true, phrases }] : []
 }
 
 /** Шаблон слова темы для ilike: «магнитн*конструктор» → «*магнитн*конструктор*» */
