@@ -1,5 +1,5 @@
 import type { SerpCheck } from './serpCheck'
-import { kindStems } from './offerKind'
+import { kindStems, wordStems } from './offerKind'
 
 /*
  * «Как ищут покупатели» (14.12.2026). Владелец про карточку робота-собаки: в
@@ -70,17 +70,22 @@ export function topicPhraseFits(phrase: string, allowed: ReadonlySet<string>, to
   return stems.length > 0 && stems.every(s => allowed.has(s) || own.has(s) || GENERIC_STEMS.has(s))
 }
 
+/** Слова покупки — в запросе есть, в тексте их не ждут */
+const IN_TEXT_SKIP = /^(?:купит|цен|недор|дешев|заказ|доста|отзыв)$/
+
 /**
  * Какие запросы вошли в текст: все слова запроса есть в названии, описании
  * или SEO-описании (в любой форме — по основам). Сверяет сервер, а не модель.
  */
 export function phrasesInText<T extends { phrase: string }>(phrases: readonly T[], text: string): { used: T[], unused: T[] } {
   const plain = text.replace(/<[^>]*>/g, ' ')
-  const have = new Set(kindStems(plain))
+  const have = new Set(wordStems(plain))
   const used: T[] = []
   const unused: T[] = []
   for (const p of phrases) {
-    const stems = kindStems(p.phrase)
+    // «Игрушка» здесь не общее слово (14.12.2026): «робот игрушка» засчитывалась тексту «Робот собака на
+    // пульте» — сверялся один «робот». Не считаются только слова покупки: «купить», «цена» в текст не пишут
+    const stems = wordStems(p.phrase, IN_TEXT_SKIP)
     ;(stems.length && stems.every(s => have.has(s)) ? used : unused).push(p)
   }
   return { used, unused }
