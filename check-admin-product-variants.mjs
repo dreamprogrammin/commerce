@@ -174,6 +174,21 @@ BEGIN; ALTER TABLE public.profiles DISABLE TRIGGER :"t"; UPDATE public.profiles 
 
     const img = { red: await swatch(page, '#d62828'), blue: await swatch(page, '#1d4ed8'), green: await swatch(page, '#15803d'), yellow: await swatch(page, '#facc15'), black: await swatch(page, '#111111') }
 
+    // ---------- нажатие до гидрации (14.12.2026) ----------
+    // Админка рендерится на сервере: «+ Вариант» был виден раньше, чем страница ожила, и нажатие пропадало —
+    // ни плитки, ни панели. Теперь до гидрации плитка выключена, и нажатие ждёт, пока страница оживёт
+    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'commit' })
+    await page.locator('[data-testid=variant-add]').waitFor({ state: 'attached', timeout: 30000 })
+    const ssrAdd = await page.evaluate(() => {
+      const b = document.querySelector('[data-testid=variant-add]')
+      const n = document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$nuxt
+      return { disabled: b?.disabled ?? null, hydrating: !n || n.isHydrating }
+    })
+    await page.click('[data-testid=variant-add]')
+    await page.locator('[data-testid=variant-panel]').waitFor({ timeout: 10000 }).catch(() => {})
+    const early = { panel: await page.locator('[data-testid=variant-panel]').count(), drafts: await page.locator('[data-testid=variant-tile][data-kind=draft]').count() }
+    check((!ssrAdd.hydrating || ssrAdd.disabled === true) && early.panel === 1 && early.drafts === 1, `«+ Вариант» сразу после открытия — до гидрации выключен, нажатие не теряется: ${JSON.stringify({ ...ssrAdd, ...early })}`)
+
     // ---------- новый товар: 4 цвета одной формой ----------
     await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'load' })
     const strip = page.locator('[data-testid=variants-strip]')

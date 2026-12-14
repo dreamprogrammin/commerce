@@ -1923,9 +1923,6 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   await manualStrip.waitFor({ timeout: 30000 })
   const manualOff = (await tilesOf(manual)).length === 1 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
   const manualPanel = manual.locator('[data-testid=variant-panel]')
-  // Форма догружает товар поставщика — лента перерисовывается, и нажатие до этого теряет открытую панель
-  // (найдено 14.12.2026, отдельный фикс); владелец жмёт, когда фото уже видно — так и страж
-  await manual.locator('[data-testid=variant-tile][data-kind=current] img').waitFor({ timeout: 30000 })
   await manual.click('[data-testid=variant-add]')
   const askedOwn = await manualPanel.getAttribute('data-kind') === 'current'
   await manualPanel.locator('[data-testid=variant-color]').fill('розовый')
