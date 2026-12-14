@@ -44,6 +44,12 @@ export const BUY_BUDGET_USD = 10
 /** Задачи закупа в журнале агента (ai_agent_log.task); расход — в своём бюджете */
 export const BUY_TASKS = { collect: 'buy_collect', assess: 'buy_assess', demand: 'buy_demand', serp: 'buy_serp', describe: 'buy_describe' } as const satisfies Record<BuyStepId, string>
 export const isBuyTask = (task: string) => task.startsWith('buy_')
+/**
+ * Текст на группу вариантов из формы товара (14.12.2026): пишет Описатель по
+ * кнопке владельца, платит бюджет закупа. В дневной лимит робота не входит —
+ * это не новинка из очереди, а просьба владельца.
+ */
+export const BUY_GROUP_TASK = 'buy_group'
 
 /**
  * Не раньше ли `at` (время из базы) начала `since`. Только числами: база отдаёт
@@ -53,7 +59,7 @@ export const isBuyTask = (task: string) => task.startsWith('buy_')
 export function isSince(at: string | null | undefined, since: string): boolean {
   return !!at && Date.parse(at) >= Date.parse(since)
 }
-const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_serp: 'assessor', buy_describe: 'describer' }
+const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_serp: 'assessor', buy_describe: 'describer', buy_group: 'describer' }
 
 /**
  * Канал — собрать, если прошлому сбору больше 6 ч. Посты выходят ~50 в день

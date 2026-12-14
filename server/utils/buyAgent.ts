@@ -71,6 +71,11 @@ async function buyMoney(db: SupabaseClient, now: Date): Promise<BuyFacts['money'
 }
 const moneyOut = (m: BuyFacts['money']) => m.spentUsd >= m.budgetUsd || m.globalOut
 
+/** Остались ли деньги закупа — для текста на группу вариантов из формы (14.12.2026) */
+export async function buyMoneyLeft(db: SupabaseClient, now = new Date()): Promise<boolean> {
+  return !moneyOut(await buyMoney(db, now))
+}
+
 /** Записи закупа в журнале агента за сегодня (Алматы) */
 async function todayLog(db: SupabaseClient, now: Date) {
   const { data, error } = await db.from('ai_agent_log').select('task, status, details').like('task', 'buy_%').gte('at', agentDayStart(now))
