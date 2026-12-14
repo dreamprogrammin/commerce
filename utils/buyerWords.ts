@@ -202,3 +202,17 @@ export function eyesLine(status: string | undefined, knowledge: boolean | undefi
     default: return knowledge ? base.trim() : ''
   }
 }
+
+/**
+ * Предупреждение о главном запросе: не вошёл в текст — или вошёл, но не в
+ * название до « — », а это заголовок Google (utils/seoTitle.ts). 14.12.2026 у
+ * робота sondr «робот игрушка» (590 в мес.) стояла в тексте, а в названии —
+ * «Робот на пульте». Всё хорошо — null.
+ */
+export function mainQueryWarning(main: { phrase: string, volume: number }, inText: boolean, name: string): string | null {
+  if (!inText)
+    return `Главный запрос «${main.phrase}» (${main.volume} в мес.) в текст не вошёл — проверьте название и первое предложение`
+  if (!phrasesInText([main], name.split(' — ')[0] ?? '').used.length)
+    return `Главный запрос «${main.phrase}» (${main.volume} в мес.) не в названии до « — » — в заголовке Google его не будет`
+  return null
+}

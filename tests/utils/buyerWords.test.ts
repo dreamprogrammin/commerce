@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buyerWordsBlock, eyesLine, phraseFitsProduct, phrasesInText, productStems, siteFitsProduct, topicPhraseFits, wordsFromSerp } from '@/utils/buyerWords'
+import { buyerWordsBlock, eyesLine, mainQueryWarning, phraseFitsProduct, phrasesInText, productStems, siteFitsProduct, topicPhraseFits, wordsFromSerp } from '@/utils/buyerWords'
 
 // Робот-собака с бою (14.12.2026): вид — «робот собака», в данных — пульт
 const dog = productStems('робот собака', 'Робот-собака на пульте управления Smart, ходит и лает', 'Smart')
@@ -135,5 +135,16 @@ describe('buyerWordsBlock', () => {
   it('нечего отдать — пусто', () => {
     expect(buyerWordsBlock('робот собака', [w('интерактивная собака', 'synonym')], new Set(), dog)).toBe('')
     expect(buyerWordsBlock(null, [w('a b', 'volume', 5)], new Set(), dog)).toBe('')
+  })
+})
+
+describe('mainQueryWarning — главный запрос в заголовке Google', () => {
+  const main = { phrase: 'робот игрушка', volume: 590 }
+  it('sondr: в тексте есть, в названии до « — » нет — предупреждение', () => {
+    expect(mainQueryWarning(main, true, 'Робот на пульте sondr 22011 — 35 см, управление жестами, игрушка')).toBe('Главный запрос «робот игрушка» (590 в мес.) не в названии до « — » — в заголовке Google его не будет')
+  })
+  it('в названии до « — » — молчит; не в тексте — прежнее предупреждение', () => {
+    expect(mainQueryWarning(main, true, 'Робот-игрушка sondr 22011 — 35 см')).toBeNull()
+    expect(mainQueryWarning(main, false, 'Робот-игрушка sondr 22011')).toMatch(/в текст не вошёл/)
   })
 })
