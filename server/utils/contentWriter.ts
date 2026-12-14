@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
 import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/utils/aiKnowledge'
 import { toSavedOfferProduct } from '~/utils/aiWriter'
-import { buyerPhrase, buyerWordsBlock, phrasesInText, productStems, siteFitsProduct, topicPhraseFits } from '~/utils/buyerWords'
+import { buyerPhrase, buyerWordsBlock, mainQueryWarning, phrasesInText, productStems, siteFitsProduct, topicPhraseFits } from '~/utils/buyerWords'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
 import { kindStems } from '~/utils/offerKind'
@@ -689,8 +689,9 @@ async function writeProduct(db: SupabaseClient, job: {
   const sent = demandPhrases(demand)
   const { used } = phrasesInText([...sent, ...akSentPhrases(site)], `${written.name} ${written.description} ${written.seoDescription}`)
   const main = demand?.own[0] ?? sent[0]
-  if (main && !used.some(p => p.phrase === main.phrase))
-    written.warnings.push(`Главный запрос «${main.phrase}» (${main.volume} в мес.) в текст не вошёл — проверьте название и первое предложение`)
+  const mainWarning = main ? mainQueryWarning(main, used.some(p => p.phrase === main.phrase), written.name) : null
+  if (mainWarning)
+    written.warnings.push(mainWarning)
   return {
     ...written,
     model: claude.spec,
