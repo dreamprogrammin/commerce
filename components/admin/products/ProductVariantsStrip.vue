@@ -64,6 +64,15 @@ const supabase = useSupabaseClient()
 
 /** Какая плитка открыта: 'current' или ключ новой */
 const selected = ref<'current' | number | null>(null)
+/*
+ * Админка рендерится на сервере: лента видна раньше, чем страница ожила, и
+ * нажатие «+ Вариант» в эти мгновения пропадало — ни плитки, ни панели
+ * (14.12.2026). До гидрации плитки выключены: нажать «мимо» нельзя.
+ */
+const ready = ref(false)
+onMounted(() => {
+  ready.value = true
+})
 const selectedDraft = computed(() => typeof selected.value === 'number' ? drafts.value.find(d => d.key === selected.value) ?? null : null)
 const grouped = computed(() => props.members.length > 0 || drafts.value.length > 0)
 const qtyWord = computed(() => props.quantityMode === 'order' ? 'В заказ' : 'Остаток')
@@ -167,6 +176,7 @@ const orderTotal = computed(() => [currentQuantity.value, ...drafts.value.map(d 
         <button
           type="button"
           class="variant-tile"
+          :disabled="!ready"
           :class="{ 'variant-tile--on': selected === 'current' }"
           :aria-pressed="selected === 'current'"
           data-testid="variant-tile"
@@ -230,7 +240,7 @@ const orderTotal = computed(() => [currentQuantity.value, ...drafts.value.map(d 
         </button>
       </li>
       <li class="shrink-0">
-        <button type="button" class="variant-tile variant-tile--add" data-testid="variant-add" @click="add">
+        <button type="button" class="variant-tile variant-tile--add" :disabled="!ready" data-testid="variant-add" @click="add">
           <span class="variant-tile__img variant-tile__empty"><Plus class="size-5" /></span>
           <span class="variant-tile__label">Вариант</span>
         </button>
@@ -373,6 +383,10 @@ const orderTotal = computed(() => [currentQuantity.value, ...drafts.value.map(d 
 }
 .variant-tile--on {
   border-color: var(--primary);
+}
+/* До гидрации — выключена (ready): вид тот же, курсор «подождите» */
+.variant-tile:disabled {
+  cursor: progress;
 }
 .variant-tile--new .variant-tile__img {
   outline: 1px dashed var(--muted-foreground);
