@@ -56,6 +56,12 @@ export interface WrittenOfferProduct extends WrittenProduct {
   site?: AkSentPhrase[]
   /** Правил владельца из «Прокачать ИИ», которые ушли модели */
   rules?: number
+  /**
+   * Варианты группы, под которые написан текст (14.12.2026): форма берёт
+   * готовый текст, только если подтверждены те же цвета. Нет поля — текст
+   * на один товар.
+   */
+  colors?: string[]
 }
 
 /**
@@ -83,6 +89,7 @@ export function toSavedOfferProduct(result: WrittenOfferProduct, writtenAt: stri
     ...(result.demand ? { demand: result.demand } : {}),
     ...(result.site ? { site: result.site } : {}),
     ...(result.rules !== undefined ? { rules: result.rules } : {}),
+    ...(result.colors?.length ? { colors: result.colors } : {}),
     writtenAt,
   }
 }
@@ -124,6 +131,7 @@ export function savedOfferTexts(raw: unknown): Record<string, SavedOfferProduct>
       ...(Array.isArray(v.demand) ? { demand: savedDemand(v.demand) } : {}),
       ...(Array.isArray(v.site) ? { site: savedSite(v.site) } : {}),
       ...(typeof v.rules === 'number' && Number.isInteger(v.rules) && v.rules >= 0 ? { rules: v.rules } : {}),
+      ...(Array.isArray(v.colors) && v.colors.every(c => typeof c === 'string') ? { colors: v.colors as string[] } : {}),
       writtenAt,
     }
   }
@@ -169,4 +177,15 @@ export interface AiProductFill {
   seoDescription: string
   categoryId: string | null
   brandId: string | null
+}
+
+const colorKey = (c: string) => c.trim().toLowerCase().replace(/ё/g, 'е')
+
+/** Текст написан под эти же варианты — набор цветов совпал без учёта порядка и регистра */
+export function sameWrittenColors(written: readonly string[] | undefined, colors: readonly string[]): boolean {
+  if (!written?.length)
+    return false
+  const a = [...new Set(written.map(colorKey))].sort()
+  const b = [...new Set(colors.map(colorKey))].sort()
+  return a.length === b.length && a.every((c, i) => c === b[i])
 }

@@ -1,18 +1,22 @@
 <script setup lang="ts">
+import type { StripImage } from '@/components/admin/products/ProductVariantsStrip.vue'
 import type { AttributeValuePayload, Database, ProductInsert } from '@/types'
 import type { AiProductFill, SavedOfferProduct, WrittenOfferProduct } from '@/utils/aiWriter'
-import type { VariantRow } from '@/utils/offerVariants'
+import type { VariantDraft } from '@/utils/productVariants'
 import type { OfferDraftSource } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
 import { LoaderCircle, Plus, RefreshCw, Sparkles } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
-import OfferVariantsCard from '@/components/admin/products/OfferVariantsCard.vue'
 import ProductForm from '@/components/admin/products/ProductForm.vue'
+import ProductVariantsStrip from '@/components/admin/products/ProductVariantsStrip.vue'
+import { writeGroupText } from '@/composables/admin/useVariantGroupText'
 import { useAdminProductsStore } from '@/stores/adminStore/adminProductsStore'
 import { adminFetch } from '@/utils/adminFetch'
 import { aiBudgetLines, aiUsageLines } from '@/utils/aiCost'
+import { sameWrittenColors } from '@/utils/aiWriter'
 import { stockSentence } from '@/utils/offerStock'
-import { filledVariantRows, variantAttributeValues, variantProducts, variantRows, variantTotal } from '@/utils/offerVariants'
+import { variantAttributeValues } from '@/utils/offerVariants'
+import { newGroupPlan, variantDraftsFrom } from '@/utils/productVariants'
 import { plural, pluralPositions } from '@/utils/restockOrder'
 import { modelLabel, productDraft } from '@/utils/supplierOfferList'
 import { newProductOrderPlan } from '@/utils/supplierOrders'
@@ -63,24 +67,28 @@ const picks = useLocalStorage<Record<string, { quantity?: number }>>('admin-supp
 const pickKeys = offerId ? [`${offerId}:${offerItem}`, ...(offerItem === 0 ? [`${offerId}:-`] : [])] : []
 
 /*
- * Варианты из поста (1.12.2026, utils/offerVariants.ts): ИИ увидел на фото
- * несколько цветов или видов — по товару на вариант в одной группе
- * вариаций. Количество в заказ тогда у каждого варианта своё — в списке
- * вариантов, а не в «В заказ поставщику».
+ * Варианты (1.12.2026, с 14.12.2026 — лентой над фото, utils/productVariants.ts):
+ * этот товар — первая плитка со своим цветом, за ним новые плитки со своими
+ * цветом, количеством и фото. По «Создать» заводятся все разом в одной группе
+ * вариаций. ИИ увидел на фото поста несколько цветов — плитки уже стоят.
+ * Из поста количество — сколько заказать поставщику, без поста — остаток.
  */
 const offerVariants = computed(() => offer.value?.items?.[offerItem]?.variants ?? [])
-const variantList = ref<VariantRow[]>([])
-const variantsOn = ref(false)
-const variantCount = computed(() => filledVariantRows(variantList.value).length)
-const asVariants = computed(() => variantsOn.value && variantCount.value >= 2)
-const variantsTotal = computed(() => variantTotal(variantList.value))
+const stripDrafts = ref<VariantDraft<StripImage>[]>([])
+const stripColor = ref('')
+const stripQty = ref<number | ''>(DEFAULT_ORDER_QUANTITY)
+const asVariants = computed(() => stripDrafts.value.length > 0)
+const variantCount = computed(() => stripDrafts.value.length + 1)
+const variantsTotal = computed(() => [stripQty.value, ...stripDrafts.value.map(d => d.quantity)].reduce<number>((sum, q) => sum + (Number(q) || 0), 0))
 const variantsWord = (n: number) => plural(n, 'вариант', 'варианта', 'вариантов')
-const variantDefaultQty = computed(() => pickedQuantity.value ?? DEFAULT_ORDER_QUANTITY)
-// ИИ вариантов не нашёл, а галочку поставили — две пустые строки: варианты впишут сами
-watch(variantsOn, (on) => {
-  if (on && !variantList.value.length)
-    variantList.value = variantRows(['', ''], variantDefaultQty.value)
+const variantDefaultQty = computed<number | ''>(() => offerId ? (pickedQuantity.value ?? DEFAULT_ORDER_QUANTITY) : '')
+// Товар стал группой — его количество в заказ берётся из «В заказ поставщику», которое уже стояло
+watch(asVariants, (on) => {
+  if (on && offerId)
+    stripQty.value = orderQuantity.value === '' ? variantDefaultQty.value : orderQuantity.value
 })
+/** Цвета группы, как их подтвердит владелец: этот товар и новые плитки */
+const groupColors = computed(() => [stripColor.value, ...stripDrafts.value.map(d => d.color)].map(c => c.trim()))
 
 onMounted(async () => {
   if (!offerId)
@@ -97,8 +105,9 @@ onMounted(async () => {
     return
   }
   if (offerVariants.value.length >= 2) {
-    variantList.value = variantRows(offerVariants.value, variantDefaultQty.value)
-    variantsOn.value = true
+    stripColor.value = offerVariants.value[0]!
+    stripQty.value = variantDefaultQty.value
+    stripDrafts.value = variantDraftsFrom<StripImage>(offerVariants.value.slice(1), variantDefaultQty.value)
   }
   // ИИ — только кнопкой «Сгенерировать» (26.11.2026); уже написанное — сразу
   const saved = offer.value.written?.[String(offerItem)]
@@ -158,6 +167,56 @@ async function writeTexts() {
   }
   catch (e) {
     writer.value = { state: 'error', message: errorText(e, 'ИИ не ответил') }
+  }
+}
+
+/*
+ * «Подтвердить варианты» (14.12.2026): владелец — «описание агенты должны
+ * генерировать сразу после того, как я подтверждаю, какие варианты я
+ * собираюсь добавить на сайт». Один текст на группу, с цветами; уже
+ * написанный под те же цвета текст поста берётся без новой платы.
+ */
+const groupError = ref<string | null>(null)
+const groupConfirm = computed<'none' | 'ready' | 'writing' | 'done' | 'changed'>(() => {
+  if (!asVariants.value)
+    return 'none'
+  if (writer.value?.state === 'writing')
+    return 'writing'
+  const written = writer.value?.state === 'done' ? writer.value.result.colors : undefined
+  if (!written?.length)
+    return 'ready'
+  return sameWrittenColors(written, groupColors.value.filter(Boolean)) ? 'done' : 'changed'
+})
+
+async function confirmGroup() {
+  if (writer.value?.state === 'writing')
+    return
+  const colors = groupColors.value
+  if (colors.some(c => !c)) {
+    toast.error('Впишите цвет каждой плитки', { description: 'Описатель пишет текст с цветами группы — без цвета он не знает, о чём писать.' })
+    return
+  }
+  const saved = offerId ? offer.value?.written?.[String(offerItem)] : undefined
+  if (saved && sameWrittenColors(saved.colors, colors)) {
+    restoreTexts(saved)
+    return
+  }
+  const form = productForm.value?.groupWriterInput()
+  if (!offerId && !form?.name.trim()) {
+    toast.error('Впишите название товара', { description: 'Описателю нужно хотя бы название — по нему он найдёт спрос.' })
+    return
+  }
+  groupError.value = null
+  writer.value = { state: 'writing' }
+  try {
+    const result = await writeGroupText(colors, offerId && draft.value?.name ? { offer: { id: offerId, item: offerItem } } : { form: form! })
+    writer.value = { state: 'done', result, filled: null, restored: false }
+    fillForm(result)
+  }
+  catch (e) {
+    const message = errorText(e, 'Описатель не ответил')
+    groupError.value = message
+    writer.value = { state: 'error', message }
   }
 }
 
@@ -392,19 +451,26 @@ async function createFromForm(payload: CreatePayload) {
 }
 
 /**
- * Варианты из поста — по товару на вариант (1.12.2026): общие поля формы, а
- * название, адрес, артикул, color_name и «Цвет» — свои; группа вариаций одна.
- * Каждый ложится в заказ поставщику своим количеством и до приёмки скрыт —
- * как одиночный товар (newProductOrderPlan). Уведомление — одно на всех.
+ * Варианты — по товару на плитку (1.12.2026; с 14.12.2026 — из ленты над
+ * фото): общие поля формы, а название, адрес, артикул, color_name, «Цвет»,
+ * количество и фото — свои; группа вариаций одна. Из поста каждый ложится в
+ * заказ поставщику своим количеством и до приёмки скрыт — как одиночный
+ * товар (newProductOrderPlan). Без поста количество — остаток, а у этого
+ * товара — остаток из формы. Уведомление — одно на всех.
  */
 async function createVariants(payload: CreatePayload) {
-  const { products, problems } = variantProducts({ name: payload.data.name, sku: payload.data.sku ?? null }, variantList.value)
+  const fromOffer = Boolean(offerId)
+  const ownStock = Math.max(0, Math.round(Number(payload.data.stock_quantity) || 0))
+  // Без поста остаток этого товара — поле формы, а 0 — законный остаток: проверке «от 1» не отдаём
+  const current = { color: stripColor.value, quantity: fromOffer ? stripQty.value : 1 }
+  const { products, problems } = newGroupPlan({ name: payload.data.name, sku: payload.data.sku ?? null }, current, stripDrafts.value)
   if (problems.length) {
     toast.error('Варианты не заведены', { description: problems.join('. ') })
     return
   }
+  const imagesOf = (i: number) => i === 0 || !stripDrafts.value[i - 1]?.images.length ? payload.newImageFiles : stripDrafts.value[i - 1]!.images
   const supplierId = payload.data.supplier_id
-  if (!supplierId) {
+  if (fromOffer && !supplierId) {
     toast.error('Выберите поставщика', { description: 'Варианты ложатся в заказ поставщику — без поставщика заказ не собрать.' })
     return
   }
@@ -429,8 +495,11 @@ async function createVariants(payload: CreatePayload) {
   const groupId = (payload.data as { model_group_id?: string | null }).model_group_id || crypto.randomUUID()
 
   const made: { product: { id: string, slug: string | null }, variant: (typeof products)[number], showOnReceipt: boolean, hidden: boolean }[] = []
-  for (const variant of products) {
-    const plan = newProductOrderPlan({ fromOffer: true, orderQuantity: variant.quantity, supplierId, isActive: payload.data.is_active, stock: 0 })
+  for (const [i, variant] of products.entries()) {
+    const stock = i === 0 ? ownStock : variant.quantity
+    const plan = fromOffer
+      ? newProductOrderPlan({ fromOffer: true, orderQuantity: variant.quantity, supplierId, isActive: payload.data.is_active, stock: 0 })
+      : { stock, hideUntilReceipt: false }
     const data = {
       ...payload.data,
       name: variant.name,
@@ -441,7 +510,7 @@ async function createVariants(payload: CreatePayload) {
       stock_quantity: plan.stock,
       is_active: plan.hideUntilReceipt ? false : payload.data.is_active,
     } as ProductInsert
-    const product = await adminProductsStore.createProduct(data, payload.newImageFiles, { quiet: true })
+    const product = await adminProductsStore.createProduct(data, imagesOf(i), { quiet: true })
     if (!product)
       break
     const values = variantAttributeValues(payload.attributeValues, colorAttribute, variant.color)
@@ -460,7 +529,7 @@ async function createVariants(payload: CreatePayload) {
   const ordered: string[] = []
   const notOrdered: string[] = []
   let orderNumber: number | null = null
-  for (const m of made) {
+  for (const m of fromOffer ? made : []) {
     try {
       const res = await adminFetch<{ number: number }>('/api/admin/deliveries/add', {
         method: 'POST',
@@ -485,7 +554,7 @@ async function createVariants(payload: CreatePayload) {
   const rest = products.slice(made.length).map(p => p.variant).join(', ')
   const description = [
     ordered.length ? `В заказ №${orderNumber} поставщику: ${ordered.join(', ')} шт. До приёмки варианты скрыты с сайта.` : '',
-    rest ? `Не заведены: ${rest} — добавьте в карточке любого варианта кнопкой «Дублировать товар», копия ляжет в ту же группу.` : '',
+    rest ? `Не заведены: ${rest} — откройте любой заведённый вариант и добавьте их плиткой «+ Вариант»: лягут в ту же группу.` : '',
   ].filter(Boolean).join(' ')
   const summary = {
     description: description || undefined,
@@ -749,15 +818,6 @@ async function createVariants(payload: CreatePayload) {
         </CardContent>
       </Card>
 
-      <OfferVariantsCard
-        v-if="offer"
-        v-model:rows="variantList"
-        v-model:enabled="variantsOn"
-        :seen="offerVariants.length"
-        :picked="Boolean(pickedQuantity)"
-        :default-quantity="variantDefaultQty"
-      />
-
       <Card v-if="offer && !asVariants" class="mb-8" data-testid="supplier-order">
         <CardContent class="space-y-2 text-sm">
           <div class="flex flex-wrap items-center gap-2">
@@ -793,13 +853,31 @@ async function createVariants(payload: CreatePayload) {
         ref="productForm"
         :draft="draft"
         :ai-fill="aiFill"
-        :stock-from-receipt="asVariants ? Math.max(variantsTotal, 1) : offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
-        :stock-note="asVariants ? `Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего ${variantsTotal}\u00A0шт.` : null"
+        :stock-from-receipt="asVariants && offerId ? Math.max(variantsTotal, 1) : offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
+        :stock-note="asVariants && offerId ? `Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего ${variantsTotal}\u00A0шт.` : null"
         :create-label="asVariants ? `Завести ${variantCount} ${variantsWord(variantCount)}` : null"
         @create="handleCreate"
         @ai-filled="onAiFilled"
         @brand-created="createdBrand = $event"
-      />
+      >
+        <template #variants="{ preview }">
+          <ProductVariantsStrip
+            v-model:drafts="stripDrafts"
+            v-model:color="stripColor"
+            v-model:quantity="stripQty"
+            :current-preview="preview"
+            :members="[]"
+            :quantity-mode="offerId ? 'order' : 'stock'"
+            :show-current-quantity="Boolean(offerId)"
+            :default-quantity="variantDefaultQty"
+            :confirm="groupConfirm"
+            :confirm-error="groupError"
+            :saved="false"
+            :save-word="asVariants ? `Завести ${variantCount} ${variantsWord(variantCount)}` : 'Создать товар'"
+            @confirm="confirmGroup"
+          />
+        </template>
+      </ProductForm>
     </div>
   </div>
 </template>

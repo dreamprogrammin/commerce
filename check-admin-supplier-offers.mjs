@@ -296,6 +296,15 @@ const TEXTS = {
     brand: PROBE_BRAND,
     new_brand: '',
   },
+  // Текст на группу вариантов (14.12.2026): название прежнее — заведённые варианты сверяются по нему
+  'PO-1025': {
+    name: 'Игрушка PO-1025',
+    description: '<p>Игрушка в трёх видах на выбор.</p>',
+    seo_description: 'Игрушка PO-1025 в трёх видах. Купить в Ухтышке с доставкой по Алматы и по всему Казахстану.',
+    category: null,
+    brand: null,
+    new_brand: '',
+  },
   'PO-1024': {
     name: 'Игрушка PO-1024 от фабрики — для игры дома',
     description: '<p>Игрушка для игры дома и на прогулке.</p>',
@@ -571,7 +580,7 @@ DELETE FROM public.suppliers WHERE name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOS
   if (started && psql(`SELECT to_regproc('public.market_demand_request_offers') IS NOT NULL;`) === 't')
     psql(`DELETE FROM public.market_demand_runs WHERE kind = 'offers'; DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   if (started)
-    psql(`DELETE FROM public.ai_usage_daily; DELETE FROM public.service_meters; DELETE FROM public.ai_settings WHERE key = 'ai_budget';`)
+    psql(`DELETE FROM public.ai_usage_daily; DELETE FROM public.service_meters; DELETE FROM public.ai_settings WHERE key = 'ai_budget'; DELETE FROM public.ai_agent_log WHERE task = 'buy_group';`)
   if (started && psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't')
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
   if (started)
@@ -1891,71 +1900,84 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   check(await noScroll(phone25) && await phoneCard25.locator('[data-testid=offer-variants]').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'строка вариантов на телефоне — в ширину карточки')
   if (SHOTS)
     await phoneCard25.screenshot({ path: `${SHOTS}/offer-variants-390.png` })
+  // Варианты — лентой над формой (14.12.2026, components/admin/products/ProductVariantsStrip.vue)
+  const tilesOf = async pg => pg.locator('[data-testid=variant-tile]').evaluateAll(els => els.map(e => ({
+    kind: e.dataset.kind,
+    label: e.querySelector('.variant-tile__label')?.textContent.trim(),
+    qty: e.querySelector('.variant-tile__qty')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
+  })))
   await phone25.goto(`${BASE}/admin/products/new?offer=${offerIdOf(1025)}`, { waitUntil: 'load', timeout: 120000 })
-  await phone25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
-  const rowsFit = await phone25.locator('[data-testid=variant-row]').evaluateAll(rows => rows.map(r => r.scrollWidth <= r.clientWidth + 1 && r.getBoundingClientRect().right <= document.documentElement.clientWidth))
-  check(await noScroll(phone25) && rowsFit.length === 3 && rowsFit.every(Boolean), `список вариантов на телефоне — без прокрутки вбок, строки в ширину экрана: ${rowsFit.join(', ')}`)
+  await phone25.locator('[data-testid=variant-tile][data-kind=draft]').first().waitFor({ timeout: 30000 })
+  const stripFits = await phone25.locator('[data-testid=variants-strip]').evaluate(el => el.getBoundingClientRect().right <= document.documentElement.clientWidth + 1)
+  check(await noScroll(phone25) && stripFits && (await tilesOf(phone25)).length === 3, 'лента вариантов на телефоне — без прокрутки страницы вбок, три плитки')
   if (SHOTS)
-    await phone25.locator('[data-testid=offer-variants-card]').screenshot({ path: `${SHOTS}/variants-card-390.png` })
+    await phone25.locator('[data-testid=variants-strip]').screenshot({ path: `${SHOTS}/variants-card-390.png` })
   await phone25.context().close()
-  // ИИ вариантов не нашёл (или пост прочитан до 1.12.2026) — та же галочка, а варианты вписывают сами
+  // ИИ вариантов не нашёл (или пост прочитан до 1.12.2026) — плиток нет, «+ Вариант» добавляет
   const manual = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1016)}`, false)
-  const manualCard = manual.locator('[data-testid=offer-variants-card]')
-  await manualCard.waitFor({ timeout: 30000 })
-  const manualOff = sp(await manualCard.textContent()).startsWith('Несколько цветов или видов — завести каждый отдельным товаром') && await manual.locator('[data-testid=variant-row]').count() === 0 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
-  await manual.locator('[data-testid=variants-enabled]').click()
-  await manual.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
-  const manualNames = await manual.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value))
-  const manualQty = await manual.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value))
-  await manual.locator('[data-testid=variant-name]').nth(0).fill('розовый')
-  await manual.locator('[data-testid=variant-name]').nth(1).fill('голубой')
-  // Галочка стоит — подсказки «поставьте галочку» уже нет
-  const manualOn = await manual.getByRole('button', { name: 'Завести 2 варианта' }).count() === 1 && await manual.locator('[data-testid=supplier-order]').count() === 0 && await manual.locator('[data-testid=variants-manual]').count() === 1 && !sp(await manualCard.textContent()).includes('поставьте галочку')
-  check(manualOff && JSON.stringify(manualNames) === '["",""]' && JSON.stringify(manualQty) === '["5","5"]' && manualOn, `ИИ вариантов не нашёл — галочка «Несколько цветов или видов…»; поставлена — две пустые строки по 5 шт.; вписаны — «Завести 2 варианта»: ${manualOff} · ${JSON.stringify(manualNames)} · ${JSON.stringify(manualQty)} · ${manualOn}`)
+  const manualStrip = manual.locator('[data-testid=variants-strip]')
+  await manualStrip.waitFor({ timeout: 30000 })
+  const manualOff = (await tilesOf(manual)).length === 1 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
+  const manualPanel = manual.locator('[data-testid=variant-panel]')
+  await manual.click('[data-testid=variant-add]')
+  const askedOwn = await manualPanel.getAttribute('data-kind') === 'current'
+  await manualPanel.locator('[data-testid=variant-color]').fill('розовый')
+  await manual.locator('[data-testid=variant-tile][data-kind=draft]').click()
+  await manualPanel.locator('[data-testid=variant-color]').fill('голубой')
+  const manualTiles = await tilesOf(manual)
+  const manualOn = await manual.getByRole('button', { name: 'Завести 2 варианта' }).count() === 1 && await manual.locator('[data-testid=supplier-order]').count() === 0
+  check(manualOff && askedOwn && JSON.stringify(manualTiles.map(t => [t.label, t.qty])) === '[["розовый","5 шт."],["голубой","новый · 5 шт."]]' && manualOn, `ИИ вариантов не нашёл — один товар; «+ Вариант» сначала спрашивает цвет этого, по 5 шт.; вписаны — «Завести 2 варианта»: ${manualOff} · ${askedOwn} · ${JSON.stringify(manualTiles)} · ${manualOn}`)
   if (SHOTS)
-    await manualCard.screenshot({ path: `${SHOTS}/variants-manual-1366.png` })
+    await manualStrip.screenshot({ path: `${SHOTS}/variants-manual-1366.png` })
   await manual.context().close()
 
   await card25.locator('[data-testid=offer-to-site]').first().click()
   await page.waitForURL(u => u.pathname === '/admin/products/new' && u.searchParams.get('offer') === offerIdOf(1025), { timeout: 30000 })
-  const variantsCard = page.locator('[data-testid=offer-variants-card]')
-  const variantsShown = await appeared(page.locator('[data-testid=variant-row]').first())
+  const variantsCard = page.locator('[data-testid=variants-strip]')
+  const panel25 = page.locator('[data-testid=variant-panel]')
+  const variantsShown = await appeared(page.locator('[data-testid=variant-tile][data-kind=draft]').first())
   await page.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
-  const variantsState = async () => ({
-    names: await page.locator('[data-testid=variant-name]').evaluateAll(els => els.map(e => e.value)),
-    qty: await page.locator('[data-testid=variant-qty]').evaluateAll(els => els.map(e => e.value)),
-    total: await textOf(page.locator('[data-testid=variants-total]')),
-  })
+  const variantsState = async () => ({ tiles: (await tilesOf(page)).map(t => `${t.label} ${t.qty}`), total: await textOf(page.locator('[data-testid=variants-total]')) })
   const vs0 = await variantsState()
-  check(variantsShown && JSON.stringify(vs0.names) === '["красный","синий","зелёный"]' && JSON.stringify(vs0.qty) === '["5","5","5"]' && vs0.total === 'В заказ поставщику — 3 варианта, всего 15 шт. До приёмки варианты скрыты с сайта.', `«Варианты из поста» — что прочитал ИИ, по 5 шт.: ${vs0.names.join(', ')} · ${vs0.qty.join(', ')} · «${vs0.total}»`)
+  check(variantsShown && JSON.stringify(vs0.tiles) === '["красный 5 шт.","синий новый · 5 шт.","зелёный новый · 5 шт."]' && vs0.total === 'В заказ поставщику — 3 варианта, всего 15 шт. До приёмки варианты скрыты с сайта.', `варианты из поста — плитками, что прочитал ИИ, по 5 шт.: ${vs0.tiles.join(', ')} · «${vs0.total}»`)
   // Число не отрывается от слова: на 390 «15» уезжало в конец строки, «шт.» — на следующую
   const rawTotal = await page.locator('[data-testid=variants-total]').textContent()
   const rawNote = await page.locator('[data-testid=stock-from-receipt]').textContent()
-  check(rawTotal.includes('3\u00A0варианта') && rawTotal.includes('15\u00A0шт.') && rawNote.includes('15\u00A0шт.'), 'число и «шт.» / «варианта» — неразрывно, переносом не разрываются')
+  check(rawTotal.includes('3 варианта') && rawTotal.includes('15 шт.') && rawNote.includes('15 шт.'), 'число и «шт.» / «варианта» — неразрывно, переносом не разрываются')
   const stockNote25 = await textOf(page.locator('[data-testid=stock-from-receipt]'))
   check(await page.locator('[data-testid=supplier-order]').count() === 0 && await page.getByRole('button', { name: 'Завести 3 варианта' }).count() === 1 && await page.locator('#stock').isDisabled() && stockNote25 === 'Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего 15 шт.', `общего «В заказ поставщику» нет, кнопка «Завести 3 варианта», остаток закрыт: «${stockNote25}»`)
-  // Поставщик не даёт выбрать цвет — галочку снимают, и заводится один товар, как раньше
-  await page.locator('[data-testid=variants-enabled]').click()
-  const asOne = await appeared(page.locator('[data-testid=supplier-order]'), 5000) && await page.getByRole('button', { name: 'Создать товар' }).count() === 1 && await page.locator('[data-testid=variant-row]').count() === 0
-  await page.locator('[data-testid=variants-enabled]').click()
-  await page.locator('[data-testid=variant-row]').first().waitFor({ timeout: 5000 }).catch(() => {})
-  check(asOne && await page.locator('[data-testid=variant-row]').count() === 3 && await page.locator('[data-testid=supplier-order]').count() === 0, 'галочка снята — один товар и общее «В заказ поставщику»; снова поставлена — список на месте')
+  // Поставщик не даёт выбрать цвет — плитки убирают, и заводится один товар, как раньше
+  const draftAt = i => page.locator('[data-testid=variant-tile][data-kind=draft]').nth(i)
+  for (let i = 0; i < 2; i++) {
+    await draftAt(0).click()
+    await panel25.locator('[data-testid=variant-remove]').click()
+  }
+  const asOne = await appeared(page.locator('[data-testid=supplier-order]'), 5000) && await page.getByRole('button', { name: 'Создать товар' }).count() === 1 && await page.locator('[data-testid=variants-total]').count() === 0
+  check(asOne, 'плитки убраны — один товар и общее «В заказ поставщику»')
   // ИИ ошибся: «зелёный» на фото — жёлтый, синего нет, зато есть тигр; у каждого своё количество
-  const variantRowAt = i => page.locator('[data-testid=variant-row]').nth(i)
-  await variantRowAt(2).locator('[data-testid=variant-name]').fill('жёлтый')
-  await variantRowAt(1).locator('[data-testid=variant-remove]').click()
-  await page.locator('[data-testid=variant-add]').click()
-  await variantRowAt(2).locator('[data-testid=variant-name]').fill('тигр')
-  for (const [i, q] of [[0, '2'], [1, '3'], [2, '1']])
-    await variantRowAt(i).locator('[data-testid=variant-qty]').fill(q)
+  await page.click('[data-testid=variant-add]')
+  await panel25.locator('[data-testid=variant-color]').fill('жёлтый')
+  await panel25.locator('[data-testid=variant-qty]').fill('3')
+  await page.click('[data-testid=variant-add]')
+  await panel25.locator('[data-testid=variant-color]').fill('тигр')
+  await panel25.locator('[data-testid=variant-qty]').fill('1')
+  await page.locator('[data-testid=variant-tile][data-kind=current]').click()
+  await panel25.locator('[data-testid=variant-qty]').fill('2')
   const vs1 = await variantsState()
-  check(JSON.stringify(vs1.names) === '["красный","жёлтый","тигр"]' && JSON.stringify(vs1.qty) === '["2","3","1"]' && vs1.total === 'В заказ поставщику — 3 варианта, всего 6 шт. До приёмки варианты скрыты с сайта.', `список правится — переименовать, убрать, добавить, своё количество: ${vs1.names.join(', ')} · ${vs1.qty.join(', ')} · «${vs1.total}»`)
+  check(JSON.stringify(vs1.tiles) === '["красный 2 шт.","жёлтый новый · 3 шт.","тигр новый · 1 шт."]' && vs1.total === 'В заказ поставщику — 3 варианта, всего 6 шт. До приёмки варианты скрыты с сайта.', `варианты правятся — убрать, добавить, своё количество: ${vs1.tiles.join(', ')} · «${vs1.total}»`)
+  // «Подтвердить варианты» — текст на группу по посту поставщика, с цветами
+  const writes25 = ai.writes.filter(w => w.article === 'PO-1025').length
+  await page.locator('[data-testid=variants-confirm]').click()
+  const groupDone = await appeared(page.locator('[data-testid=variants-confirm-note]', { hasText: 'Текст Описателя' }), 30000)
+  const w25 = ai.writes.filter(w => w.article === 'PO-1025')
+  check(groupDone && w25.length === writes25 + 1 && w25.at(-1).data.includes('- Варианты: красный, жёлтый, тигр. Каждый станет отдельным товаром с одним текстом на всех') && w25.at(-1).images.length === 1, `«Подтвердить 3 варианта» — Описатель писал по посту с этими цветами и фото поста: ${groupDone} · ${w25.length - writes25}`)
+  check((await page.locator('#description').inputValue()).includes('в трёх видах') && psql(`SELECT task || ':' || status FROM public.ai_agent_log WHERE task = 'buy_group';`) === 'buy_group:done', 'текст на группу — в описании, расход — в журнале закупа')
   if (SHOTS)
     await variantsCard.screenshot({ path: `${SHOTS}/variants-card-1366.png` })
   await page.locator('#price').fill('2490')
   await page.getByRole('button', { name: 'Завести 3 варианта' }).click()
   await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
-  const v25 = JSON.parse(psql(`SELECT coalesce(json_agg(json_build_object('name', p.name, 'sku', p.sku, 'slug', p.slug, 'group', p.model_group_id, 'colorName', p.color_name, 'active', p.is_active, 'stock', p.stock_quantity, 'cost', p.cost_price, 'price', p.price, 'supplier', p.supplier_id::text,
+  const v25 = JSON.parse(psql(`SELECT coalesce(json_agg(json_build_object('name', p.name, 'sku', p.sku, 'slug', p.slug, 'group', p.model_group_id, 'colorName', p.color_name, 'active', p.is_active, 'stock', p.stock_quantity, 'cost', p.cost_price, 'price', p.price, 'supplier', p.supplier_id::text, 'desc', p.description,
     'images', (SELECT count(*) FROM public.product_images i WHERE i.product_id = p.id),
     'color', (SELECT o.value FROM public.product_attribute_values v JOIN public.attribute_options o ON o.id = v.option_id JOIN public.attributes a ON a.id = v.attribute_id WHERE v.product_id = p.id AND a.slug = 'color'),
     'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) ORDER BY p.created_at), '[]') FROM public.products p WHERE p.sku LIKE 'PO-1025-%';`))
@@ -1964,7 +1986,7 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   check(groups25.length === 1 && Boolean(groups25[0]) && new Set(v25.map(p => p.slug)).size === 3, `одна группа вариаций, адреса разные: группа ${groups25.join(', ')}`)
   // Цвет сайта — как записан в его списке: на бою «Жёлтый», в локальной базе из миграции «Желтый» (12.12.2026)
   check(JSON.stringify(v25.map(p => p.colorName)) === '["Красный","Жёлтый","Тигр"]' && JSON.stringify(v25.map(p => p.color?.replace(/ё/g, 'е') ?? null)) === '["Красный","Желтый",null]', `вариант — в color_name, цвет — в «Цвете» сайта, у тигра «Цвета» нет: ${v25.map(p => `${p.colorName}/${p.color}`).join(', ')}`)
-  check(v25.length === 3 && v25.every(p => p.active === false && p.stock === 0 && p.images === 1 && Number(p.price) === 2490 && Number(p.cost) === 1025 && p.supplier === supplierOpenId), `общее у всех: цена 2490, закупочная 1025, поставщик, фото поста; скрыты до приёмки, остаток 0: ${v25.map(p => `${p.active}/${p.stock}/${p.images}/${p.price}/${p.cost}`).join(', ')}`)
+  check(v25.length === 3 && v25.every(p => p.active === false && p.stock === 0 && p.images === 1 && Number(p.price) === 2490 && Number(p.cost) === 1025 && p.supplier === supplierOpenId && p.desc?.includes('в трёх видах')), `общее у всех: цена 2490, закупочная 1025, поставщик, фото поста, текст на группу; скрыты до приёмки, остаток 0: ${v25.map(p => `${p.active}/${p.stock}/${p.images}/${p.price}/${p.cost}`).join(', ')}`)
   check(JSON.stringify(v25.map(p => p.qty)) === '[2,3,1]', `в заказе поставщику — свои количества: ${v25.map(p => p.qty).join(', ')}`)
   check(psql(`SELECT status FROM public.supplier_offers WHERE id = '${offerIdOf(1025)}';`) === 'added', 'у поставщика пост отмечен «Добавлен»')
   const variantsToast = toastWith(page, 'Заведено 3 варианта: красный, жёлтый, тигр')
@@ -1972,11 +1994,13 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   check(/В заказ №\d+ поставщику: красный — 2, жёлтый — 3, тигр — 1 шт\. До приёмки варианты скрыты с сайта\./.test(variantsToastText) && await page.locator('[data-sonner-toast]', { hasText: 'Игрушка PO-1025' }).count() === 0, `одно уведомление на все варианты, без «Товар … создан» на каждый: «${variantsToastText}»`)
   // Второй раз те же варианты — ни одного: адрес и артикул «красного» уже заняты
   const again25 = await newPage({ width: 1366, height: 900 }, `/admin/products/new?offer=${offerIdOf(1025)}`, false)
-  await again25.locator('[data-testid=variant-row]').first().waitFor({ timeout: 30000 })
+  await again25.locator('[data-testid=variant-tile][data-kind=draft]').first().waitFor({ timeout: 30000 })
   // «Есть у нас» (2.12.2026): заведённые варианты — «похожие» на артикул поста: PO-1025 ↔ PO-1025-жёлтый
   const similar25 = await textOf(again25.locator('[data-testid=draft-similar]'))
   const similar25Id = (await again25.locator('[data-testid=draft-similar] a').getAttribute('href').catch(() => ''))?.split('/').pop() ?? ''
   check(similar25.startsWith('Похожий товар у нас: «Игрушка PO-1025, жёлтый», арт. PO-1025-жёлтый, на складе нет.') && /^[0-9a-f-]{36}$/.test(similar25Id) && psql(`SELECT sku FROM public.products WHERE id = :'p';`, { p: similar25Id }) === 'PO-1025-жёлтый', `повтор поста с вариантами — «Похожий товар у нас» со ссылкой на вариант: ${similar25}`)
+  // Сохранённый текст писан под «красный, жёлтый, тигр», а ИИ прочитал «красный, синий, зелёный» — сам не подставился под новые цвета
+  check(await again25.locator('[data-testid=variants-confirm]').count() === 1, 'повтор: цвета другие — «Подтвердить» снова предлагается')
   await again25.locator('img[src^="blob:"]').first().waitFor({ timeout: 30000 }).catch(() => {})
   await again25.locator('#price').fill('2490')
   await again25.getByRole('button', { name: 'Завести 3 варианта' }).click()
