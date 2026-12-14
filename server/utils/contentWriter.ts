@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
 import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/utils/aiKnowledge'
 import { toSavedOfferProduct } from '~/utils/aiWriter'
-import { buyerPhrase, buyerWordsBlock, phrasesInText, productStems, topicPhraseFits } from '~/utils/buyerWords'
+import { buyerPhrase, buyerWordsBlock, phrasesInText, productStems, siteFitsProduct, topicPhraseFits } from '~/utils/buyerWords'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
 import { kindStems } from '~/utils/offerKind'
@@ -368,13 +368,16 @@ async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<s
   // Вид товара (13.12.2026): запросы о таких же товарах («кибер собака» у робота-собаки), а не всей темы
   // «Роботы» с «гидроэлектрическим роботом». Разбора ИИ нет или в нём одни общие слова — по темам, как раньше.
   // Выдачу нет свежей — Описатель смотрит сам (14.12.2026, server/utils/writerEyes.ts)
-  const [site, eyes, known] = await Promise.all([
+  const [siteAll, eyes, known] = await Promise.all([
     kind && kindStems(kind).length
       ? aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
       : aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign),
     writerEyes(db, kind),
     buyerWordsOf(db, kind),
   ])
+  // Запросы сайта — тем же фильтром, что запросы темы (14.12.2026): «кибер собака» и «гидроэлектрический
+  // робот» уходили роботу, который управляется жестами, а «сколько стоит» — любому товару
+  const site = siteFitsProduct(siteAll, allowed, topics)
   // База знаний копит, что Описатель узнал: запросы с числами, показы Search Console, синонимы без чисел
   if (kind) {
     const k = buyerPhrase(kind)

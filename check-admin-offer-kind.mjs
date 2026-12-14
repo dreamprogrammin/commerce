@@ -408,7 +408,8 @@ async function main() {
   psql(`DELETE FROM public.ai_knowledge_rules;`)
   const t = await api('/api/admin/content-writer/product', adminToken, { id: ids.transformer, item: 0 })
   const tSiteBlock = siteBlock(ai.writes.at(-1) ?? '')
-  check(t.status === 200 && tSiteBlock.includes('Тема «') && !tSiteBlock.includes('Такие товары'), `без разбора ИИ — по теме, как раньше: ${t.status}\n${tSiteBlock}`)
+  // С 14.12.2026 запросы темы проходят фильтр «подходит товару»: «робот собака» и «робот паук» трансформеру не уходят
+  check(t.status === 200 && !tSiteBlock.includes('Такие товары') && !/робот собака|робот паук|гидроэлектрический/.test(tSiteBlock), `без разбора ИИ — по теме, и только подходящее трансформеру: ${t.status}\n${tSiteBlock}`)
 
   check(!errors.length, `ошибок в консоли нет: ${errors.slice(0, 3).join(' | ')}`)
   check(!failedResponses.length, `ответов 4xx/5xx нет: ${failedResponses.slice(0, 5).join(', ')}`)

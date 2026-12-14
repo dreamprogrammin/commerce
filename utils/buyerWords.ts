@@ -1,3 +1,4 @@
+import type { AkSiteTopic } from './aiKnowledge'
 import type { SerpCheck } from './serpCheck'
 import { kindStems, wordStems } from './offerKind'
 
@@ -39,9 +40,21 @@ export function buyerPhrase(raw: unknown): string {
  */
 const GENERIC_STEMS = new Set(['купит', 'цена', 'цен', 'недор', 'дешев', 'магаз', 'интер', 'заказ', 'доста', 'алмат', 'астан', 'казах', 'кз', 'kz', 'мальч', 'девоч', 'подар', 'год', 'лет', 'месяц', 'новин', 'лучши', 'хорош', 'отзыв', 'фото', 'игров'])
 
+/*
+ * Равнозначные слова (14.12.2026): «кибер собака» — так покупатели зовут любую
+ * робособаку, и роботу-собаке фраза подходит, хотя слова «кибер» в его данных
+ * нет. Роботу на жестах — нет: собаки нет. Список держать коротким — только то,
+ * что видели в запросах боя.
+ */
+const SAME_STEM: Record<string, string> = { кибер: 'робот', дог: 'собак', dog: 'собак', щенок: 'собак', щенк: 'собак' }
+
+function fitStems(text: string): string[] {
+  return kindStems(text).map(s => SAME_STEM[s] ?? s)
+}
+
 /** Основы слов товара: вид, название, бренд, подпись — то, о чём текст может говорить */
 export function productStems(...texts: (string | null | undefined)[]): Set<string> {
-  return new Set(texts.flatMap(t => t ? kindStems(t) : []))
+  return new Set(texts.flatMap(t => t ? fitStems(t) : []))
 }
 
 /**
@@ -49,7 +62,7 @@ export function productStems(...texts: (string | null | undefined)[]): Set<strin
  * общее (купить, для мальчика…). Слово про другую вещь — не подходит.
  */
 export function phraseFitsProduct(phrase: string, allowed: ReadonlySet<string>): boolean {
-  const stems = kindStems(phrase)
+  const stems = fitStems(phrase)
   return stems.length > 0 && stems.every(s => allowed.has(s) || GENERIC_STEMS.has(s))
 }
 
@@ -66,8 +79,23 @@ export function topicPhraseFits(phrase: string, allowed: ReadonlySet<string>, to
   if (topic.kind === 'franchise')
     return true
   const own = productStems(topic.name, ...(topic.match_terms ?? []))
-  const stems = kindStems(phrase)
+  const stems = fitStems(phrase)
   return stems.length > 0 && stems.every(s => allowed.has(s) || own.has(s) || GENERIC_STEMS.has(s))
+}
+
+/**
+ * Запросы Search Console — тем же фильтром, что запросы темы (14.12.2026): роботу,
+ * который управляется жестами, уходили «кибер собака», «гидроэлектрический
+ * робот» и «сколько стоит». Блок вида товара — по словам товара; блок темы — ещё
+ * и по имени темы (персонаж — все). Товар без данных (allowed пуст) — как есть.
+ */
+export function siteFitsProduct(site: AkSiteTopic[], allowed: ReadonlySet<string>, topics: readonly { name: string, kind?: string, match_terms?: readonly string[] | null }[]): AkSiteTopic[] {
+  if (!allowed.size)
+    return site
+  const byName = new Map(topics.map(t => [t.name, t]))
+  return site
+    .map(t => ({ ...t, phrases: t.phrases.filter(p => t.kind ? phraseFitsProduct(p.phrase, allowed) : topicPhraseFits(p.phrase, allowed, byName.get(t.name) ?? { name: t.name })) }))
+    .filter(t => t.phrases.length > 0)
 }
 
 /** Слова покупки — в запросе есть, в тексте их не ждут */

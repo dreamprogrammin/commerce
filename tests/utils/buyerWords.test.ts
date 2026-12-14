@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buyerWordsBlock, eyesLine, phraseFitsProduct, phrasesInText, productStems, topicPhraseFits, wordsFromSerp } from '@/utils/buyerWords'
+import { buyerWordsBlock, eyesLine, phraseFitsProduct, phrasesInText, productStems, siteFitsProduct, topicPhraseFits, wordsFromSerp } from '@/utils/buyerWords'
 
 // Робот-собака с бою (14.12.2026): вид — «робот собака», в данных — пульт
 const dog = productStems('робот собака', 'Робот-собака на пульте управления Smart, ходит и лает', 'Smart')
@@ -42,6 +42,27 @@ describe('topicPhraseFits — фразы темы (на 407 товарах бо�
   })
   it('персонаж — все его запросы', () => {
     expect(topicPhraseFits('спайдермен игрушка', productStems('маска человека паука'), { name: 'Человек-паук', kind: 'franchise' })).toBe(true)
+  })
+})
+
+describe('siteFitsProduct — запросы Search Console (14.12.2026)', () => {
+  const ph = (phrase: string) => ({ phrase, impressions: 5, clicks: 0, position: 12, pages: 1 })
+  // Робот sondr 22011 с боя: вид «робот игрушка», управление жестами
+  const gesture = productStems('робот игрушка', 'Робот-игрушка sondr 22011, управление жестами, пульт, танцы')
+  it('роботу на жестах — не «кибер собака», не «гидроэлектрический робот», не «сколько стоит»', () => {
+    const site = [{ name: 'робот игрушка', kind: true, phrases: ['кибер собака', 'гидроэлектрический робот', 'сколько стоит', 'робот на пульте', 'робот игрушка купить'].map(ph) }]
+    expect(siteFitsProduct(site as any, gesture, []).flatMap(t => t.phrases.map(p => p.phrase))).toEqual(['робот на пульте', 'робот игрушка купить'])
+  })
+  it('«кибер собака», «кибер дог» — робособаке да (так её и зовут), роботу на жестах — нет', () => {
+    const site = [{ name: 'робот собака', kind: true, phrases: ['кибер собака', 'кибер дог', 'гидроэлектрический робот'].map(ph) }]
+    const kept = (a: Set<string>) => siteFitsProduct(site as any, a, []).flatMap(t => t.phrases.map(p => p.phrase))
+    expect(kept(dog)).toEqual(['кибер собака', 'кибер дог'])
+    expect(kept(gesture)).toEqual([])
+  })
+  it('блок темы — и по имени темы; пустой блок убирается; товар без данных — как есть', () => {
+    const site = [{ name: 'Роботы', phrases: ['роботы', 'робот трансформер'].map(ph) }, { name: 'Конструкторы', phrases: ['конструктор лего'].map(ph) }]
+    expect(siteFitsProduct(site as any, gesture, [{ name: 'Роботы', kind: 'type' }, { name: 'Конструкторы', kind: 'type' }]).map(t => [t.name, t.phrases.map(p => p.phrase)])).toEqual([['Роботы', ['роботы']]])
+    expect(siteFitsProduct(site as any, new Set(), [])).toBe(site)
   })
 })
 
