@@ -53,6 +53,16 @@ describe('eyesLine', () => {
   })
 })
 
+describe('phrasesInText — «игрушка» не общее слово (14.12.2026)', () => {
+  it('«робот игрушка» не входит в текст без игрушки; слова покупки не требуются', () => {
+    const text = '<p>Робот собака на пульте управления, танцует.</p>'
+    expect(phrasesInText([{ phrase: 'робот игрушка' }], text).used).toEqual([])
+    expect(phrasesInText([{ phrase: 'робот игрушка' }], 'Интерактивная игрушка-робот').used.length).toBe(1)
+    expect(phrasesInText([{ phrase: 'робот собака купить' }, { phrase: 'робот собака цена' }], text).used.length).toBe(2)
+    expect(phrasesInText([{ phrase: 'робот собака алматы' }], text).used).toEqual([])
+  })
+})
+
 describe('phrasesInText', () => {
   it('вошёл — все слова в любой форме; не вошёл — хоть одного нет', () => {
     const text = '<h2>Робот-собака на пульте</h2><p>Интерактивная собака-робот слушается пульта управления.</p>'

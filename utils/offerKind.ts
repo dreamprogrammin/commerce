@@ -26,12 +26,17 @@ const STOP_STEMS = /^(?:игруш|детск|дет|ребен|малыш|на�
  * буквы — часть слова, а не разделитель.
  */
 export function kindStems(text: string): string[] {
+  return wordStems(text, STOP_STEMS)
+}
+
+/** Основы слов без предлогов; skip — основы, которые не считать (у вида — общие слова вроде «игрушка») */
+export function wordStems(text: string, skip: RegExp | null = null): string[] {
   const out: string[] = []
   for (const w of text.toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}]+/u)) {
     if (w.length < 2 || STOP_WORDS.has(w))
       continue
     const stem = /^\d+$/.test(w) || w.length <= 3 ? w : w.replace(/[аяыиеоуюйь]+$/, '').slice(0, 5)
-    if (stem && !STOP_STEMS.test(stem) && !out.includes(stem))
+    if (stem && !skip?.test(stem) && !out.includes(stem))
       out.push(stem)
   }
   return out
