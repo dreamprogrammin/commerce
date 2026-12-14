@@ -14,6 +14,7 @@ import { useAdminProductsStore } from '@/stores/adminStore/adminProductsStore'
 import { adminFetch } from '@/utils/adminFetch'
 import { aiBudgetLines, aiUsageLines } from '@/utils/aiCost'
 import { sameWrittenColors } from '@/utils/aiWriter'
+import { eyesLine } from '@/utils/buyerWords'
 import { stockSentence } from '@/utils/offerStock'
 import { variantAttributeValues } from '@/utils/offerVariants'
 import { newGroupPlan, variantDraftsFrom } from '@/utils/productVariants'
@@ -237,7 +238,16 @@ function fillForm(result: WrittenOfferProduct) {
   }
 }
 
-/** «26.11 в 14:05» — по Алматы */
+/** Запросы СПРОСА — вошли в текст или нет, по сверке сервера; ответ старой сборки без сверки — null */
+const writerInText = computed(() => {
+  const r = writer.value?.state === 'done' ? writer.value.result : null
+  if (!r?.demand || !r.inText)
+    return null
+  const have = new Set(r.inText)
+  return { used: r.demand.filter(p => have.has(p.phrase)), unused: r.demand.filter(p => !have.has(p.phrase)) }
+})
+const writerEyesLine = computed(() => writer.value?.state === 'done' ? eyesLine(writer.value.result.eyes, writer.value.result.knowledge) : '')
+
 /** «1 200 в мес.» — неразрывные пробелы, как у цен */
 function formatSearches(n: number): string {
   return `${n.toLocaleString('ru-RU').replace(/\s/g, '\u00A0')}\u00A0в\u00A0мес.`
@@ -743,8 +753,28 @@ async function createVariants(payload: CreatePayload) {
               </template>
             </p>
             <div v-if="writer.result.demand" data-testid="ai-writer-demand">
-              <template v-if="writer.result.demand.length">
-                <p>Написано под запросы покупателей:</p>
+              <template v-if="writer.result.demand.length && writerInText">
+                <template v-if="writerInText.used.length">
+                  <p>В тексте — запросы покупателей:</p>
+                  <ul class="list-disc pl-5 break-words" data-testid="ai-writer-in-text">
+                    <li v-for="p in writerInText.used" :key="p.phrase">
+                      «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
+                    </li>
+                  </ul>
+                </template>
+                <template v-if="writerInText.unused.length">
+                  <p class="text-amber-700">
+                    Не вошли в текст:
+                  </p>
+                  <ul class="list-disc pl-5 break-words text-amber-700" data-testid="ai-writer-not-in-text">
+                    <li v-for="p in writerInText.unused" :key="p.phrase">
+                      «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
+                    </li>
+                  </ul>
+                </template>
+              </template>
+              <template v-else-if="writer.result.demand.length">
+                <p>Отдано модели — запросы покупателей:</p>
                 <ul class="list-disc pl-5 break-words">
                   <li v-for="p in writer.result.demand" :key="p.phrase">
                     «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
@@ -759,10 +789,15 @@ async function createVariants(payload: CreatePayload) {
               <p>По этим запросам Google уже показывает сайт:</p>
               <ul class="list-disc pl-5 break-words">
                 <li v-for="p in writer.result.site" :key="p.phrase">
-                  «{{ p.phrase }}» — {{ formatShows(p.impressions) }}
+                  «{{ p.phrase }}» — {{ formatShows(p.impressions) }}<template v-if="writer.result.inText && !writer.result.inText.includes(p.phrase)">
+                    — <span class="text-amber-700">не в тексте</span>
+                  </template>
                 </li>
               </ul>
             </div>
+            <p v-if="writerEyesLine" class="text-muted-foreground" data-testid="ai-writer-eyes">
+              {{ writerEyesLine }}
+            </p>
             <p v-if="writer.result.rules" class="text-muted-foreground" data-testid="ai-writer-rules">
               Правил из «Прокачать ИИ» учтено: {{ writer.result.rules }}
             </p>

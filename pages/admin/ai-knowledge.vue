@@ -512,6 +512,9 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
           </a>
         </div>
       </div>
+
+      <!-- Как ищут покупатели — база знаний по видам товара (14.12.2026) -->
+      <AdminAkBuyerWords />
     </template>
   </div>
 </template>
