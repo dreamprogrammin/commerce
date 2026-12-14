@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { WriterEyes } from './writerEyes'
 import type { AkSiteTopic } from '~/utils/aiKnowledge'
 import type { SavedOfferProduct, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
 import type { SerpCheck } from '~/utils/serpCheck'
@@ -9,6 +10,7 @@ import { Buffer } from 'node:buffer'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
 import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/utils/aiKnowledge'
 import { toSavedOfferProduct } from '~/utils/aiWriter'
+import { buyerPhrase, buyerWordsBlock, phrasesInText, productStems, topicPhraseFits } from '~/utils/buyerWords'
 import { offerText, topicMatches } from '~/utils/offerDemand'
 import { guessesOf } from '~/utils/offerGuess'
 import { kindStems } from '~/utils/offerKind'
@@ -241,6 +243,10 @@ interface OfferWriterDemand {
   foreign: DemandTopicRow[]
   /** Вид товара — запрос разбора ИИ («робот собака»); null — разбора нет */
   kind: string | null
+  /** Основы слов вида и данных товара: фраза с другими словами — про другую вещь (utils/buyerWords.ts) */
+  allowed?: Set<string>
+  /** Свои запросы товара, у которых ещё нет чисел, — синонимы в базу знаний */
+  unmeasured?: string[]
 }
 
 /**
@@ -325,11 +331,22 @@ async function demandByText(
       volumes.set(normPhrase(k.keyword), k.search_volume)
   }
   const chosen = writerTopics(pool, guess?.topic ?? undefined, text, itemText, volumes)
-  return { demand: writerDemand(own, chosen, volumes, stops), topics: chosen, foreign: akForeignTopics(topics, chosen, text), kind: guess?.query ?? null }
+  // Фраза темы — только про эту вещь (14.12.2026): «робот трансформер» роботу-собаке не отдаётся
+  const allowed = productStems(guess?.query, text)
+  const fits = (phrase: string, t: { name: string, kind?: string, match_terms?: string[] | null }) => topicPhraseFits(phrase, allowed, t)
+  const unmeasured = own.map(normPhrase).filter(p => p && volumes.get(p) == null)
+  return { demand: writerDemand(own, chosen, volumes, stops, fits), topics: chosen, foreign: akForeignTopics(topics, chosen, text), kind: guess?.query ?? null, allowed, unmeasured }
 }
 
 interface WriterContext {
   demand: WriterDemand | null
+  /** Вид товара; null — разбора ИИ нет */
+  kind: string | null
+  /** Глаза Описателя — выдача Google по виду: свежая, посмотрел сейчас или почему нет */
+  eyes: WriterEyes
+  /** База знаний «Как ищут покупатели» по виду — блоком для модели; '' — нечего отдать */
+  words: string
+  allowed: Set<string>
   site: AkSiteTopic[]
   /** Выдача Google по запросу вида (13.12.2026); не смотрели 30 дней — null */
   serp: SerpCheck | null
@@ -346,17 +363,31 @@ interface WriterContext {
  */
 async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterContext> {
   const knowledge = await aiKnowledgeForWriter(db)
-  const { demand, topics, foreign, kind } = await demandOf(knowledge.stops)
+  const { demand, topics, foreign, kind, allowed = new Set<string>(), unmeasured = [] } = await demandOf(knowledge.stops)
   const skip = new Set(demandPhrases(demand).map(p => p.phrase))
   // Вид товара (13.12.2026): запросы о таких же товарах («кибер собака» у робота-собаки), а не всей темы
-  // «Роботы» с «гидроэлектрическим роботом». Разбора ИИ нет или в нём одни общие слова — по темам, как раньше
-  const [site, serp] = await Promise.all([
+  // «Роботы» с «гидроэлектрическим роботом». Разбора ИИ нет или в нём одни общие слова — по темам, как раньше.
+  // Выдачу нет свежей — Описатель смотрит сам (14.12.2026, server/utils/writerEyes.ts)
+  const [site, eyes, known] = await Promise.all([
     kind && kindStems(kind).length
       ? aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
       : aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign),
-    kind ? serpFreshCheck(db, kind) : null,
+    writerEyes(db, kind),
+    buyerWordsOf(db, kind),
   ])
-  return { demand, site, serp, rules: knowledge.rules }
+  // База знаний копит, что Описатель узнал: запросы с числами, показы Search Console, синонимы без чисел
+  if (kind) {
+    const k = buyerPhrase(kind)
+    await saveBuyerWords(db, [
+      ...demandPhrases(demand).map(p => ({ kind: k, phrase: p.phrase, source: 'volume' as const, volume: p.volume, domain: null })),
+      ...site.filter(t => t.kind).flatMap(t => t.phrases).map(p => ({ kind: k, phrase: p.phrase, source: 'search_console' as const, volume: p.impressions, domain: null })),
+      ...unmeasured.map(phrase => ({ kind: k, phrase, source: 'synonym' as const, volume: null, domain: null })),
+    ])
+  }
+  // Что уже отдано другими блоками — в блок базы знаний не повторяется
+  const given = new Set([...skip, ...akSentPhrases(site).map(p => buyerPhrase(p.phrase)), ...(eyes.serp?.related ?? []).map(buyerPhrase), ...(eyes.serp?.questions ?? []).map(buyerPhrase), ...(eyes.serp?.results ?? []).map(r => buyerPhrase(r.title))])
+  const words = buyerWordsBlock(kind ? buyerPhrase(kind) : null, known, given, allowed)
+  return { demand, kind, eyes, words, allowed, site, serp: eyes.serp, rules: knowledge.rules }
 }
 
 // ---------- ответ модели ----------
@@ -404,6 +435,10 @@ ${adminPromptTask('product')}
 - подсказку, которая подходит товару, используй по тем же правилам, что и запросы из СПРОСА;
 - на вопрос, ответ на который есть в ДАННЫХ или виден на фото, ответь в абзаце описания одной фразой, своими словами, без раздела «Вопросы и ответы». Ответа в ДАННЫХ нет — вопрос пропусти, не выдумывай;
 - магазинов в выдаче меньше половины — по этому запросу чаще ищут узнать, а не купить: главным запросом его не ставь, если в СПРОСЕ есть другой подходящий.
+
+СЛОВА ПОКУПАТЕЛЕЙ: если в сообщении есть этот блок — это то, что магазин раньше узнал о таких товарах: запросы с числом поисков, запросы, по которым Google показывал сайт, названия товара в заголовках магазинов, подсказки и вопросы Google. Пользуйся ими по тем же правилам, что СПРОСОМ, ВЫДАЧЕЙ и ПОИСКОМ ПО САЙТУ; запросы из СПРОСА с числами — важнее, свежее — важнее старого. Названия магазинов и сайтов из заголовков в текст не пиши.
+
+СЛОВА ТОЛЬКО ПОКУПАТЕЛЕЙ И ТОВАРА: как назвать вещь, бери из запросов этих блоков и из ДАННЫХ — не придумывай своё название, которого нет ни там, ни там. Свойства товара — только из ДАННЫХ и фото. Пиши не уже, чем ищут: если вещь ищут и общим словом («робот игрушка»), и точным («робот собака на пульте»), используй оба.
 ${ownerRules ? `\n${ownerRules}\n` : ''}
 ${source === 'form' ? SOURCE_FORM : SOURCE_OFFER}
 
@@ -603,7 +638,7 @@ async function writeProduct(db: SupabaseClient, job: {
 }): Promise<WrittenOfferProduct> {
   const { lists, photo } = job
   // Спрос и знания — заодно с ключом модели: всё это круги до базы
-  const [claude, { demand, site, serp, rules }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, job.demandOf)])
+  const [claude, { demand, site, serp, rules, words, eyes }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, job.demandOf)])
   // Курс для строки «Расход» — пока модель пишет; не бросает (server/utils/usdKzt.ts)
   const rate = usdKztRate()
   const reply = await claude.client.messages.create({
@@ -615,7 +650,7 @@ async function writeProduct(db: SupabaseClient, job: {
       role: 'user',
       content: [
         ...(photo ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: photo.mediaType, data: photo.data } }] : []),
-        { type: 'text' as const, text: [job.data, demandBlock(demand), akSiteBlock(site), serpWriterBlock(serp)].filter(Boolean).join('\n\n') },
+        { type: 'text' as const, text: [job.data, demandBlock(demand), akSiteBlock(site), serpWriterBlock(serp), words].filter(Boolean).join('\n\n') },
       ],
     }],
   }).catch(providerFailure)
@@ -647,7 +682,25 @@ async function writeProduct(db: SupabaseClient, job: {
     output: reply.usage.output_tokens,
     rate: usdKzt,
   }
-  return { ...written, model: claude.spec, photo: Boolean(photo), usage, budget, demand: demandPhrases(demand), site: akSentPhrases(site), rules: rules.length }
+  // Что вошло в текст — сверяет сервер по словам, а не верит модели (14.12.2026)
+  const sent = demandPhrases(demand)
+  const { used } = phrasesInText([...sent, ...akSentPhrases(site)], `${written.name} ${written.description} ${written.seoDescription}`)
+  const main = demand?.own[0] ?? sent[0]
+  if (main && !used.some(p => p.phrase === main.phrase))
+    written.warnings.push(`Главный запрос «${main.phrase}» (${main.volume} в мес.) в текст не вошёл — проверьте название и первое предложение`)
+  return {
+    ...written,
+    model: claude.spec,
+    photo: Boolean(photo),
+    usage,
+    budget,
+    demand: sent,
+    site: akSentPhrases(site),
+    rules: rules.length,
+    inText: [...new Set(used.map(p => p.phrase))],
+    eyes: eyes.status,
+    knowledge: Boolean(words),
+  }
 }
 
 /**

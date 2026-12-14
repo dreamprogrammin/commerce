@@ -196,7 +196,7 @@ INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, produc
     cap: `${name}\nАрт. ${article}`,
     url: `https://t.me/probe_kind/${msg}`,
     items: JSON.stringify([{ name, article, brand: null, price_text: 6500, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, variants: [] }]),
-    q: JSON.stringify([[{ v: 2 }, ...exact]]),
+    q: JSON.stringify([[{ v: 3 }, ...exact]]),
     g: JSON.stringify([guess ? { ...guess, v: 2 } : { v: 2 }]),
   })
   // Фраза разбора совпала с точной — строка «Такое ищут как» её не повторяет
@@ -228,6 +228,9 @@ DELETE FROM public.market_demand_keywords WHERE keyword = ANY(:'k'::text[]);
 DELETE FROM public.ai_usage_daily;
 DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';
 DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';`, { s: ids.supplier ?? none, t: ids.topic ?? none, k: `{${KEYWORDS.map(k => `"${k}"`).join(',')}}` })
+    // База знаний «Как ищут покупатели» (14.12.2026): Описатель копит слова видов стража
+    if (psql(`SELECT to_regclass('public.ai_buyer_words') IS NOT NULL;`) === 't')
+      psql(`DELETE FROM public.ai_buyer_words WHERE kind = ANY(:'k'::text[]);`, { k: `{${KEYWORDS.map(k => `"${k}"`).join(',')}}` })
   }
   catch (e) {
     console.error('уборка:', e.message)

@@ -204,7 +204,7 @@ function seed() {
     cap: `Артикул ${article}`,
     url: `https://t.me/${CHANNEL}/${msg}`,
     items: JSON.stringify([{ name, article, brand: null, price_text: 5000, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, variants: [] }]),
-    q: JSON.stringify([[{ v: 2 }, phrase]]),
+    q: JSON.stringify([[{ v: 3 }, phrase]]),
   }).split('\n')[0]
   ids.hot = offer(900, 'Кукла ветеринар пробная', 'PB-HOT-1', HOT)
   ids.mid = offer(901, 'Набор кубиков пробный', 'PB-MID-1', MID)

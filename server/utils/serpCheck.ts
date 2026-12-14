@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DataforseoCreds } from './dataforseo'
 import type { SerpCard, SerpCheck, SerpResult } from '~/utils/serpCheck'
+import { wordsFromSerp } from '~/utils/buyerWords'
 import { SERP_DEPTH, SERP_FRESH_DAYS, serpCard, serpParse } from '~/utils/serpCheck'
+import { saveBuyerWords } from './buyerWords'
 import { dataforseoPost, dataforseoRefusal, demandNotInstalled } from './dataforseo'
 
 /*
@@ -171,5 +173,8 @@ export async function serpCheckPhrase(db: SupabaseClient, raw: string, adminId: 
   }, { onConflict: 'phrase' })
   if (error)
     throw createError({ statusCode: 500, message: error.message })
-  return { ...parsed, phrase, checkedAt, cost }
+  const check = { ...parsed, phrase, checkedAt, cost }
+  // База знаний «Как ищут покупатели» (14.12.2026): заголовки магазинов, подсказки и вопросы — копятся
+  await saveBuyerWords(db, wordsFromSerp(check), now)
+  return check
 }

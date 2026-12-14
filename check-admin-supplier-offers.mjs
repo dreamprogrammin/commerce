@@ -581,6 +581,9 @@ DELETE FROM public.suppliers WHERE name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOS
     psql(`DELETE FROM public.market_demand_runs WHERE kind = 'offers'; DELETE FROM vault.secrets WHERE name = 'dataforseo_credentials';`)
   if (started)
     psql(`DELETE FROM public.ai_usage_daily; DELETE FROM public.service_meters; DELETE FROM public.ai_settings WHERE key = 'ai_budget'; DELETE FROM public.ai_agent_log WHERE task = 'buy_group';`)
+  // База знаний «Как ищут покупатели» (14.12.2026): Описатель копит слова видов стража — «похожие игрушки 1014»
+  if (started && psql(`SELECT to_regclass('public.ai_buyer_words') IS NOT NULL;`) === 't')
+    psql(`DELETE FROM public.ai_buyer_words WHERE kind ~ '^похожие игрушки [0-9]+$';`)
   if (started && psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't')
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
   if (started)
@@ -1452,7 +1455,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   const ownQueries = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.search_queries IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.search_queries FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const q0 = ownQueries()
   check(q0.with > 0 && q0.with >= q0.read && ai.queries.length > 0 && ai.queries.every(r => r.model === VISION && r.format === 'json_schema' && !r.images && r.items <= 40 && r.typeFirst), `запросы подобраны у прочитанных: ${q0.with} из ${q0.read}, запросов к модели ${ai.queries.length}, без фото, по схеме, первая фраза — сам товар`)
-  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']].map(l => [{ v: 2 }, ...l])), `фразы по товарам поста, в их порядке, с пометкой правила первой, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
+  check(JSON.stringify(q0.sample) === JSON.stringify([['игрушка po 1023 точно', 'игрушка po 1023 купить'], ['набор b 2 точно', 'набор b 2 купить'], ['набор b 3 точно', 'набор b 3 купить'], ['набор b 4 точно', 'набор b 4 купить']].map(l => [{ v: 3 }, ...l])), `фразы по товарам поста, в их порядке, с пометкой правила первой, «кукла» одним словом — мимо: ${JSON.stringify(q0.sample)}`)
   // Разбор ИИ (22.11.2026) — тоже сам после сбора: текстом, со списком тем, пачками
   const ownGuess = () => JSON.parse(psql(`SELECT json_build_object('with', count(*) FILTER (WHERE o.demand_guess IS NOT NULL), 'read', count(*) FILTER (WHERE jsonb_typeof(o.read_items) = 'array' AND jsonb_array_length(o.read_items) > 0), 'sample', (SELECT o2.demand_guess FROM public.supplier_offers o2 WHERE o2.post_url LIKE '%/1023' AND o2.channel_id = :'c' LIMIT 1)) FROM public.supplier_offers o JOIN public.supplier_channels c ON c.id = o.channel_id JOIN public.suppliers s ON s.id = c.supplier_id WHERE s.name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOSED}') AND o.status = 'new';`, { c: openId }))
   const g0 = ownGuess()
@@ -1593,7 +1596,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
 
   console.log('\n== запросы по новому правилу (2.12.2026): первым — сам товар, подобранное прежде — заново, один раз')
   // Владелец: «он слишком узко ищет и поэтому цифр нет». Подобранное прежним правилом — без пометки
-  // {"v": 2}: на бою так у всех постов до выкатки и у подобранного старой вкладкой после неё.
+  // текущего правила ({"v": 3} с 14.12.2026): на бою так у всех постов до выкатки и у подобранного старой вкладкой после неё.
   // Прежние фразы остаются как есть (DataForSEO их уже проверял), впереди — новая первая: сам товар
   const offer23 = psql(`SELECT id FROM public.supplier_offers WHERE channel_id = :'c' AND post_url LIKE '%/1023';`, { c: openId })
   const q23 = () => JSON.parse(psql(`SELECT search_queries::text FROM public.supplier_offers WHERE id = :'o';`, { o: offer23 }))
@@ -1620,10 +1623,10 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
   check(dueText === 'Ждут подбора запросов: 1 товар.' && dueButton === 1 && repickText === 'Запросы покупателей подобраны: 1 товар' && repickAsked.length === 1 && repickAsked[0].items === 4 && repickAsked[0].typeFirst, `подобранное прежним правилом — «${dueText}», кнопка ${dueButton}; одним запросом к модели по новому правилу: ${JSON.stringify(repickAsked)}; «${repickText}»`)
   const q23After = q23()
   check(JSON.stringify(q23After) === JSON.stringify([
-    [{ v: 2 }, 'игрушка po 1023 точно', 'игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'],
-    [{ v: 2 }, 'набор b 2 точно', 'набор b 2 узко'],
-    [{ v: 2 }, 'набор b 3 точно', 'набор b 3 купить'],
-    [{ v: 2 }, 'набор b 4 точно'],
+    [{ v: 3 }, 'игрушка po 1023 точно', 'игрушка po 1023 узко с проекцией', 'игрушка po 1023 купить'],
+    [{ v: 3 }, 'набор b 2 точно', 'набор b 2 узко'],
+    [{ v: 3 }, 'набор b 3 точно', 'набор b 3 купить'],
+    [{ v: 3 }, 'набор b 4 точно'],
   ]), `пометка первой, впереди прежних — новая первая фраза, прежние как были; у товара без прежних фраз — все новые; повторов нет: ${JSON.stringify(q23After)}`)
   const card23 = sp(await page.locator('[data-testid=offer-card]', { hasText: 'PO-1023' }).locator('[data-testid=offer-narrow]').innerText())
   const coverRepick = await coverOnPage(page)
@@ -1779,7 +1782,8 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   check(w13?.demandSpecific, 'правило про спрос: тип в названии — точный запрос, а не общее слово раздела; числа поисков — не в текст')
   check(demand13.endsWith('Частые запросы темы «Проверка спроса низкий»:\n- проверка спроса po-1013 — 100\nЧастые запросы темы «Проверка спроса персонаж»:\n- проверка персонажа po-1013 — 50'), `персонаж из названия товара — второй темой после темы товара: ${JSON.stringify(demand13)}`)
   const demandLine13 = await textOf(page.locator('[data-testid=ai-writer-demand]'))
-  check(demandLine13.startsWith('Написано под запросы покупателей: «') && demandLine13.includes('«проверка спроса po-1013» — 100 в мес.') && /po 1013[^»]*» — 30 в мес\./.test(demandLine13), `в карточке — под какие запросы написано: ${demandLine13}`)
+  // С 14.12.2026 — сверка сервера: что вошло в текст, что нет («Написано под запросы» обещало то, чего не проверяли)
+  check(demandLine13.startsWith('В тексте — запросы покупателей: «') && /po 1013[^»]*» — 30 в мес\. Не вошли в текст:/.test(demandLine13) && demandLine13.includes('«проверка спроса po-1013» — 100 в мес.'), `в карточке — что вошло в текст и что нет: ${demandLine13}`)
   check(demandLine13.endsWith('«проверка персонажа po-1013» — 50 в мес.'), `в карточке — и запрос персонажа: ${demandLine13}`)
   if (knowledge) {
     const site13 = /ПОИСК ПО САЙТУ \(запросы, по которым Google уже показывает uhti\.kz: показов за 3 месяца и среднее место сайта\):\n([\s\S]*)$/.exec(w13?.data ?? '')?.[1] ?? ''
@@ -1919,6 +1923,9 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   await manualStrip.waitFor({ timeout: 30000 })
   const manualOff = (await tilesOf(manual)).length === 1 && await manual.getByRole('button', { name: 'Создать товар' }).count() === 1
   const manualPanel = manual.locator('[data-testid=variant-panel]')
+  // Форма догружает товар поставщика — лента перерисовывается, и нажатие до этого теряет открытую панель
+  // (найдено 14.12.2026, отдельный фикс); владелец жмёт, когда фото уже видно — так и страж
+  await manual.locator('[data-testid=variant-tile][data-kind=current] img').waitFor({ timeout: 30000 })
   await manual.click('[data-testid=variant-add]')
   const askedOwn = await manualPanel.getAttribute('data-kind') === 'current'
   await manualPanel.locator('[data-testid=variant-color]').fill('розовый')

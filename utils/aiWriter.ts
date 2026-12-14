@@ -62,6 +62,15 @@ export interface WrittenOfferProduct extends WrittenProduct {
    * на один товар.
    */
   colors?: string[]
+  /**
+   * Какие из отданных модели запросов (СПРОС и ПОИСК ПО САЙТУ) есть в тексте —
+   * сверка сервера по словам (14.12.2026). Нет поля — ответ старой сборки.
+   */
+  inText?: string[]
+  /** Выдача Google по виду товара перед текстом (server/utils/writerEyes.ts) */
+  eyes?: 'fresh' | 'checked' | 'no_money' | 'off' | 'limit' | 'failed' | 'none'
+  /** Ушли ли модели слова из базы знаний «Как ищут покупатели» */
+  knowledge?: boolean
 }
 
 /**
@@ -90,10 +99,14 @@ export function toSavedOfferProduct(result: WrittenOfferProduct, writtenAt: stri
     ...(result.site ? { site: result.site } : {}),
     ...(result.rules !== undefined ? { rules: result.rules } : {}),
     ...(result.colors?.length ? { colors: result.colors } : {}),
+    ...(result.inText ? { inText: result.inText } : {}),
+    ...(result.eyes ? { eyes: result.eyes } : {}),
+    ...(result.knowledge !== undefined ? { knowledge: result.knowledge } : {}),
     writtenAt,
   }
 }
 
+const EYES = ['fresh', 'checked', 'no_money', 'off', 'limit', 'failed', 'none'] as const
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 /**
@@ -132,6 +145,9 @@ export function savedOfferTexts(raw: unknown): Record<string, SavedOfferProduct>
       ...(Array.isArray(v.site) ? { site: savedSite(v.site) } : {}),
       ...(typeof v.rules === 'number' && Number.isInteger(v.rules) && v.rules >= 0 ? { rules: v.rules } : {}),
       ...(Array.isArray(v.colors) && v.colors.every(c => typeof c === 'string') ? { colors: v.colors as string[] } : {}),
+      ...(Array.isArray(v.inText) && v.inText.every(c => typeof c === 'string') ? { inText: v.inText as string[] } : {}),
+      ...(typeof v.eyes === 'string' && EYES.includes(v.eyes as never) ? { eyes: v.eyes as WrittenOfferProduct['eyes'] } : {}),
+      ...(typeof v.knowledge === 'boolean' ? { knowledge: v.knowledge } : {}),
       writtenAt,
     }
   }

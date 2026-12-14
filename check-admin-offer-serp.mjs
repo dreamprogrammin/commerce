@@ -232,7 +232,7 @@ function seed() {
     cap: `${name}\nАрт. ${article}`,
     url: `https://t.me/probe_serp/${msg}`,
     items: JSON.stringify([{ name, article, brand: null, price_text: 6500, price_image: null, price_note: null, age: '3+', confidence: 'high', doubt: null, variants: [] }]),
-    q: JSON.stringify([[{ v: 2 }, `${name.toLowerCase()} точная`]]),
+    q: JSON.stringify([[{ v: 3 }, `${name.toLowerCase()} точная`]]),
     g: JSON.stringify([{ query: guess, topic: null, v: 2 }]),
   })
   ids.dog = offer(4001, 'Р/у робот-собака пробная', 'PS-7001', DOG)
@@ -261,6 +261,7 @@ DELETE FROM public.supplier_channels WHERE supplier_id = :'s';
 DELETE FROM public.suppliers WHERE id = :'s';
 DELETE FROM public.market_demand_keywords WHERE keyword = ANY(:'k'::text[]);
 DELETE FROM public.market_phrase_checks;
+DELETE FROM public.ai_buyer_words;
 DELETE FROM public.ai_agent_log;
 DELETE FROM public.ai_usage_daily;
 DELETE FROM vault.secrets WHERE name IN ('ai_key_anthropic', 'dataforseo_credentials');
@@ -287,8 +288,10 @@ async function main() {
   await new Promise(r => aiStub.listen(8788, '127.0.0.1', r))
   if (psql(`SELECT to_regclass('public.market_phrase_checks') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет market_phrase_checks — примените миграцию 20261213140000')
+  if (psql(`SELECT to_regclass('public.ai_buyer_words') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет ai_buyer_words — примените миграцию 20261214120000')
   if (psql(`SELECT (SELECT count(*) FROM public.supplier_channels) + (SELECT count(*) FROM public.supplier_offers) + (SELECT count(*) FROM public.market_phrase_checks)
-    + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_usage_daily)
+    + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.ai_buyer_words)
     + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%' OR name = 'dataforseo_credentials');`) !== '0') {
     throw new Error('На локальной базе уже есть каналы, товары поставщиков, выдачи, журнал агента, расход ИИ или ключи — страж их не трогает')
   }
@@ -311,6 +314,10 @@ async function main() {
   check(dfs.serp.length === 1 && ask.keyword === DOG && ask.location_code === 2398 && ask.language_code === 'ru' && ask.depth === 10 && ask.authOk, `DataForSEO: Казахстан, русский, первые 10, ключ магазина: ${JSON.stringify(ask)}`)
   const row = JSON.parse(one(`SELECT json_build_object('total', total, 'shops', shops, 'ours', results -> 3 ->> 'domain', 'shop1', results -> 0 ->> 'shop', 'related', related, 'questions', questions, 'cost', cost, 'by', requested_by = :'a') FROM public.market_phrase_checks WHERE phrase = :'p';`, { p: DOG, a: adminId }) || 'null')
   check(row?.total === 10 && row.shops === 7 && row.ours === 'uhti.kz' && row.shop1 === 'true' && row.related.length === 4 && row.questions.length === 2 && Number(row.cost) === 0.002 && row.by === true, `выдача сохранена: ${JSON.stringify(row)}`)
+  // База знаний «Как ищут покупатели» (14.12.2026): выдача копится — магазины, подсказки, вопросы; видео, статьи и наш сайт — нет
+  const kb1 = psql(`SELECT source || ':' || phrase || ':' || coalesce(domain, '') FROM public.ai_buyer_words WHERE kind = :'k' ORDER BY source, phrase;`, { k: DOG }).split('\n')
+  check(kb1.length === 12 && kb1.includes('serp_title:робот-собака на радиоуправлении — купить в алматы:kaspi.kz') && kb1.includes('serp_related:робот собака на пульте:') && kb1.includes('serp_question:сколько стоит робот собака?:')
+    && !kb1.some(r => /youtube|wikipedia|uhti\.kz|blog\.example/.test(r)), `база знаний — из выдачи: ${kb1.join(' | ')}`)
   const log1 = psql(`SELECT summary || '|' || (details ->> 'dataforseo_usd') || '|' || cost_usd FROM public.ai_agent_log WHERE task = 'buy_serp' ORDER BY id;`)
   check(log1 === `«${DOG}»: в Google из 10 — магазинов 7|0.002|0.0000`, `журнал: что увидел и цена DataForSEO — в details, не в расходе модели: ${log1}`)
   const r2 = await api('/api/admin/buy-agent/serp', adminToken, {})
@@ -443,8 +450,33 @@ async function main() {
     && block.includes('ПОДСКАЗКИ GOOGLE (с этим ещё ищут): робот собака на пульте; робот собака интерактивная; робот собака купить; робот собака цена')
     && block.includes('ВОПРОСЫ В GOOGLE: Сколько стоит робот собака? | Как включить робота собаку?'), 'в блоке — места, магазины, наш сайт, подсказки и вопросы')
   check((ai.systems.at(-1) ?? '').includes('ВЫДАЧА GOOGLE: если в сообщении есть этот блок'), 'в системном промпте — как с выдачей быть')
+  check(w.json?.eyes === 'fresh' && dfs.serp.length === asked, `свежая выдача есть — Описатель за ней не ходит: eyes ${w.json?.eyes}`)
+  // Сверка сервера (14.12.2026): что из отданных запросов вошло в текст
+  check(Array.isArray(w.json?.inText) && w.json.inText.every(p => (w.json.demand ?? []).some(d => d.phrase === p) || (w.json.site ?? []).some(d => d.phrase === p)), `inText — из отданных модели: ${JSON.stringify(w.json?.inText)} из ${JSON.stringify(w.json?.demand)}`)
+
+  // 9) Описатель открывает глаза (14.12.2026): выдачи нет или старая — смотрит сам, в журнал — от Описателя
+  psql(`UPDATE public.market_phrase_checks SET checked_at = now() - interval '40 days' WHERE phrase = :'p';`, { p: DOLL })
+  const wDoll = await api('/api/admin/content-writer/product', adminToken, { id: ids.doll, item: 0 })
+  check(wDoll.status === 200 && wDoll.json?.eyes === 'checked' && dfs.serp.length === asked + 1 && dfs.serp.at(-1)?.keyword === DOLL && serpBlock(ai.writes.at(-1) ?? '').startsWith(`ВЫДАЧА GOOGLE по запросу «${DOLL}»`), `старая выдача — посмотрел сам и отдал модели: ${wDoll.status} eyes ${wDoll.json?.eyes}`)
+  check(one(`SELECT count(*) FROM public.ai_agent_log WHERE task = 'buy_serp' AND status = 'done' AND details ->> 'by' = 'writer';`) === '1', 'в журнале Оценщика — выдача от Описателя, в общий лимит')
+  // Нет денег: смотрел — отказ, пишет без выдачи; до конца дня к DataForSEO больше не ходит
   const wCar = await api('/api/admin/content-writer/product', adminToken, { id: ids.car, item: 0 })
-  check(wCar.status === 200 && !serpBlock(ai.writes.at(-1) ?? '') && dfs.serp.length === asked, `выдачу не смотрели — блока нет, Описатель к DataForSEO не ходит: ${wCar.status}`)
+  check(wCar.status === 200 && wCar.json?.eyes === 'no_money' && !serpBlock(ai.writes.at(-1) ?? '') && dfs.serp.length === asked + 2 && dfs.serp.at(-1)?.keyword === CAR, `нет денег — текст всё равно написан, без выдачи: ${wCar.status} eyes ${wCar.json?.eyes}`)
+  check(one(`SELECT count(*) FROM public.ai_agent_log WHERE task = 'buy_serp' AND status = 'failed' AND summary LIKE '%не хватает денег%' AND details ->> 'by' = 'writer';`) === '1', 'отказ «нет денег» — в журнале: его видят Оценщик и следующий текст')
+  // Выдача собаки устарела, денег нет — пишет по базе знаний: заголовки магазинов, подсказки, вопросы
+  psql(`UPDATE public.market_phrase_checks SET checked_at = now() - interval '40 days' WHERE phrase = :'p';`, { p: DOG })
+  const wDog2 = await api('/api/admin/content-writer/product', adminToken, { id: ids.dog, item: 0 })
+  const data2 = ai.writes.at(-1) ?? ''
+  const words2 = data2.slice(data2.indexOf('СЛОВА ПОКУПАТЕЛЕЙ'))
+  check(wDog2.status === 200 && wDog2.json?.eyes === 'no_money' && wDog2.json?.knowledge === true && dfs.serp.length === asked + 2 && !serpBlock(data2), `денег нет — к DataForSEO не ходил, база знаний ушла модели: ${wDog2.status} eyes ${wDog2.json?.eyes} knowledge ${wDog2.json?.knowledge}`)
+  check(words2.startsWith(`СЛОВА ПОКУПАТЕЛЕЙ из базы знаний магазина по виду «${DOG}»`) && words2.includes('«робот-собака на радиоуправлении — купить в алматы» (kaspi.kz,') && words2.includes('Google подсказывал (с этим ещё ищут): робот собака') && words2.includes('Спрашивали в Google: сколько стоит робот собака?'), `блок базы знаний:\n${words2}`)
+  check((ai.systems.at(-1) ?? '').includes('СЛОВА ПОКУПАТЕЛЕЙ: если в сообщении есть этот блок'), 'в системном промпте — как с базой знаний быть')
+  // Миграции базы знаний нет (превью dev до APPLY) — Описатель пишет как прежде
+  psql(`ALTER TABLE public.ai_buyer_words RENAME TO ai_buyer_words_probe_off; NOTIFY pgrst, 'reload schema';`)
+  await sleep(1500)
+  const wOff = await api('/api/admin/content-writer/product', adminToken, { id: ids.dog, item: 0 })
+  psql(`ALTER TABLE public.ai_buyer_words_probe_off RENAME TO ai_buyer_words; NOTIFY pgrst, 'reload schema';`)
+  check(wOff.status === 200 && wOff.json?.knowledge === false && !(ai.writes.at(-1) ?? '').includes('СЛОВА ПОКУПАТЕЛЕЙ'), `без таблицы базы знаний — текст пишется: ${wOff.status} knowledge ${wOff.json?.knowledge}`)
 
   check(!dfs.other.length, `к DataForSEO — только выдача: ${dfs.other.join(', ')}`)
   check(!errors.length, `ошибок в консоли нет: ${errors.slice(0, 3).join(' | ')}`)
