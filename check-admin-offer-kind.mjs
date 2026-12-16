@@ -12,6 +12,9 @@
  * Search Console. Модель Anthropic (127.0.0.1:8788) — подставная, ловит
  * промпт Описателя. Всё убирается в finally.
  *
+ * Эталоны владельца (16.12.2026): нет эталонов — системный промпт Описателя
+ * одним блоком, как был; есть — эталон товара вторым блоком, без кеша.
+ *
  *   SHOTS=<папка> node check-admin-offer-kind.mjs --base=http://localhost:3142
  *   (сервер — с AI_STUB_URL=http://127.0.0.1:8788)
  */
@@ -93,7 +96,7 @@ const sp = t => (t ?? '').replace(/\s+/g, ' ').trim()
 
 // ---------- заглушка модели: Описатель ----------
 
-const ai = { writes: [] }
+const ai = { writes: [], systems: [] }
 const aiStub = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://x')
   const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
@@ -116,6 +119,7 @@ const aiStub = http.createServer((req, res) => {
     const parts = Array.isArray(body.messages?.[0]?.content) ? body.messages[0].content : []
     const data = parts.find(b => b.type === 'text')?.text ?? ''
     ai.writes.push(data)
+    ai.systems.push(Array.isArray(body.system) ? body.system.map(b => ({ text: b.text ?? '', cache: b.cache_control?.type ?? null })) : [{ text: String(body.system ?? ''), cache: null }])
     send(200, {
       id: `msg_${STAMP}_${ai.writes.length}`,
       type: 'message',
@@ -231,6 +235,9 @@ DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';`, { s: ids.supplier ?
     // База знаний «Как ищут покупатели» (14.12.2026): Описатель копит слова видов стража
     if (psql(`SELECT to_regclass('public.ai_buyer_words') IS NOT NULL;`) === 't')
       psql(`DELETE FROM public.ai_buyer_words WHERE kind = ANY(:'k'::text[]);`, { k: `{${KEYWORDS.map(k => `"${k}"`).join(',')}}` })
+    // Эталоны стража (16.12.2026)
+    if (psql(`SELECT to_regclass('public.ai_gold_examples') IS NOT NULL;`) === 't')
+      psql(`DELETE FROM public.ai_gold_examples WHERE notes = 'страж offer-kind';`)
   }
   catch (e) {
     console.error('уборка:', e.message)
@@ -262,6 +269,10 @@ async function main() {
     WHERE p.is_active AND concat_ws(' ', p.name, b.name, c.name) ~* 'собак|зонт';`) !== '0') {
     throw new Error('На локальной базе уже есть активные собаки или зонты — счёт «Таких на сайте» не сойдётся')
   }
+  if (psql(`SELECT to_regclass('public.ai_gold_examples') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет миграции 20261216130000_ai_gold_examples')
+  if (psql(`SELECT count(*) FROM public.ai_gold_examples;`) !== '0')
+    throw new Error('На локальной базе уже есть эталоны — страж их не трогает')
   started = true
   seed()
 
@@ -410,6 +421,17 @@ async function main() {
   const tSiteBlock = siteBlock(ai.writes.at(-1) ?? '')
   // С 14.12.2026 запросы темы проходят фильтр «подходит товару»: «робот собака» и «робот паук» трансформеру не уходят
   check(t.status === 200 && !tSiteBlock.includes('Такие товары') && !/робот собака|робот паук|гидроэлектрический/.test(tSiteBlock), `без разбора ИИ — по теме, и только подходящее трансформеру: ${t.status}\n${tSiteBlock}`)
+
+  // 7) Эталоны владельца (16.12.2026): нет эталонов — промпт как был; есть — эталон товара вторым блоком, без кеша
+  check(ai.systems.length >= 3 && ai.systems.every(sys => sys.length === 1 && sys[0].cache === 'ephemeral'), `без эталонов — системный промпт одним блоком в кеше: ${ai.systems.map(sys => sys.length).join(',')}`)
+  psql(`INSERT INTO public.ai_gold_examples (entity_type, entity_name, meta_description, body_text, notes) VALUES
+  ('product', 'Эталон стража вида', 'Эталонное SEO стража вида', '<h2>Эталон стража вида</h2><p>Эталонный текст.</p>', 'страж offer-kind'),
+  ('category', 'Раздел стража вида', NULL, '<p>Раздел — не для товаров</p>', 'страж offer-kind');`)
+  const g = await api('/api/admin/content-writer/product', adminToken, { id: ids.dog, item: 0 })
+  const gs = ai.systems.at(-1) ?? []
+  check(g.status === 200 && gs.length === 2 && gs[0].cache === 'ephemeral' && gs[1].cache === null && gs[0].text.startsWith('Ты пишешь тексты')
+    && gs[1].text.startsWith('ВНИМАНИЕ! Вот примеры идеальных эталонных текстов нашего магазина. Строго подражай их стилю, тону и структуре:\n\nЭТАЛОН 1 — товар «Эталон стража вида»\nSEO описание: Эталонное SEO стража вида\nОписание:\n<h2>Эталон стража вида</h2>')
+    && !gs[1].text.includes('Раздел стража вида'), `эталон товара — Описателю вторым блоком без кеша, эталон раздела — мимо: ${g.status}, блоков ${gs.length}\n${(gs[1]?.text ?? '').slice(0, 200)}`)
 
   check(!errors.length, `ошибок в консоли нет: ${errors.slice(0, 3).join(' | ')}`)
   check(!failedResponses.length, `ответов 4xx/5xx нет: ${failedResponses.slice(0, 5).join(', ')}`)

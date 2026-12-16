@@ -143,6 +143,56 @@ export interface Database {
           },
         ]
       }
+      ai_gold_examples: {
+        Row: {
+          body_text: string | null
+          created_at: string
+          created_by: string | null
+          entity_name: string
+          entity_type: string
+          id: string
+          is_active: boolean
+          meta_description: string | null
+          meta_title: string | null
+          notes: string | null
+          source_draft_id: number | null
+        }
+        Insert: {
+          body_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_name: string
+          entity_type: string
+          id?: string
+          is_active?: boolean
+          meta_description?: string | null
+          meta_title?: string | null
+          notes?: string | null
+          source_draft_id?: number | null
+        }
+        Update: {
+          body_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_name?: string
+          entity_type?: string
+          id?: string
+          is_active?: boolean
+          meta_description?: string | null
+          meta_title?: string | null
+          notes?: string | null
+          source_draft_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'ai_gold_examples_source_draft_id_fkey'
+            columns: ['source_draft_id']
+            isOneToOne: true
+            referencedRelation: 'ai_agent_drafts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       ai_knowledge_checks: {
         Row: {
           checked_at: string
@@ -4524,6 +4574,28 @@ export interface Database {
           pending_bonus_balance: number
           phone: string
         }[]
+      }
+      get_random_gold_examples: {
+        Args: { p_entity_type: string, p_limit?: number }
+        Returns: {
+          body_text: string | null
+          created_at: string
+          created_by: string | null
+          entity_name: string
+          entity_type: string
+          id: string
+          is_active: boolean
+          meta_description: string | null
+          meta_title: string | null
+          notes: string | null
+          source_draft_id: number | null
+        }[]
+        SetofOptions: {
+          from: '*'
+          to: 'ai_gold_examples'
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       get_restock_list: { Args: never, Returns: Json }
       get_review_invite: {

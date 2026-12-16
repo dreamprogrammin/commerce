@@ -358,6 +358,8 @@ export interface AgentDraftsState {
   demand: { refreshedAt: string | null, products: number, withVolume: number } | null
   /** Шаг 3: результат одобренных через 4 недели; null — миграции 20261207120000 нет */
   results: AgentResultsState | null
+  /** Эталоны (16.12.2026): активные по видам; null — миграции 20261216130000 нет */
+  gold?: { product: number, category: number, brand: number } | null
   /** Записи журнала агента за сегодня */
   log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string, costUsd: number }[]
   /** Какую страницу агент возьмёт следующей (без сегодняшних сбойных) — облако Писателя (7.12.2026); null — очередь пуста */
