@@ -110,6 +110,12 @@ describe('задание модели', () => {
     expect(s).toContain('- Пиши «толокар»')
     expect(s).toContain('ЗАДАНИЕ: тексты для карточки товара')
   })
+  it('правила SEO-стандарта (16.12.2026) — у Писателя в обоих видах, правила владельца — после него', () => {
+    for (const kind of ['product', 'category'] as const)
+      expect(draftSystem(kind)).toContain('SEO-СТАНДАРТ')
+    const s = draftSystem('product', ['Пиши «толокар»'])
+    expect(s.indexOf('SEO-СТАНДАРТ')).toBeLessThan(s.indexOf('ПРАВИЛА ВЛАДЕЛЬЦА'))
+  })
   it('дАННЫЕ товара — без пустых строк, описание текстом', () => {
     expect(productData({ name: 'Толокар', brand: null, category: 'Толокары', sku: 'T1', price: 15990, age: null, color: null, description: '<h2>Был</h2><p>текст</p>' }))
       .toBe('ДАННЫЕ:\n- Название товара (не менять): Толокар\n- Раздел каталога: Толокары\n- Код модели: T1\n- Цена (₸): 15990\n- Текущее описание (переписываем): Был текст')
