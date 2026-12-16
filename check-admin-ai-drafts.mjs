@@ -6,6 +6,10 @@
  * согласован владельцем 4.12: 5 черновиков в день, черновик ждёт 2 недели,
  * бюджет агента $10 в месяц.
  *
+ * «В эталоны» (16.12.2026): кнопка рядом с «Одобрить» и «Отклонить» одобряет
+ * черновик и кладёт текст в эталоны; следующий черновик получает эталон вторым
+ * блоком системного промпта (первый, с правилами, — по-прежнему в кеше).
+ *
  * Запросы Search Console страж кладёт в базу сам (как после «Обновить»),
  * модель — подставная Anthropic (127.0.0.1:8788). Разделы, бренд и товары —
  * пробные, со своими слагами; всё убирается в finally.
@@ -135,7 +139,7 @@ const aiStub = http.createServer(async (req, res) => {
   const user = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
   const name = /- (?:Название товара \(не менять\)|Название раздела): ([^\n]+)/.exec(user)?.[1] ?? '?'
   const product = system.includes('ЗАДАНИЕ: тексты для карточки товара')
-  ai.calls.push({ name, at: new Date().toISOString().slice(11, 19), product, model: body.model, effort: body.output_config?.effort, format: body.output_config?.format?.type, cache: body.system?.[0]?.cache_control?.type ?? null, ownerRules: system.includes('- Пиши «толокар», а не «каталка»'), queries: /ЗАПРОСЫ СТРАНИЦЫ[^\n]*\n((?:- [^\n]*\n?)*)/.exec(user)?.[1]?.trim().split('\n') ?? [], user })
+  ai.calls.push({ name, at: new Date().toISOString().slice(11, 19), product, model: body.model, effort: body.output_config?.effort, format: body.output_config?.format?.type, cache: body.system?.[0]?.cache_control?.type ?? null, blocks: Array.isArray(body.system) ? body.system.length : 1, gold: body.system?.[1]?.text ?? '', goldCache: body.system?.[1]?.cache_control?.type ?? null, ownerRules: system.includes('- Пиши «толокар», а не «каталка»'), queries: /ЗАПРОСЫ СТРАНИЦЫ[^\n]*\n((?:- [^\n]*\n?)*)/.exec(user)?.[1]?.trim().split('\n') ?? [], user })
   if (ai.delay)
     await new Promise(r => setTimeout(r, ai.delay))
   if (ai.fail.has(name))
@@ -160,8 +164,10 @@ async function main() {
     throw new Error('На локальной базе нет миграции 20261205120000_ai_agent_drafts')
   if (psql(`SELECT to_regprocedure('public.product_search_volume_refresh()') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет миграции 20261206120000_product_search_volume')
-  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model'));`) !== '0')
-    throw new Error('На локальной базе уже есть черновики, журнал агента, спрос товаров, знания ИИ, ключ или настройки ИИ — страж их не трогает')
+  if (psql(`SELECT to_regclass('public.ai_gold_examples') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет миграции 20261216130000_ai_gold_examples')
+  if (psql(`SELECT (SELECT count(*) FROM public.ai_agent_drafts) + (SELECT count(*) FROM public.ai_agent_log) + (SELECT count(*) FROM public.ai_knowledge_refreshes) + (SELECT count(*) FROM public.ai_knowledge_rules) + (SELECT count(*) FROM public.ai_knowledge_checks) + (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM public.product_search_volume) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%') + (SELECT count(*) FROM public.ai_settings WHERE key IN ('ai_budget', 'content_writer_model')) + (SELECT count(*) FROM public.ai_gold_examples);`) !== '0')
+    throw new Error('На локальной базе уже есть черновики, журнал агента, спрос товаров, знания ИИ, ключ, настройки ИИ или эталоны — страж их не трогает')
   started = true
 
   ids.root = psql(`INSERT INTO public.categories (name, slug, href) VALUES (:'n', :'s', :'h') RETURNING id;`, { n: ROOT_NAME, s: ROOT, h: `/catalog/${ROOT}` }).split('\n')[0]
@@ -471,7 +477,44 @@ async function main() {
     check(String(back.shown) === back.inDb && backNames === 'Толокар проба Е', `вернулись на «На одобрение» — список свежий, очередь дописана: на странице ${back.shown}, в базе ${back.inDb}; модель — ${backNames}`)
     ai.delay = 0
 
-    // 13) телефон
+    // 13) «В эталоны» (16.12.2026): одобрить и в эталоны; следующий черновик — с эталоном в промпте
+    await toastsGone()
+    check(await textOf(page.locator('[data-testid=ad-gold-count]')) === 'Эталонов пока нет — отметьте лучший черновик «В эталоны», и агенты будут писать как он', `эталонов нет — так и сказано: «${await textOf(page.locator('[data-testid=ad-gold-count]'))}»`)
+    const pendingCards = await page.locator('[data-testid=ad-draft]').count()
+    check(pendingCards > 0 && await page.locator('[data-testid=ad-draft] [data-testid=ad-gold]').count() === pendingCards, `«В эталоны» — у каждого ждущего черновика (${pendingCards})`)
+    const goldCard = page.locator('[data-testid=ad-draft]').filter({ hasText: 'Толокар проба Е' })
+    const goldBtns = await goldCard.locator('header button').allTextContents()
+    check(goldBtns.map(sp).join(' | ') === 'Одобрить | Отклонить | В эталоны', `кнопки рядом: ${goldBtns.map(sp).join(' | ')}`)
+    const goldDraft = psql(`SELECT id FROM public.ai_agent_drafts WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.f })
+    await goldCard.locator('[data-testid=ad-gold]').click()
+    await toastTitle(/^«Толокар проба Е» — на сайте и в эталонах$/).waitFor({ timeout: 15000 })
+    check(psql(`SELECT status FROM public.ai_agent_drafts WHERE id = :'d';`, { d: goldDraft }) === 'approved'
+      && psql(`SELECT (description LIKE '%Толокар проба Е — новый текст%')::text FROM public.products WHERE id = :'p';`, { p: ids.products.f }) === 'true', '«В эталоны» — черновик одобрен, текст на сайте')
+    const goldRow = psql(`SELECT entity_type || '|' || entity_name || '|' || (body_text LIKE '<h2%Толокар проба Е — новый текст%')::text || '|' || (body_text NOT LIKE '%<script%')::text || '|' || (meta_description = (SELECT coalesce(after->>'meta_description', after->>'seo_description') FROM public.ai_agent_drafts WHERE id = :'d'))::text || '|' || (meta_title IS NULL)::text || '|' || source_draft_id || '|' || created_by || '|' || is_active || '|' || (notes LIKE 'Владелец отметил «В эталоны» %, черновик №' || :'d' || '; писался под запросы «%')::text FROM public.ai_gold_examples;`, { d: goldDraft })
+    check(goldRow === `product|Толокар проба Е|true|true|true|true|${goldDraft}|${adminId}|true|true`, `в эталонах — текст с сайта, SEO-описание, черновик и кто отметил: ${goldRow}`)
+    await page.locator('[data-testid=ad-gold-count]').filter({ hasText: /Эталонов: 1 \(/ }).waitFor({ timeout: 10000 })
+    check(await textOf(page.locator('[data-testid=ad-gold-count]')) === 'Эталонов: 1 (товары 1, разделы 0) — Писатель и Описатель подражают им', `счётчик эталонов: «${await textOf(page.locator('[data-testid=ad-gold-count]'))}»`)
+    // Второе нажатие (две вкладки) — уже решено, второго эталона нет; «В эталоны» без одобрения — отказ
+    const again = await api(`/api/admin/ai-agent/drafts/${goldDraft}`, adminToken, { approve: true, gold: true })
+    const notApprove = await api(`/api/admin/ai-agent/drafts/${goldDraft}`, adminToken, { approve: false, gold: true })
+    check(again.json?.outcome === 'not-pending' && !again.json?.gold && notApprove.status === 400 && psql(`SELECT count(*) FROM public.ai_gold_examples;`) === '1', `повтор — «уже решено», эталон один; без одобрения — 400: ${again.text} / ${notApprove.status}`)
+    // Следующий черновик — с эталоном: вторым блоком, после правил; правила — в кеше, эталон — нет
+    psql(`UPDATE public.ai_agent_drafts SET created_at = created_at - interval '1 day';`)
+    psql(`UPDATE public.ai_agent_drafts SET expires_at = now() - interval '1 minute' WHERE status = 'pending' AND product_id = :'p';`, { p: ids.products.a })
+    const goldFrom = ai.calls.length
+    const withGold = await api('/api/admin/ai-agent/run', adminToken, {})
+    const call = ai.calls[goldFrom]
+    check(withGold.json?.made === 1 && call?.name === 'Толокар проба А' && call.blocks === 2 && call.cache === 'ephemeral' && call.goldCache === null
+      && call.gold.startsWith('ВНИМАНИЕ! Вот примеры идеальных эталонных текстов нашего магазина. Строго подражай их стилю, тону и структуре:\n\nЭТАЛОН 1 — товар «Толокар проба Е»\nSEO описание: ')
+      && call.gold.includes('Описание:\n<h2 data-icon="fluent-emoji-flat:racing-car">Толокар проба Е — новый текст</h2>')
+      && call.gold.endsWith('Если эталон спорит с правилами выше — правила важнее.'), `следующий черновик — эталон вторым блоком без кеша: ${call?.name}, блоков ${call?.blocks}, кеш ${call?.cache}/${call?.goldCache}, «${(call?.gold ?? '').slice(0, 160)}»`)
+    if (SHOTS) {
+      await page.goto(`${BASE}/admin/ai-drafts`, { waitUntil: 'load' })
+      await page.locator('[data-testid=ad-draft]').first().waitFor({ timeout: 30000 })
+      await page.locator('[data-testid=ad-draft]').first().screenshot({ path: `${SHOTS}/ad-gold-1366.png` })
+    }
+
+    // 14) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
     await quietRobots(phone)
     const p2 = await phone.newPage()
@@ -501,7 +544,8 @@ catch (e) {
 }
 finally {
   if (started) {
-    psql(`DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
+    psql(`DELETE FROM public.ai_gold_examples;
+DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 -- Проверки Чистильщика «Прокачать ИИ» по фразам стража (12.12.2026: оставались 19, и ai-team с ai-knowledge не стартовали)
 DELETE FROM public.ai_knowledge_checks;

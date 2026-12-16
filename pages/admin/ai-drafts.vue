@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AgentDraft, DraftStatus } from '@/utils/aiAgentDrafts'
-import { Bot, Check, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
+import { Bot, Check, ExternalLink, RefreshCw, Star, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useAgentDrafts } from '@/composables/admin/useAgentDrafts'
 import { adminFetch } from '@/utils/adminFetch'
@@ -15,6 +15,10 @@ import { plural } from '@/utils/restockOrder'
  * и пишет черновик; здесь — было / стало, по каким
  * запросам писалось, «Одобрить», «Отклонить», «Одобрить все». Без
  * одобрения сайт не меняется; черновик ждёт 2 недели.
+ *
+ * «В эталоны» (16.12.2026) — одобрить и положить текст в эталоны: перед
+ * каждым текстом Писатель и Описатель берут два случайных эталона того же
+ * вида и подражают им. Кнопка — только когда миграция эталонов есть.
  */
 definePageMeta({ layout: 'admin' })
 
@@ -47,11 +51,15 @@ const OUTCOME_TEXT: Record<string, string> = {
   'not-found': 'Черновика нет — обновите страницу',
 }
 
-async function decide(d: AgentDraft, approve: boolean) {
+async function decide(d: AgentDraft, approve: boolean, gold = false) {
   busy.value = new Set([...busy.value, d.id])
   try {
-    const { outcome } = await adminFetch<{ outcome: string }>(`/api/admin/ai-agent/drafts/${d.id}`, { method: 'POST', body: { approve } })
-    if (outcome === 'approved')
+    const { outcome, gold: saved } = await adminFetch<{ outcome: string, gold?: { saved: boolean, error: string | null } }>(`/api/admin/ai-agent/drafts/${d.id}`, { method: 'POST', body: gold ? { approve, gold } : { approve } })
+    if (outcome === 'approved' && saved?.saved)
+      toast.success(`«${d.name}» — на сайте и в эталонах`, { description: 'Писатель и Описатель будут подражать этому тексту' })
+    else if (outcome === 'approved' && saved)
+      toast.warning(`«${d.name}» — на сайте, но в эталоны не легло`, { description: saved.error ?? '' })
+    else if (outcome === 'approved')
       toast.success(`«${d.name}» — новый текст на сайте`)
     else if (outcome === 'rejected')
       toast.success(`«${d.name}» — отклонено`, { description: 'Агент эту страницу больше не возьмёт' })
@@ -167,6 +175,14 @@ const dayOnly = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeri
           <li class="text-muted-foreground" data-testid="ad-budget">
             Расход агента за месяц — {{ usd(state.spentUsd) }} из {{ usd(state.budgetUsd) }}
           </li>
+          <li v-if="state.gold" class="text-muted-foreground" data-testid="ad-gold-count">
+            <template v-if="state.gold.product + state.gold.category + state.gold.brand">
+              Эталонов: {{ state.gold.product + state.gold.category + state.gold.brand }} (товары {{ state.gold.product }}, разделы {{ state.gold.category }}) — Писатель и Описатель подражают им
+            </template>
+            <template v-else>
+              Эталонов пока нет — отметьте лучший черновик «В эталоны», и агенты будут писать как он
+            </template>
+          </li>
           <li v-if="!state.key" class="text-amber-800" data-testid="ad-no-key">
             Нет ключа Anthropic — агент не пишет.
             <NuxtLink to="/admin/ai" class="text-primary underline">
@@ -217,7 +233,7 @@ const dayOnly = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeri
               </template> · ждёт до {{ dayMonth(d.expiresAt) }}
             </span>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <Button size="sm" :disabled="busy.has(d.id)" data-testid="ad-approve" @click="decide(d, true)">
               <Check class="size-4" />
               Одобрить
@@ -225,6 +241,10 @@ const dayOnly = (ymd: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeri
             <Button size="sm" variant="outline" :disabled="busy.has(d.id)" data-testid="ad-reject" @click="decide(d, false)">
               <X class="size-4" />
               Отклонить
+            </Button>
+            <Button v-if="state.gold" size="sm" variant="outline" :disabled="busy.has(d.id)" title="Одобрить и положить в эталоны: агенты будут писать как этот текст" data-testid="ad-gold" @click="decide(d, true, true)">
+              <Star class="size-4 fill-amber-400 text-amber-500" />
+              В эталоны
             </Button>
           </div>
         </header>

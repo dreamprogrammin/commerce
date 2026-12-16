@@ -8,6 +8,7 @@ import type { OfferItem } from '~/utils/supplierOfferList'
 import type { WriterDemand } from '~/utils/writerDemand'
 import { Buffer } from 'node:buffer'
 import { adminPromptTask, PROMPT_SHOP_RULES } from '~/constants/adminPrompts'
+import { writerSystem } from '~/utils/aiGoldExamples'
 import { akForeignTopics, akRulesBlock, akSentPhrases, akSiteBlock } from '~/utils/aiKnowledge'
 import { toSavedOfferProduct } from '~/utils/aiWriter'
 import { buyerPhrase, buyerWordsBlock, mainQueryWarning, phrasesInText, productStems, siteFitsProduct, topicPhraseFits } from '~/utils/buyerWords'
@@ -17,6 +18,7 @@ import { kindStems } from '~/utils/offerKind'
 import { serpWriterBlock } from '~/utils/serpCheck'
 import { demandBlock, demandPhrases, normPhrase, writerDemand, writerTopics } from '~/utils/writerDemand'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
+import { goldExamplesFor } from './aiGoldExamples'
 
 /**
  * «Тексты для сайта» (23 ноября 2026). Владелец: «чтобы кнопка на сайт
@@ -641,13 +643,14 @@ async function writeProduct(db: SupabaseClient, job: {
 }): Promise<WrittenOfferProduct> {
   const { lists, photo } = job
   // Спрос и знания — заодно с ключом модели: всё это круги до базы
-  const [claude, { demand, site, serp, rules, words, eyes }] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, job.demandOf)])
+  // Эталоны владельца (16.12.2026) — два случайных текста товаров, вторым блоком после правил
+  const [claude, { demand, site, serp, rules, words, eyes }, gold] = await Promise.all([claudeFor(db, WRITE_TIMEOUT_MS), writerContext(db, job.demandOf), goldExamplesFor(db, 'product')])
   // Курс для строки «Расход» — пока модель пишет; не бросает (server/utils/usdKzt.ts)
   const rate = usdKztRate()
   const reply = await claude.client.messages.create({
     model: claude.model,
     max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: productSystem(lists.categories, lists.brands, rules, job.source), cache_control: { type: 'ephemeral' } }],
+    system: writerSystem(productSystem(lists.categories, lists.brands, rules, job.source), gold),
     output_config: { format: { type: 'json_schema', schema: PRODUCT_SCHEMA }, ...(claude.effort ? { effort: EFFORT } : {}) },
     messages: [{
       role: 'user',
