@@ -5,7 +5,7 @@ import type { AiProductFill, SavedOfferProduct, WrittenOfferProduct } from '@/ut
 import type { VariantDraft } from '@/utils/productVariants'
 import type { OfferDraftSource } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
-import { LoaderCircle, Plus, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { LoaderCircle, Plus, RefreshCw, Sparkles, Star } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import ProductForm from '@/components/admin/products/ProductForm.vue'
 import ProductVariantsStrip from '@/components/admin/products/ProductVariantsStrip.vue'
@@ -90,6 +90,30 @@ watch(asVariants, (on) => {
 })
 /** Цвета группы, как их подтвердит владелец: этот товар и новые плитки */
 const groupColors = computed(() => [stripColor.value, ...stripDrafts.value.map(d => d.color)].map(c => c.trim()))
+
+/*
+ * «В эталоны» (16.12.2026): из списка Описателя («Тексты новинкам» в «На
+ * одобрение») форма открывается с ?gold=1 — отметка уже стоит; из «На сайт»
+ * её можно поставить. После «Создать» текст, с которым товар сохранён, ложится
+ * в эталоны (server/utils/aiGoldExamples.ts) — Писатель и Описатель подражают
+ * им. У вариантов эталон один — первый товар группы: текст у них общий.
+ */
+const toGold = ref(route.query.gold === '1')
+
+async function putInGold(productId: string) {
+  if (!offerId || !toGold.value)
+    return
+  try {
+    const res = await adminFetch<{ saved: boolean, error: string | null }>('/api/admin/ai-gold/product', { method: 'POST', body: { id: productId } })
+    if (res.saved)
+      toast.success('Текст товара — в эталонах', { description: 'Писатель и Описатель будут подражать ему' })
+    else
+      toast.warning('Текст в эталоны не лёг', { description: res.error ?? '' })
+  }
+  catch (e: any) {
+    toast.warning('Текст в эталоны не лёг', { description: e?.data?.message || 'Не получилось' })
+  }
+}
 
 onMounted(async () => {
   if (!offerId)
@@ -425,6 +449,7 @@ async function createFromForm(payload: CreatePayload) {
       await adminFetch('/api/admin/supplier-offers/status', { method: 'POST', body: { ids: [offerId], status: 'added' } })
         .catch(() => toast.warning('Товар создан, но у поставщика не отмечен «Добавлен» — отметьте вручную'))
     }
+    await putInGold(newProduct.id)
     let hidden = payload.data.is_active === false
     if (ordering) {
       const added = await addToSupplierOrder(newProduct, quantity, showOnReceipt)
@@ -535,6 +560,7 @@ async function createVariants(payload: CreatePayload) {
     await adminFetch('/api/admin/supplier-offers/status', { method: 'POST', body: { ids: [offerId], status: 'added' } })
       .catch(() => toast.warning('Варианты заведены, но у поставщика не отмечены «Добавлен» — отметьте вручную'))
   }
+  await putInGold(made[0]!.product.id)
 
   const ordered: string[] = []
   const notOrdered: string[] = []
@@ -850,6 +876,27 @@ async function createVariants(payload: CreatePayload) {
             <RefreshCw class="mr-2 h-4 w-4" />
             {{ writer.state === 'error' ? 'Повторить' : 'Написать заново' }}
           </Button>
+        </CardContent>
+      </Card>
+
+      <Card v-if="offer" class="mb-8" data-testid="gold-on-save">
+        <CardContent class="flex items-start gap-3 text-sm">
+          <Checkbox
+            id="gold-on-save"
+            :model-value="toGold"
+            class="mt-0.5"
+            data-testid="gold-on-save-check"
+            @update:model-value="toGold = $event === true"
+          />
+          <div class="space-y-1">
+            <Label for="gold-on-save" class="mb-0 flex items-center gap-1.5 font-medium">
+              <Star class="size-4 fill-amber-400 text-amber-500" />
+              В эталоны
+            </Label>
+            <p class="text-muted-foreground text-pretty">
+              После «Создать» описание и SEO-описание товара лягут в эталоны: Писатель и Описатель будут писать как этот текст.
+            </p>
+          </div>
         </CardContent>
       </Card>
 

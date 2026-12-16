@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipGoldBody, GOLD_BODY_CHARS, GOLD_FACTS_RULE, GOLD_HEADER, goldBlock, goldFromDraft, writerSystem } from '../../utils/aiGoldExamples'
+import { clipGoldBody, GOLD_BODY_CHARS, GOLD_FACTS_RULE, GOLD_HEADER, goldBlock, goldFromDraft, goldFromProduct, writerSystem } from '../../utils/aiGoldExamples'
 
 /*
  * «Золотые эталоны» (16.12.2026): владелец отмечает лучший черновик «В эталоны»,
@@ -62,5 +62,27 @@ describe('эталон из черновика', () => {
     const row = goldFromDraft({ id: 3, kind: 'category', name: 'Толокары', after: { meta_title: 'Толокары | Ухтышка', seo_text: '<h2>Т</h2>' }, queries: [] }, now)
     expect(row).toMatchObject({ entity_type: 'category', meta_title: 'Толокары | Ухтышка', meta_description: null, body_text: '<h2>Т</h2>' })
     expect(row.notes).toBe('Владелец отметил «В эталоны» 17 декабря 2026 г., черновик №3')
+  })
+})
+
+describe('эталон из сохранённого товара («В эталоны» у текста Описателя)', () => {
+  const now = new Date('2026-12-16T20:00:00Z')
+
+  it('то, с чем товар сохранён: описание и SEO-описание, которое показывает сайт', () => {
+    const row = goldFromProduct({ name: ' Робот-собака BG1544 ', description: ' <h2>Робот</h2><p>Текст с правкой владельца.</p> ', seo_description: 'SEO от Описателя', meta_description: null }, now)
+    expect(row).toEqual({
+      entity_type: 'product',
+      entity_name: 'Робот-собака BG1544',
+      meta_title: null,
+      meta_description: 'SEO от Описателя',
+      body_text: '<h2>Робот</h2><p>Текст с правкой владельца.</p>',
+      notes: 'Владелец отметил «В эталоны» 17 декабря 2026 г. при создании товара из поста поставщика',
+    })
+  })
+
+  it('ручное meta_description важнее seo_description — его и видит сайт; пустое — как нет', () => {
+    expect(goldFromProduct({ name: 'Р', description: '<p>т</p>', seo_description: 'SEO', meta_description: 'Ручное' }, now).meta_description).toBe('Ручное')
+    expect(goldFromProduct({ name: 'Р', description: '<p>т</p>', seo_description: 'SEO', meta_description: '  ' }, now).meta_description).toBe('SEO')
+    expect(goldFromProduct({ name: 'Р', description: '  ', seo_description: null, meta_description: null }, now)).toMatchObject({ body_text: null, meta_description: null })
   })
 })

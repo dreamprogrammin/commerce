@@ -10,6 +10,10 @@
  * всё убирается в finally. Проверяется делом: собранные и прочитанные посты,
  * подобранные запросы, текст новинке с высоким спросом, журнал и расход.
  *
+ * «В эталоны» (16.12.2026): у текста Описателя рядом с «Одобрить — на сайт» и
+ * «Не брать» — третья кнопка, «На сайт» с отметкой «В эталоны» (?gold=1).
+ * Само сохранение в эталоны проверяет check-admin-supplier-offers.mjs.
+ *
  *   SHOTS=<папка> node check-admin-buy-team.mjs --base=http://localhost:3142
  *   (сервер — с TELEGRAM_WEB=http://127.0.0.1:3199 и AI_STUB_URL=http://127.0.0.1:8788)
  */
@@ -413,6 +417,29 @@ async function main() {
     check(sp(await card.locator('[data-testid=buy-text-meta]').textContent()).startsWith('500 поисков в месяц по «пробная кукла ветеринар» · написан '), `почему выбран: ${sp(await card.locator('[data-testid=buy-text-meta]').textContent())}`)
     const href = await card.locator('[data-testid=buy-text-approve]').getAttribute('href')
     check(href === `/admin/products/new?offer=${ids.hot}&item=0`, `«Одобрить» — «На сайт» с текстом: ${href}`)
+    // «В эталоны» (16.12.2026): рядом с «Одобрить» и «Не брать» — «На сайт» с отметкой «В эталоны»
+    const goldLink = card.locator('[data-testid=buy-text-gold]')
+    const goldHref = await goldLink.count() ? await goldLink.getAttribute('href') : null
+    check(goldHref === `/admin/products/new?offer=${ids.hot}&item=0&gold=1`, `«В эталоны» — «На сайт» с отметкой «В эталоны»: ${goldHref}`)
+    const actions = (await card.locator('[data-testid=buy-text-approve], [data-testid=buy-text-skip], [data-testid=buy-text-gold]').allTextContents()).map(sp).join(' | ')
+    check(actions === 'Одобрить — на сайт | Не брать | В эталоны', `кнопки рядом: ${actions}`)
+    // Телефон: кнопки переносятся, страница вбок не прокручивается. Роботам — пустые сводки: здесь проверяется список
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
+    await phone.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
+    const pp = await phone.newPage()
+    await pp.goto(`${BASE}/admin/ai-drafts#buy-texts`, { waitUntil: 'load', timeout: 120000 })
+    const pCard = pp.locator('[data-testid=buy-text]')
+    await pCard.first().waitFor({ timeout: 30000 })
+    const pOverflow = await pp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    // Пробное нажатие: кнопка видна, на месте и не под нижней панелью — до неё можно долистать и нажать
+    const pGold = pCard.locator('[data-testid=buy-text-gold]')
+    const pReach = await pGold.click({ trial: true, timeout: 10000 }).then(() => true, () => false)
+    check(pOverflow <= 0 && pReach, `390 px: «В эталоны» нажимается, вбок не прокручивается (${pOverflow})`)
+    if (SHOTS && pReach) {
+      await pGold.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await pp.screenshot({ path: `${SHOTS}/buy-texts-390.png` })
+    }
+    await phone.close()
     if (SHOTS)
       await page.locator('[data-testid=buy-texts]').screenshot({ path: `${SHOTS}/buy-texts-1366.png` })
     await card.locator('[data-testid=buy-text-skip]').click()

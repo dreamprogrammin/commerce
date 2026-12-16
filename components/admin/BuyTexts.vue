@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { BuyText } from '@/utils/buyTeam'
-import { ExternalLink } from 'lucide-vue-next'
+import { ExternalLink, Star } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { adminFetch } from '@/utils/adminFetch'
 import { plural } from '@/utils/restockOrder'
@@ -13,6 +13,10 @@ import { plural } from '@/utils/restockOrder'
  * цену и остаток ставит владелец, товар появится на сайте, когда он сохранит
  * (форма отмечает пост «Добавил»). «Не брать» — пост в «Не брать», как на
  * «Товарах поставщиков».
+ *
+ * «В эталоны» (16.12.2026) — та же «На сайт», но с отметкой «В эталоны»
+ * (?gold=1): текст, с которым товар сохранят, ляжет в эталоны, и Писатель с
+ * Описателем будут подражать ему. Отметку можно снять в форме.
  */
 
 const CARD = 'rounded-[20px] bg-background shadow-sm'
@@ -60,7 +64,7 @@ onMounted(load)
         Тексты новинкам — от Описателя
       </h2>
       <p class="text-xs text-muted-foreground text-pretty">
-        Новинки поставщиков, которые часто ищут в Google: Описатель уже написал название и описание. «Одобрить» откроет «На сайт» с этим текстом — цену и остаток ставите там, товар появится на сайте, когда сохраните.
+        Новинки поставщиков, которые часто ищут в Google: Описатель уже написал название и описание. «Одобрить» откроет «На сайт» с этим текстом — цену и остаток ставите там, товар появится на сайте, когда сохраните. «В эталоны» — то же, и сохранённый текст станет эталоном: агенты будут писать как он.
       </p>
     </div>
     <p v-if="!pending.length" class="px-1 text-sm text-muted-foreground" data-testid="buy-texts-empty">
@@ -84,6 +88,12 @@ onMounted(load)
           </Button>
           <Button size="sm" variant="outline" :disabled="busy.has(t.offerId)" data-testid="buy-text-skip" @click="skip(t)">
             Не брать
+          </Button>
+          <Button size="sm" variant="outline" as-child>
+            <NuxtLink :to="{ path: '/admin/products/new', query: { offer: t.offerId, item: t.item, gold: 1 } }" title="Одобрить и положить в эталоны: откроется «На сайт», текст станет эталоном, когда сохраните товар" data-testid="buy-text-gold">
+              <Star class="size-4 fill-amber-400 text-amber-500" />
+              В эталоны
+            </NuxtLink>
           </Button>
           <a :href="t.postUrl" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
             Пост <ExternalLink class="size-3" />

@@ -4,7 +4,8 @@
  * (Few-Shot)… Роботы должны обучаться на лучших текстах».
  *
  * Кнопка «В эталоны» в «На одобрение» одобряет черновик и кладёт его текст в
- * `ai_gold_examples`. Перед каждым текстом Писатель (utils/aiAgentDrafts.ts) и
+ * `ai_gold_examples`. У текстов Описателя («Тексты новинкам») она открывает
+ * «На сайт» с отметкой «В эталоны»: в эталоны ложится то, с чем товар сохранён. Перед каждым текстом Писатель (utils/aiAgentDrafts.ts) и
  * Описатель (server/utils/contentWriter.ts) берут два случайных эталона того
  * же вида и получают их вторым блоком системного промпта — после правил.
  *
@@ -88,6 +89,11 @@ export function writerSystem(rules: string, gold: string) {
   ]
 }
 
+/** День отметки — как его видит владелец, по Алматы */
+function goldDay(now: Date): string {
+  return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Almaty' }).format(now)
+}
+
 /** Поля одобренного черновика → эталон. Ключи `after` — колонки страницы, как пишет Писатель */
 export function goldFromDraft(draft: {
   kind: 'product' | 'category'
@@ -104,7 +110,6 @@ export function goldFromDraft(draft: {
     }
     return null
   }
-  const day = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Almaty' }).format(now)
   const queries = draft.queries.slice(0, 3).map(q => `«${q.phrase}»`).join(', ')
   return {
     entity_type: draft.kind,
@@ -112,6 +117,30 @@ export function goldFromDraft(draft: {
     meta_title: field('meta_title', 'seo_title'),
     meta_description: field('meta_description', 'seo_description'),
     body_text: field('description', 'seo_text'),
-    notes: `Владелец отметил «В эталоны» ${day}, черновик №${draft.id}${queries ? `; писался под запросы ${queries}` : ''}`,
+    notes: `Владелец отметил «В эталоны» ${goldDay(now)}, черновик №${draft.id}${queries ? `; писался под запросы ${queries}` : ''}`,
+  }
+}
+
+/**
+ * Сохранённый товар → эталон (16.12.2026). «В эталоны» у текста Описателя
+ * открывает «На сайт» с отметкой; после «Создать» в эталоны ложится то, с чем
+ * товар сохранён, — текст Описателя вместе с правками владельца. SEO-описание —
+ * то, что показывает сайт: ручное meta_description, если оно есть, иначе
+ * seo_description (как shownColumn у Писателя).
+ */
+export function goldFromProduct(product: {
+  name: string
+  description: string | null
+  seo_description: string | null
+  meta_description: string | null
+}, now: Date): GoldExample & { notes: string } {
+  const text = (v: string | null) => v?.trim() || null
+  return {
+    entity_type: 'product',
+    entity_name: product.name.trim(),
+    meta_title: null,
+    meta_description: text(product.meta_description) ?? text(product.seo_description),
+    body_text: text(product.description),
+    notes: `Владелец отметил «В эталоны» ${goldDay(now)} при создании товара из поста поставщика`,
   }
 }
