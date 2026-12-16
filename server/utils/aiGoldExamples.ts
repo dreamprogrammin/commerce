@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { GoldExample, GoldKind } from '~/utils/aiGoldExamples'
-import { goldBlock, goldFromDraft } from '~/utils/aiGoldExamples'
+import { goldBlock, goldFromDraft, goldFromProduct } from '~/utils/aiGoldExamples'
 
 /**
  * «Золотые эталоны» (16.12.2026) — то, что ходит в базу: выборка для промпта,
  * счётчики для «На одобрение», запись эталона из одобренного черновика.
- * Блок для модели и сборка промпта — utils/aiGoldExamples.ts.
+ * Блок для модели и сборка промпта — utils/aiGoldExamples.ts. Эталон приходит
+ * двумя путями: одобренный черновик Писателя («На одобрение») и товар,
+ * созданный на «На сайт» с отметкой «В эталоны» (тексты Описателя).
  *
  * Превью `dev` смотрит в боевую базу, а миграция 20261216130000 доезжает
  * отдельно: до неё писатели пишут без эталонов, кнопки «В эталоны» нет.
@@ -85,6 +87,39 @@ export async function saveDraftGold(db: SupabaseClient, draftId: number, adminId
   const row = goldFromDraft({ id: Number(d.id), kind: d.page_kind, name, after: d.after ?? {}, queries }, now)
   const ins = await db.from('ai_gold_examples').insert({ ...row, source_draft_id: draftId, created_by: adminId })
   if (ins.error && ins.error.code !== '23505')
+    return { saved: false, error: ins.error.message }
+  return { saved: true, error: null }
+}
+
+/**
+ * Товар, созданный на «На сайт» с отметкой «В эталоны» (16.12.2026), → эталон.
+ * Зовётся после создания: товар уже сохранён, поэтому сбой здесь — ответ
+ * «создан, но не в эталонах», а не ошибка запроса. Тот же текст того же
+ * товара уже среди активных эталонов (повтор запроса) — второго нет.
+ */
+export async function saveProductGold(db: SupabaseClient, productId: string, adminId: string | null, now = new Date()): Promise<GoldSave> {
+  const { data, error } = await db.from('products')
+    .select('name, description, seo_description, meta_description')
+    .eq('id', productId)
+    .maybeSingle()
+  if (error)
+    return { saved: false, error: error.message }
+  if (!data)
+    return { saved: false, error: 'Товара нет' }
+  const row = goldFromProduct(data as { name: string, description: string | null, seo_description: string | null, meta_description: string | null }, now)
+  if (!row.body_text && !row.meta_description)
+    return { saved: false, error: 'У товара нет описания — класть в эталоны нечего' }
+  const same = await db.from('ai_gold_examples')
+    .select('body_text, meta_description')
+    .eq('entity_type', 'product')
+    .eq('entity_name', row.entity_name)
+    .eq('is_active', true)
+  if (same.error)
+    return { saved: false, error: same.error.message }
+  if (((same.data ?? []) as { body_text: string | null, meta_description: string | null }[]).some(r => r.body_text === row.body_text && r.meta_description === row.meta_description))
+    return { saved: true, error: null }
+  const ins = await db.from('ai_gold_examples').insert({ ...row, created_by: adminId })
+  if (ins.error)
     return { saved: false, error: ins.error.message }
   return { saved: true, error: null }
 }

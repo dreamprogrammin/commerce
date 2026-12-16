@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
-import { goldCounts, goldExamplesFor, goldNotInstalled, requireGold, saveDraftGold } from '../../server/utils/aiGoldExamples'
+import { goldCounts, goldExamplesFor, goldNotInstalled, requireGold, saveDraftGold, saveProductGold } from '../../server/utils/aiGoldExamples'
 import { GOLD_HEADER } from '../../utils/aiGoldExamples'
 
 /*
@@ -82,5 +82,36 @@ describe('после миграции', () => {
     const broken = fakeDb({ table: { ai_agent_drafts: { data: draft, error: null }, products: { data: null, error: null } }, insert: { error: { code: '23514', message: 'нарушено ограничение' } } })
     expect(await saveDraftGold(broken.db, 12, null)).toEqual({ saved: false, error: 'нарушено ограничение' })
     expect(broken.inserted[0]).toMatchObject({ entity_name: '/catalog/products/robot' })
+  })
+})
+
+describe('товар с «На сайт» с отметкой «В эталоны» → эталон', () => {
+  const product = { name: 'Робот-собака BG1544', description: '<p>Сохранённый текст</p>', seo_description: 'SEO', meta_description: null }
+
+  it('кладёт описание и SEO-описание сохранённого товара, кто отметил — тоже', async () => {
+    const ok = fakeDb({ table: { products: { data: product, error: null }, ai_gold_examples: { data: [], error: null } } })
+    expect(await saveProductGold(ok.db, 'p1', 'admin-1', new Date('2026-12-16T10:00:00Z'))).toEqual({ saved: true, error: null })
+    expect(ok.inserted).toHaveLength(1)
+    expect(ok.inserted[0]).toMatchObject({ entity_type: 'product', entity_name: 'Робот-собака BG1544', body_text: '<p>Сохранённый текст</p>', meta_description: 'SEO', meta_title: null, created_by: 'admin-1' })
+    expect(ok.inserted[0]).not.toHaveProperty('source_draft_id')
+  })
+
+  it('тот же текст того же товара уже в эталонах (повтор запроса) — второго нет', async () => {
+    const twice = fakeDb({ table: { products: { data: product, error: null }, ai_gold_examples: { data: [{ body_text: '<p>Сохранённый текст</p>', meta_description: 'SEO' }], error: null } } })
+    expect(await saveProductGold(twice.db, 'p1', null)).toEqual({ saved: true, error: null })
+    expect(twice.inserted).toHaveLength(0)
+    // Текст другой (переписали и снова отметили) — новый эталон
+    const changed = fakeDb({ table: { products: { data: product, error: null }, ai_gold_examples: { data: [{ body_text: '<p>Старый текст</p>', meta_description: 'SEO' }], error: null } } })
+    expect(await saveProductGold(changed.db, 'p1', null)).toEqual({ saved: true, error: null })
+    expect(changed.inserted).toHaveLength(1)
+  })
+
+  it('товара нет, текста нет, база не приняла — «не легло» с причиной, без вставки пустого', async () => {
+    expect(await saveProductGold(fakeDb({ table: { products: { data: null, error: null } } }).db, 'p1', null)).toEqual({ saved: false, error: 'Товара нет' })
+    const empty = fakeDb({ table: { products: { data: { ...product, description: ' ', seo_description: null }, error: null } } })
+    expect(await saveProductGold(empty.db, 'p1', null)).toEqual({ saved: false, error: 'У товара нет описания — класть в эталоны нечего' })
+    expect(empty.inserted).toHaveLength(0)
+    const broken = fakeDb({ table: { products: { data: product, error: null }, ai_gold_examples: { data: [], error: null } }, insert: { error: { code: '23514', message: 'нарушено ограничение' } } })
+    expect(await saveProductGold(broken.db, 'p1', null)).toEqual({ saved: false, error: 'нарушено ограничение' })
   })
 })

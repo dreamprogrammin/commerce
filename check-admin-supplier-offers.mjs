@@ -85,6 +85,10 @@
  *     товара в одной группе вариаций с вариантом в названии, артикуле,
  *     color_name и «Цвете», каждый в заказе своим количеством и скрыт до
  *     приёмки, уведомление одно; повтор — «уже есть», новых нет.
+ * 19) «В эталоны» (16.12.2026): в форме «На сайт» — отметка «В эталоны»; из
+ *     «На сайт» она снята, из списка Описателя (?gold=1) — стоит. Отмечено —
+ *     после «Создать» описание и SEO-описание сохранённого товара ложатся в
+ *     эталоны (у вариантов — один раз, текст группы).
  *
  * Данные заводит сам — администратор, покупатель, два поставщика с каналами,
  * вход подделки Telegram, ключ ИИ для заглушки, раздел и бренд для «Текстов
@@ -586,6 +590,9 @@ DELETE FROM public.suppliers WHERE name IN ('${SUPPLIER_OPEN}', '${SUPPLIER_CLOS
     psql(`DELETE FROM public.ai_buyer_words WHERE kind ~ '^похожие игрушки [0-9]+$';`)
   if (started && psql(`SELECT to_regclass('public.ai_knowledge_phrases') IS NOT NULL;`) === 't')
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;`)
+  // Эталоны (16.12.2026): до старта их не было — все строки стража
+  if (started && psql(`SELECT to_regclass('public.ai_gold_examples') IS NOT NULL;`) === 't')
+    psql(`DELETE FROM public.ai_gold_examples;`)
   if (started)
     psql(`DELETE FROM vault.secrets WHERE name LIKE 'telegram\\_%' OR name LIKE 'ai\\_key\\_%'; DELETE FROM public.telegram_account;`)
 }
@@ -685,6 +692,10 @@ try {
     throw new Error('На локальной базе уже есть знания «Прокачать ИИ» — страж их не трогает')
   if (psql(`SELECT to_regproc('public.market_demand_request_offers') IS NOT NULL;`) === 't' && psql(`SELECT count(*) FROM public.market_demand_runs WHERE kind = 'offers';`) !== '0')
     throw new Error('На локальной базе уже есть проверки фраз товаров — страж их не трогает')
+  if (psql(`SELECT to_regclass('public.ai_gold_examples') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет миграции 20261216130000_ai_gold_examples')
+  if (psql(`SELECT count(*) FROM public.ai_gold_examples;`) !== '0')
+    throw new Error('На локальной базе уже есть эталоны — страж их не трогает')
   started = true
   await cleanup()
   const adminId = await createUser(emails.admin)
@@ -1875,6 +1886,14 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   await orderQty.fill('5')
   await sleep(300)
   check(openWhenZero && await stockInput.isDisabled() && await stockInput.inputValue() === '0', `«В заказ» 0 — остаток открыт (${openWhenZero}); снова 5 — вписанные 6 обнулены: «${await stockInput.inputValue()}»`)
+  // «В эталоны» (16.12.2026): из «На сайт» отметка видна и снята; поставил — после «Создать» текст ляжет в эталоны
+  const goldBox = page.locator('[data-testid=gold-on-save-check]')
+  const goldShown = await appeared(goldBox, 10000)
+  check(goldShown && await goldBox.getAttribute('aria-checked') === 'false' && (await textOf(page.locator('[data-testid=gold-on-save]'))).includes('лягут в эталоны'), `«В эталоны» в форме — видна и снята: ${goldShown ? await goldBox.getAttribute('aria-checked') : 'отметки нет'}`)
+  await clickIf(goldBox)
+  check(goldShown && await goldBox.getAttribute('aria-checked') === 'true', 'отметка «В эталоны» ставится')
+  if (SHOTS && goldShown)
+    await page.locator('[data-testid=gold-on-save]').screenshot({ path: `${SHOTS}/gold-on-save-1366.png` })
   await page.locator('#price').fill('1990')
   await page.getByRole('button', { name: 'Создать товар' }).click()
   await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
@@ -1888,6 +1907,18 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   // С 26.11.2026 созданный из «На сайт» ложится в формирующийся заказ своему поставщику и скрыт до приёмки («Поставки»)
   const drafted = JSON.parse(psql(`SELECT json_build_object('active', p.is_active, 'stock', p.stock_quantity, 'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) FROM public.products p WHERE p.sku = 'PO-1013' AND p.name = :'n';`, { n: t13.name }))
   check(drafted.active === false && drafted.qty === 5 && drafted.stock === 0, `товар — в формирующемся заказе поставщику (${drafted.qty} шт.), скрыт с сайта до приёмки, остаток ${drafted.stock} — придёт с приёмкой`)
+  // В эталонах — то, с чем товар сохранён: описание, SEO-описание (meta_description нет — seo_description), кто отметил
+  const gold13 = psql(`SELECT count(*) || '|' || coalesce(string_agg(entity_type || '|' || entity_name || '|' || (body_text = :'d')::text || '|' || (meta_description = :'s')::text || '|' || (meta_title IS NULL)::text || '|' || (source_draft_id IS NULL)::text || '|' || coalesce(created_by::text, '-') || '|' || is_active::text || '|' || (notes LIKE 'Владелец отметил «В эталоны» % при создании товара из поста поставщика')::text, ';'), '') FROM public.ai_gold_examples;`, { d: t13.description, s: t13.seo_description })
+  check(gold13 === `1|product|${t13.name}|true|true|true|true|${adminId}|true|true`, `«В эталоны» — текст сохранённого товара в эталонах: ${gold13}`)
+  check(await appeared(toastWith(page, 'Текст товара — в эталонах'), 10000), 'после «Создать» — «Текст товара — в эталонах»')
+  // Из списка Описателя «В эталоны» открывает «На сайт» с ?gold=1 — отметка уже стоит; на телефоне без прокрутки вбок
+  const goldForm = await newPage({ width: 390, height: 844 }, `/admin/products/new?offer=${offerIdOf(1013)}&item=0&gold=1`, false)
+  const preBox = goldForm.locator('[data-testid=gold-on-save-check]')
+  const preShown = await appeared(preBox)
+  check(preShown && await preBox.getAttribute('aria-checked') === 'true' && await noScroll(goldForm), `?gold=1 — «В эталоны» уже отмечено, 390 px без прокрутки вбок: ${preShown ? await preBox.getAttribute('aria-checked') : 'отметки нет'}`)
+  if (SHOTS && preShown)
+    await goldForm.locator('[data-testid=gold-on-save]').screenshot({ path: `${SHOTS}/gold-on-save-390.png` })
+  await goldForm.context().close()
 
   // Варианты в посте (1.12.2026). Владелец: «поставщики не упариваются с вариантами — выкладывают один пост,
   // и в нём может быть несколько вариантов или цветов». ИИ выписывает их списком, «На сайт» заводит по товару на вариант
@@ -1982,6 +2013,8 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
   check((await page.locator('#description').inputValue()).includes('в трёх видах') && psql(`SELECT task || ':' || status FROM public.ai_agent_log WHERE task = 'buy_group';`) === 'buy_group:done', 'текст на группу — в описании, расход — в журнале закупа')
   if (SHOTS)
     await variantsCard.screenshot({ path: `${SHOTS}/variants-card-1366.png` })
+  // Варианты «В эталоны» — один эталон на группу
+  await clickIf(page.locator('[data-testid=gold-on-save-check]'))
   await page.locator('#price').fill('2490')
   await page.getByRole('button', { name: 'Завести 3 варианта' }).click()
   await page.waitForURL(u => u.pathname === '/admin/products', { timeout: 60000 })
@@ -1991,6 +2024,8 @@ INSERT INTO public.ai_knowledge_rules (kind, text) VALUES ('rule', 'Провер
     'qty', (SELECT i.quantity FROM public.supplier_order_items i JOIN public.supplier_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status = 'draft' AND o.supplier_id = p.supplier_id)) ORDER BY p.created_at), '[]') FROM public.products p WHERE p.sku LIKE 'PO-1025-%';`))
   check(JSON.stringify(v25.map(p => p.name)) === JSON.stringify(['Игрушка PO-1025, красный', 'Игрушка PO-1025, жёлтый', 'Игрушка PO-1025, тигр']) && JSON.stringify(v25.map(p => p.sku)) === JSON.stringify(['PO-1025-красный', 'PO-1025-жёлтый', 'PO-1025-тигр']), `по товару на вариант — вариант в названии и артикуле: ${v25.map(p => `${p.name} (${p.sku})`).join('; ')}`)
   const groups25 = [...new Set(v25.map(p => p.group))]
+  const gold25 = psql(`SELECT count(*) || '|' || coalesce(string_agg(entity_name || '|' || (body_text LIKE '%в трёх видах%')::text, ';'), '') FROM public.ai_gold_examples WHERE entity_name LIKE 'Игрушка PO-1025%';`)
+  check(gold25 === '1|Игрушка PO-1025, красный|true', `варианты — в эталонах один раз, с текстом группы: ${gold25}`)
   check(groups25.length === 1 && Boolean(groups25[0]) && new Set(v25.map(p => p.slug)).size === 3, `одна группа вариаций, адреса разные: группа ${groups25.join(', ')}`)
   // Цвет сайта — как записан в его списке: на бою «Жёлтый», в локальной базе из миграции «Желтый» (12.12.2026)
   check(JSON.stringify(v25.map(p => p.colorName)) === '["Красный","Жёлтый","Тигр"]' && JSON.stringify(v25.map(p => p.color?.replace(/ё/g, 'е') ?? null)) === '["Красный","Желтый",null]', `вариант — в color_name, цвет — в «Цвете» сайта, у тигра «Цвета» нет: ${v25.map(p => `${p.colorName}/${p.color}`).join(', ')}`)
