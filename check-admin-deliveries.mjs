@@ -39,6 +39,9 @@
  *     не пришедшая в свой день, ночным переносом переезжает на сегодня —
  *     «перенесена 2 раза · сначала ждали …»; ручная дата — новый план; база
  *     без переносов — предупреждение, остальное работает;
+ * 10) (16.12.2026) роботы не просыпаются: обход идёт с любой страницы
+ *     админки, а здесь проверяются поставки — журнал агента и спрос товаров
+ *     после прогона как до него;
  *  без ошибок консоли.
  *
  * Данные заводит сам — поставщик с каналом и двумя постами, товар с остатком
@@ -163,6 +166,9 @@ const stamp = Date.now()
 const emails = { admin: `deliveries-admin-${stamp}@example.test`, buyer: `deliveries-buyer-${stamp}@example.test` }
 const users = []
 let d = null
+// Строки, которые оставляют роботы (16.12.2026): журнал агента и спрос товаров
+const robotRows = () => psql(`SELECT (SELECT count(*) FROM public.ai_agent_log) || ' журнал, ' || (SELECT count(*) FROM public.product_search_volume) || ' спрос'`)
+let robotsBefore = null
 let hidden = false
 
 const ITEM = (name, sku, price) => JSON.stringify([{ name, article: sku, brand: null, price_text: price, price_image: null, price_note: null, age: null, confidence: 'high', doubt: null }])
@@ -245,6 +251,7 @@ try {
   const buyerId = await createUser(emails.buyer)
   users.push(adminId, buyerId)
   d = setup(adminId)
+  robotsBefore = robotRows()
   const adminToken = await tokenFor(emails.admin)
   const buyerToken = await tokenFor(emails.buyer)
   const oldStock = d.saved.stock_quantity
@@ -276,6 +283,9 @@ try {
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })
     // Окно подписки на Telegram (app.vue) перекрывает кнопки — как будто в нём уже нажали «Не сейчас»
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    // Обход роботов идёт с любой страницы админки (с 9.12.2026): здесь проверяются поставки, а роботы —
+    // в check-admin-robots и check-admin-buy-team. Сводки им пустые, и обход не начинается (16.12.2026)
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     // Поисковики — заглушкой: считаем, о каких адресах им сказали
     await ctx.route('**/api/seo/notify-indexing', async (r) => {
       seo.push(JSON.parse(r.request().postData() || '{}').urls ?? [])
@@ -708,6 +718,9 @@ try {
   await page.waitForTimeout(2000)
   const editSeo = seo.slice(seoEdit)
   check(editSeo.length === 1, `правка товара — поисковикам один запрос: ${editSeo.length} ${JSON.stringify(editSeo)}`)
+
+  const robotsAfter = robotRows()
+  check(robotsAfter === robotsBefore, `роботы не просыпались: журнал агента и спрос товаров как до прогона${robotsAfter === robotsBefore ? '' : ` — было ${robotsBefore}, стало ${robotsAfter}`}`)
 
   check(!errors.length, `без ошибок консоли${errors.length ? ` — ${errors[0].slice(0, 160)}` : ''}`)
   check(!failed.length, `без ответов с ошибкой${failed.length ? ` — ${failed[0]}` : ''}`)
