@@ -12,6 +12,13 @@
  * из кода (`utils/seoTitle.ts`: часть названия до « — » не длиннее 60 знаков);
  * формат HTML и иконки — как в уже заполненных текстах. Меняются условия
  * доставки или правила — править здесь; пояснения для людей — docs/PROMPTS_TEXTS.md.
+ *
+ * Список иконок — только имена, которые есть в наборе fluent-emoji-flat: другое
+ * имя сайт рисует пустым местом. 16 декабря 2026 в списке нашлись пять таких
+ * (doll, bulldozer, superhero, mermaid, direct-hit) — Писатель брал их отсюда, и
+ * тексты, одобренные в «На одобрение», легли на сайт с пустыми иконками: его
+ * черновики идут в базу мимо проверки иконок в сторах админки. Тест сверяет
+ * список с установленным набором (tests/constants/adminPrompts.test.ts).
  */
 
 import { akRulesBlock } from '~/utils/aiKnowledge'
@@ -61,7 +68,7 @@ SEO-СТАНДАРТ — текст для Google и для ответов ИИ 
   <li data-icon="fluent-emoji-flat:ИКОНКА">Пункт</li>
 </ul>
 Только теги h2, h3, p, ul, li. Без <br>, <strong>, ссылок, стилей и классов.
-Иконки — только из этого списка, по смыслу: racing-car, teddy-bear, doll, baby, child, puzzle-piece, brain, rocket, robot, house, sparkles, star, wrapped-gift, trophy, light-bulb, check-mark-button, delivery-truck, artist-palette, musical-notes, building-construction, bulldozer, superhero, princess, mermaid, rainbow, gem-stone, battery, speaking-head, direct-hit, party-popper.`
+Иконки — только из этого списка, по смыслу: racing-car, teddy-bear, baby, child, puzzle-piece, brain, rocket, robot, house, sparkles, star, wrapped-gift, trophy, light-bulb, check-mark-button, delivery-truck, artist-palette, musical-notes, building-construction, person-superhero, princess, woman-merpeople, rainbow, gem-stone, battery, speaking-head, bullseye, party-popper.`
 
 /** Ответ в чате — по подписям полей формы */
 const ANSWER_BY_FIELDS = 'Отвечай строго по полям из задания — каждое поле с новой строки: «Имя поля:», дальше значение. Без пояснений до и после.'

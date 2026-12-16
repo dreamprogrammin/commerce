@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { buildAdminPrompt, PROMPT_SHOP_RULES } from '@/constants/adminPrompts'
 
@@ -71,5 +72,27 @@ describe('buildAdminPrompt', () => {
   it('задания: первое предложение — готовый ответ (товар — что это, возраст, что делает ребёнок; раздел — что это и для какого возраста)', () => {
     expect(buildAdminPrompt('product')).toContain('2) <p> 700–1 100 знаков: первое предложение — готовый ответ')
     expect(buildAdminPrompt('category')).toContain('<p> 300–500 знаков: первое предложение — готовый ответ')
+  })
+})
+
+/*
+ * Иконки из списка в промпте сайт рисует набором fluent-emoji-flat из
+ * node_modules. Имени, которого в наборе нет, на странице нет: пустое место
+ * 20–24 px перед заголовком или пунктом. Так было с пятью именами из 30 —
+ * doll, bulldozer, superhero, mermaid, direct-hit: Писатель брал их из этого
+ * списка, и 7–9 декабря 2026 они легли в тексты 15 разделов и товара.
+ */
+describe('список иконок в промпте', () => {
+  const fluent = createRequire(import.meta.url)('@iconify-json/fluent-emoji-flat/icons.json') as { icons: Record<string, unknown>, aliases?: Record<string, unknown> }
+  const known = new Set([...Object.keys(fluent.icons), ...Object.keys(fluent.aliases ?? {})])
+  const listed = PROMPT_SHOP_RULES.match(/Иконки — только из этого списка, по смыслу: ([^.]+)\./)?.[1].split(',').map(name => name.trim()) ?? []
+
+  it('каждая иконка из списка есть в наборе сайта (16.12.2026: пять рисовались пустым местом)', () => {
+    expect(listed.length).toBeGreaterThan(20)
+    expect(listed.filter(name => !known.has(name))).toEqual([])
+  })
+
+  it('без повторов', () => {
+    expect(listed.length).toBe(new Set(listed).size)
   })
 })
