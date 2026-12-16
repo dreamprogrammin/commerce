@@ -122,6 +122,11 @@ describe('запрос к модели', () => {
     expect(system).toContain('1. L.O.L. Surprise!')
   })
 
+  it('правила SEO-стандарта (16.12.2026) — у Описателя и в «На сайт», и в форме', () => {
+    expect(productSystem(categories, brands, [], 'offer')).toContain('SEO-СТАНДАРТ')
+    expect(productSystem(categories, brands, [], 'form')).toContain('SEO-СТАНДАРТ')
+  })
+
   it('«Прокачать ИИ» (3.12.2026): правила владельца — в системном промпте, до данных; нет правил — нет и блока', () => {
     const system = productSystem(categories, brands, ['Пиши «толокар», а не «каталка»'])
     expect(system).toContain('ПРАВИЛА ВЛАДЕЛЬЦА МАГАЗИНА (выполняй их; если правило спорит с правдой о товаре — правда важнее):\n- Пиши «толокар», а не «каталка»')

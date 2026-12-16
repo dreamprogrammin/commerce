@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAdminPrompt } from '@/constants/adminPrompts'
+import { buildAdminPrompt, PROMPT_SHOP_RULES } from '@/constants/adminPrompts'
 
 /*
  * Промпт из кнопки в форме: правила магазина, ДАННЫЕ с тем, что уже есть в
@@ -47,5 +47,29 @@ describe('buildAdminPrompt', () => {
     const brand = buildAdminPrompt('brand', { name: 'CaDA' })
     for (const field of ['Заголовок страницы (title):', 'Заголовок на странице (H1):', 'SEO описание:', 'Описание:'])
       expect(brand).toContain(field)
+  })
+
+  it('правила SEO-стандарта (16.12.2026): факты в начало, без воды, возраст и безопасность, эмоция через игру, слова темы — у всех трёх видов', () => {
+    for (const kind of ['product', 'category', 'brand'] as const) {
+      const text = buildAdminPrompt(kind)
+      expect(text).toContain('SEO-СТАНДАРТ')
+      expect(text).toContain('Факты — в начало')
+      expect(text).toContain('Без воды')
+      expect(text).toContain('Возраст и безопасность')
+      expect(text).toContain('Эмоция — через игру')
+      expect(text).toContain('Слова темы')
+    }
+  })
+
+  it('стандарт SEO не разрешает выдумывать: он ниже главного правила, «безопасный» и «экологичный» — только с фактом из ДАННЫХ', () => {
+    expect(PROMPT_SHOP_RULES.indexOf('ГЛАВНОЕ ПРАВИЛО')).toBeLessThan(PROMPT_SHOP_RULES.indexOf('SEO-СТАНДАРТ'))
+    expect(PROMPT_SHOP_RULES.indexOf('SEO-СТАНДАРТ')).toBeLessThan(PROMPT_SHOP_RULES.indexOf('ЗАПРЕЩЕНО:'))
+    expect(PROMPT_SHOP_RULES).toContain('«безопасный», «экологичный», «гипоаллергенный», «нетоксичный» без факта в ДАННЫХ не пиши')
+    expect(PROMPT_SHOP_RULES).toContain('если возраст есть в ДАННЫХ')
+  })
+
+  it('задания: первое предложение — готовый ответ (товар — что это, возраст, что делает ребёнок; раздел — что это и для какого возраста)', () => {
+    expect(buildAdminPrompt('product')).toContain('2) <p> 700–1 100 знаков: первое предложение — готовый ответ')
+    expect(buildAdminPrompt('category')).toContain('<p> 300–500 знаков: первое предложение — готовый ответ')
   })
 })
