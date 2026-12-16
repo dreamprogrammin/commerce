@@ -4586,6 +4586,7 @@ export interface Database {
         }[]
       }
       market_demand_collect: { Args: never, Returns: number }
+      market_demand_collect_late: { Args: never, Returns: number }
       market_demand_core: { Args: { p_keyword: string }, Returns: string }
       market_demand_covered: { Args: { p_core: string }, Returns: boolean }
       market_demand_credentials_delete: { Args: never, Returns: undefined }
