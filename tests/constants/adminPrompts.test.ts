@@ -85,7 +85,7 @@ describe('buildAdminPrompt', () => {
 describe('список иконок в промпте', () => {
   const fluent = createRequire(import.meta.url)('@iconify-json/fluent-emoji-flat/icons.json') as { icons: Record<string, unknown>, aliases?: Record<string, unknown> }
   const known = new Set([...Object.keys(fluent.icons), ...Object.keys(fluent.aliases ?? {})])
-  const listed = PROMPT_SHOP_RULES.match(/Иконки — только из этого списка, по смыслу: ([^.]+)\./)?.[1].split(',').map(name => name.trim()) ?? []
+  const listed = PROMPT_SHOP_RULES.match(/Иконки — только из этого списка, по смыслу: ([^.]+)\./)?.[1]?.split(',').map(name => name.trim()) ?? []
 
   it('каждая иконка из списка есть в наборе сайта (16.12.2026: пять рисовались пустым местом)', () => {
     expect(listed.length).toBeGreaterThan(20)
@@ -94,5 +94,30 @@ describe('список иконок в промпте', () => {
 
   it('без повторов', () => {
     expect(listed.length).toBe(new Set(listed).size)
+  })
+
+  it('транспорт (16.12.2026): у железной дороги была иконка гоночной машины — поезда в списке не было', () => {
+    expect(listed).toEqual(expect.arrayContaining(['locomotive', 'railway-car', 'automobile', 'police-car', 'fire-engine', 'articulated-lorry', 'tractor', 'airplane', 'helicopter', 'kick-scooter']))
+  })
+})
+
+/*
+ * 16.12.2026 Описатель написал про железную дорогу: «Длина пути больше 6 метров,
+ * поэтому детскую железную дорогу можно разложить на полу целой комнаты». 6 м
+ * рельсов — круг около 1,9 м: вывод из числа стал обещанием, которого в ДАННЫХ
+ * нет. Главное правило такое запрещает, но модель проскочила — теперь это
+ * сказано прямо, с примерами.
+ */
+describe('число — без выводов', () => {
+  it('правило у всех трёх видов', () => {
+    for (const kind of ['product', 'category', 'brand'] as const)
+      expect(buildAdminPrompt(kind)).toContain('Число — без выводов')
+  })
+
+  it('с примерами обещаний и в пределах главного правила', () => {
+    expect(PROMPT_SHOP_RULES).toContain('«разложить на всю комнату»')
+    expect(PROMPT_SHOP_RULES).toContain('Вывод из числа — только если он сам есть в ДАННЫХ')
+    expect(PROMPT_SHOP_RULES.indexOf('SEO-СТАНДАРТ')).toBeLessThan(PROMPT_SHOP_RULES.indexOf('Число — без выводов'))
+    expect(PROMPT_SHOP_RULES.indexOf('Число — без выводов')).toBeLessThan(PROMPT_SHOP_RULES.indexOf('ЗАПРЕЩЕНО:'))
   })
 })
