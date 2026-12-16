@@ -10,6 +10,12 @@
  * черновик и кладёт текст в эталоны; следующий черновик получает эталон вторым
  * блоком системного промпта (первый, с правилами, — по-прежнему в кеше).
  *
+ * Иконки (16.12.2026): черновик одобряется функцией базы, мимо проверки иконок
+ * в сторах админки, и 7–9.12 на сайт легли тексты с именами, которых нет в
+ * наборе (пустое место вместо иконки). Подставная модель отвечает разделу
+ * пунктом с прежним `direct-hit` — в черновике и на странице должен быть
+ * `bullseye` (триггер из миграции 20261216140000_icon_names_fix).
+ *
  * Запросы Search Console страж кладёт в базу сам (как после «Обновить»),
  * модель — подставная Anthropic (127.0.0.1:8788). Разделы, бренд и товары —
  * пробные, со своими слагами; всё убирается в finally.
@@ -146,7 +152,7 @@ const aiStub = http.createServer(async (req, res) => {
     return send(500, { type: 'error', error: { type: 'api_error', message: 'Internal server error' } })
   const reply = product
     ? { description: `<h2 data-icon="fluent-emoji-flat:racing-car">${name} — новый текст</h2><p>Агент переписал описание.</p><script>alert(1)</script>`, seo_description: name.endsWith('Б') ? 'Коротко' : `${name}: толокар для детей от года — купить в Ухтышке с доставкой по Алматы и Казахстану, самовывоз бесплатно` }
-    : { seo_title: `Толокары для детей в Алматы | Ухтышка`, seo_text: `<h2 data-icon="fluent-emoji-flat:racing-car">Толокары — новый текст</h2><p>Текст раздела.</p>` }
+    : { seo_title: `Толокары для детей в Алматы | Ухтышка`, seo_text: `<h2 data-icon="fluent-emoji-flat:racing-car">Толокары — новый текст</h2><p>Текст раздела.</p><ul><li data-icon="fluent-emoji-flat:direct-hit">Как выбрать толокар</li></ul>` }
   send(200, { id: `msg_${ai.calls.length}`, type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify(reply) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 4000, output_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } })
 })
 
@@ -293,6 +299,8 @@ async function main() {
       'product|Толокар проба Г|description,seo_description|pending|0.0180',
     ].join(' || '), `черновики — в поля, которые сайт показывает (ручные meta — туда же), цена: ${draftRows.join(' || ')}`)
     check(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE after ->> 'description' LIKE '%<script%';`) === '0', 'разметка модели почищена — <script> не прошёл')
+    const draftIcon = psql(`SELECT (after ->> 'seo_text' LIKE '%data-icon="fluent-emoji-flat:bullseye">Как выбрать толокар%')::text || '|' || (after::text LIKE '%direct-hit%')::text FROM public.ai_agent_drafts WHERE category_id = :'c';`, { c: ids.child })
+    check(draftIcon === 'true|false', `иконка, которой нет в наборе (direct-hit), в черновике уже исправлена на bullseye: ${draftIcon}`)
     check(psql(`SELECT count(*) || '|' || sum(cost_usd) FROM public.ai_agent_log WHERE task = 'draft' AND status = 'done';`) === '5|0.0900' && psql(`SELECT input_tokens || '|' || output_tokens FROM public.ai_usage_daily;`) === '20000|5000', 'журнал агента — 5 записей, $0,09; расход — в общий счётчик ИИ')
     const limit = await api('/api/admin/ai-agent/run', adminToken, {})
     check(limit.json?.off === 'limit' && ai.calls.length === 5, `шестой за день — нет: ${limit.text}`)
@@ -341,6 +349,7 @@ async function main() {
     await toastTitle(/^Одобрено 2 черновика$/).waitFor({ timeout: 15000 })
     check(psql(`SELECT (seo_text LIKE '%Толокары — новый текст%') || '|' || meta_title FROM public.categories WHERE id = :'c';`, { c: ids.child }) === 'true|Толокары для детей в Алматы | Ухтышка', 'раздел — текст и заголовок (в ручное поле meta_title, его показывает сайт)')
     check(psql(`SELECT meta_description || '|' || seo_description FROM public.products WHERE id = :'p';`, { p: ids.products.b }) === 'Коротко|Старое SEO', 'у товара с ручным meta — новое SEO туда, seo_description не тронут')
+    check(psql(`SELECT (seo_text LIKE '%fluent-emoji-flat:bullseye%')::text || '|' || (seo_text LIKE '%direct-hit%')::text FROM public.categories WHERE id = :'c';`, { c: ids.child }) === 'true|false', 'на странице раздела после одобрения — существующая иконка (bullseye), не direct-hit')
     await page.locator('[data-testid=ad-empty]').waitFor({ timeout: 10000 })
     await page.locator('[data-testid=ad-recent-toggle]').click()
     const recent = await page.locator('[data-testid=ad-recent-item]').evaluateAll(els => els.map(e => [...e.children].map(c => c.textContent.replace(/\s+/g, ' ').trim()).join(' — ')))
