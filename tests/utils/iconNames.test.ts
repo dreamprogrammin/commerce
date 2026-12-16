@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractIconNames, FALLBACK_ICON, fixIconNames, ICON_NAME_FIXES } from '@/utils/iconNames'
 
@@ -71,5 +73,24 @@ describe('fixIconNames', () => {
       expect(has(to.replace('fluent-emoji-flat:', '')), to).toBe(true)
     for (const from of Object.keys(ICON_NAME_FIXES))
       expect(has(from.replace('fluent-emoji-flat:', '')), `${from} должно быть битым`).toBe(false)
+  })
+})
+
+/*
+ * Черновики Писателя ложатся на страницу функцией базы, мимо сторов админки, —
+ * их чинит триггер с той же заменой (миграция 20261216140000_icon_names_fix,
+ * 16.12.2026). Пары там переписаны руками, и разъехаться со справочником им
+ * нельзя: тогда сайт и база чинили бы по-разному.
+ *
+ * Добавили пару в ICON_NAME_FIXES — добавьте её и в базу: новой миграцией
+ * `CREATE OR REPLACE FUNCTION public.fix_icon_names`, и переведите тест на неё.
+ */
+describe('замена в базе (fix_icon_names)', () => {
+  it('те же пары, что справочник', () => {
+    const sql = readFileSync(resolve(__dirname, '../../supabase/migrations/20261216140000_icon_names_fix.sql'), 'utf8')
+    const values = /FOR v_pair IN SELECT \* FROM \(VALUES([\s\S]*?)\) AS t\(bad, good\)/.exec(sql)?.[1] ?? ''
+    const pairs = Object.fromEntries([...values.matchAll(/\('([a-z0-9-]+)', '([a-z0-9-]+)'\)/g)].map(m => [`fluent-emoji-flat:${m[1]}`, `fluent-emoji-flat:${m[2]}`]))
+    expect(Object.keys(pairs).length).toBeGreaterThan(0)
+    expect(pairs).toEqual(ICON_NAME_FIXES)
   })
 })

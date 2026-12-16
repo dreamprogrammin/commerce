@@ -4218,6 +4218,8 @@ export interface Database {
         }
       }
       expire_bonuses: { Args: never, Returns: string }
+      fix_icon_names: { Args: { p_html: string }, Returns: string }
+      fix_icon_names_jsonb: { Args: { p_fields: Json }, Returns: Json }
       generate_brand_questions: {
         Args: { p_brand_id: string, p_skip_ai?: boolean }
         Returns: Json
