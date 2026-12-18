@@ -535,6 +535,8 @@ const ringSegments = computed(() => {
                   </template>
                 </li>
               </ol>
+              <!-- Выводы «Совета» (18.12.2026) -->
+              <AdminCouncilTodo />
             </section>
             <!-- Поставщики -->
             <section class="order-4 flex flex-col gap-4 p-5 xl:order-none" :class="CARD" data-testid="supplier-card">

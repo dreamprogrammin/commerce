@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { CouncilLogRow, CouncilMeeting, CouncilMessage, CouncilPage, CouncilRaw, CouncilStatus } from '~/utils/council'
-import { councilPeriod, councilReports } from '~/utils/council'
+import type { CouncilConclusion, CouncilLogRow, CouncilMeeting, CouncilMessage, CouncilPage, CouncilRaw, CouncilStatus } from '~/utils/council'
+import { COUNCIL_BUDGET_USD, councilPeriod, councilReports } from '~/utils/council'
 
 /**
  * «Совет» агентов, шаг 1 (18.12.2026): сбор докладов и протокол. Цифры —
@@ -29,6 +29,38 @@ function toMeeting(r: any): CouncilMeeting {
     finishedAt: r.finished_at,
     summary: r.summary,
     costUsd: Number(r.cost_usd),
+    // До миграции шага 2 колонок нет — совет как только что собранный
+    round: Number(r.round ?? 0),
+    turns: Number(r.turns ?? 0),
+    queue: Array.isArray(r.queue) ? r.queue : [],
+    concluding: r.concluding === true,
+    lastTurnAt: r.last_turn_at ?? null,
+  }
+}
+
+function toMessage(r: any): CouncilMessage {
+  return {
+    id: Number(r.id),
+    at: r.at,
+    speaker: r.speaker,
+    kind: r.kind,
+    body: r.body,
+    facts: Array.isArray(r.facts) ? r.facts : [],
+    addressee: r.addressee ?? null,
+    refs: Array.isArray(r.refs) ? r.refs : [],
+  }
+}
+
+function toConclusion(r: any): CouncilConclusion {
+  return {
+    id: Number(r.id),
+    meetingId: Number(r.meeting_id),
+    createdAt: r.created_at,
+    kind: r.kind,
+    text: r.text,
+    why: r.why,
+    refs: Array.isArray(r.refs) ? r.refs : [],
+    status: r.status,
   }
 }
 
@@ -166,7 +198,7 @@ export async function councilRaw(db: SupabaseClient, from: string, to: string): 
  * «Собрать совет»: доклады за период с конца прошлого состоявшегося совета.
  * Открытый совет сегодняшнего дня — возвращается он же; вчерашний и раньше,
  * так и не начатый, — «не состоялся» (владелец не пришёл), его период уйдёт
- * в новый совет.
+ * в новый совет; начатый, но не доведённый до итога, — «перенесён».
  */
 export async function gatherCouncil(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<{ id: number, created: boolean }> {
   const open = await db.from('ai_council_meetings').select('*').in('status', OPEN).maybeSingle()
@@ -175,9 +207,13 @@ export async function gatherCouncil(db: SupabaseClient, adminId: string | null, 
   if (open.error)
     fail(open.error)
   if (open.data) {
-    if (almatyDay(new Date(open.data.gathered_at)) === almatyDay(now) || open.data.status !== 'gathered')
+    if (almatyDay(new Date(open.data.gathered_at)) === almatyDay(now))
       return { id: Number(open.data.id), created: false }
-    const closed = await db.from('ai_council_meetings').update({ status: 'cancelled', finished_at: now.toISOString(), summary: 'Не состоялся: вас не было до конца дня. Его доклады войдут в следующий совет.' }).eq('id', open.data.id).eq('status', 'gathered')
+    // Вчерашний начатый, но не доведённый до итога (ушли со страницы) — «перенесён»: иначе новый не собрать
+    const patch = open.data.status === 'gathered'
+      ? { status: 'cancelled', summary: 'Не состоялся: вас не было до конца дня. Его доклады войдут в следующий совет.' }
+      : { status: 'postponed', summary: 'Перенесено: обсуждение не дошло до итога в свой день. Его доклады войдут в следующий совет.' }
+    const closed = await db.from('ai_council_meetings').update({ ...patch, finished_at: now.toISOString() }).eq('id', open.data.id).eq('status', open.data.status)
     if (closed.error)
       fail(closed.error)
   }
@@ -208,23 +244,55 @@ export async function gatherCouncil(db: SupabaseClient, adminId: string | null, 
   return { id, created: true }
 }
 
+/** Начало месяца по Алматы — бюджет совета */
+function monthStart(now: Date): string {
+  return `${almatyDay(now).slice(0, 7)}-01T00:00:00+05:00`
+}
+
+/** Потрачено советами за месяц */
+export async function councilSpent(db: SupabaseClient, now = new Date()): Promise<number> {
+  const r = await db.from('ai_council_meetings').select('cost_usd').gte('gathered_at', monthStart(now))
+  if (r.error)
+    fail(r.error)
+  return (r.data ?? []).reduce((sum, m) => sum + Number(m.cost_usd), 0)
+}
+
+/** Шаг 2 применён: таблица выводов есть. HEAD к несуществующей таблице отвечает 204 — только GET */
+async function talkInstalled(db: SupabaseClient): Promise<boolean> {
+  const r = await db.from('ai_council_conclusions').select('id').limit(1)
+  if (councilNotInstalled(r.error))
+    return false
+  if (r.error)
+    fail(r.error)
+  return true
+}
+
 /** Страница «Совет»: последние советы и выбранный (по умолчанию — открытый или последний) */
-export async function councilPage(db: SupabaseClient, id: number | null): Promise<CouncilPage> {
-  const list = await db.from('ai_council_meetings').select('*').order('gathered_at', { ascending: false }).limit(30)
+export async function councilPage(db: SupabaseClient, id: number | null, now = new Date()): Promise<CouncilPage> {
+  const [list, talk] = await Promise.all([
+    db.from('ai_council_meetings').select('*').order('gathered_at', { ascending: false }).limit(30),
+    talkInstalled(db).catch(() => false),
+  ])
+  const budget = { spentUsd: 0, budgetUsd: COUNCIL_BUDGET_USD }
   if (councilNotInstalled(list.error))
-    return { installed: false, meetings: [], current: null }
+    return { installed: false, talk: false, meetings: [], current: null, budget }
   if (list.error)
     fail(list.error)
   const meetings = (list.data ?? []).map(toMeeting)
+  budget.spentUsd = meetings.filter(m => m.gatheredAt >= new Date(monthStart(now)).toISOString()).reduce((s, m) => s + m.costUsd, 0)
   const pick = id != null ? meetings.find(m => m.id === id) : meetings.find(m => OPEN.includes(m.status)) ?? meetings[0]
   if (!pick) {
     if (id != null)
       throw createError({ statusCode: 404, message: 'Совет не найден' })
-    return { installed: true, meetings, current: null }
+    return { installed: true, talk, meetings, current: null, budget }
   }
-  const msgs = await db.from('ai_council_messages').select('id, at, speaker, kind, body, facts').eq('meeting_id', pick.id).order('id')
+  const [msgs, concl] = await Promise.all([
+    db.from('ai_council_messages').select('*').eq('meeting_id', pick.id).order('id'),
+    talk ? db.from('ai_council_conclusions').select('*').eq('meeting_id', pick.id).order('id') : Promise.resolve({ data: [], error: null }),
+  ])
   if (msgs.error)
     fail(msgs.error)
-  const messages = (msgs.data ?? []).map(r => ({ id: Number(r.id), at: r.at, speaker: r.speaker, kind: r.kind, body: r.body, facts: Array.isArray(r.facts) ? r.facts : [] })) as CouncilMessage[]
-  return { installed: true, meetings, current: { meeting: pick, messages } }
+  if (concl.error)
+    fail(concl.error)
+  return { installed: true, talk, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget }
 }

@@ -1,6 +1,6 @@
 import type { CouncilRaw } from '~/utils/council'
 import { describe, expect, it } from 'vitest'
-import { councilPeriod, councilReports } from '~/utils/council'
+import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, councilFactIndex, councilHistoryText, councilPeriod, councilReports, councilReportsText, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
 
 const now = new Date('2026-12-18T05:00:00Z')
 
@@ -73,5 +73,99 @@ describe('councilReports — доклады из цифр', () => {
       'Скоро сезон: «санки»',
       'Ищут, а у нас нет в наличии: «железная дорога» (2 900 в мес.)',
     ])
+  })
+})
+
+describe('совет, шаг 2: чья реплика', () => {
+  const base = { round: 0, turns: 0, queue: [], concluding: false, costUsd: 0 }
+  it('начинает Ведущий', () => {
+    expect(nextCouncilTurn(base)).toEqual({ kind: 'open' })
+  })
+  it('вопросы — по очереди агентам', () => {
+    expect(nextCouncilTurn({ ...base, round: 1, turns: 1, queue: [{ to: 'seller', question: 'Что в корзинах?' }] })).toEqual({ kind: 'answer', to: 'seller', question: 'Что в корзинах?' })
+  })
+  it('ответы кончились — Ведущий между кругами, после третьего — итог', () => {
+    expect(nextCouncilTurn({ ...base, round: 1, turns: 4 })).toEqual({ kind: 'review' })
+    expect(nextCouncilTurn({ ...base, round: 3, turns: 10 })).toEqual({ kind: 'conclude', forced: false })
+  })
+  it('лимиты: последняя из 15 реплик и потолок денег — вынужденный итог', () => {
+    expect(nextCouncilTurn({ ...base, round: 2, turns: COUNCIL_MAX_TURNS - 1, queue: [{ to: 'main', question: 'x' }] })).toEqual({ kind: 'conclude', forced: true })
+    expect(nextCouncilTurn({ ...base, round: 1, turns: 3, costUsd: COUNCIL_MEETING_CAP_USD })).toEqual({ kind: 'conclude', forced: true })
+    expect(nextCouncilTurn({ ...base, round: 1, turns: 3, concluding: true })).toEqual({ kind: 'conclude', forced: false })
+  })
+})
+
+describe('совет, шаг 2: вопросы Ведущего', () => {
+  const s = { round: 0, turns: 0, queue: [], concluding: false, costUsd: 0 }
+  it('чужие адресаты и дубли отбрасываются, не больше трёх', () => {
+    const r = afterHostTalk(s, [
+      { to: 'host', question: 'сам себе' },
+      { to: 'nobody', question: 'кто?' },
+      { to: 'seller', question: 'Что в корзинах?' },
+      { to: 'seller', question: 'Что в корзинах?' },
+      { to: 'main', question: 'a' },
+      { to: 'counter', question: 'b' },
+      { to: 'reader', question: 'c' },
+    ])
+    expect(r.round).toBe(1)
+    expect(r.queue.map(q => q.to)).toEqual(['seller', 'main', 'counter'])
+    expect(r.concluding).toBe(false)
+  })
+  it('спрашивать нечего или круги кончились — к итогу', () => {
+    expect(afterHostTalk(s, [])).toEqual({ round: 0, queue: [], concluding: true })
+    expect(afterHostTalk({ ...s, round: COUNCIL_MAX_ROUNDS, turns: 8 }, [{ to: 'main', question: 'a' }]).concluding).toBe(true)
+  })
+  it('вопросов не больше, чем осталось реплик до итога', () => {
+    const r = afterHostTalk({ ...s, round: 2, turns: COUNCIL_MAX_TURNS - 4 }, [{ to: 'main', question: 'a' }, { to: 'counter', question: 'b' }, { to: 'reader', question: 'c' }])
+    expect(r.queue).toHaveLength(2)
+  })
+})
+
+describe('совет, шаг 2: итог только на фактах', () => {
+  const index = councilFactIndex([
+    { speaker: 'seller', facts: [{ label: 'Брошенных корзин', value: '3' }] },
+    { speaker: 'counter', facts: [{ label: 'Растёт спрос', value: 'куклы' }] },
+  ])
+  it('вывод без настоящего факта отброшен', () => {
+    const v = councilVerdict({
+      conclusions: [
+        { text: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }, { speaker: 'counter', label: 'Выдумка' }] },
+        { text: 'Снизить цены', refs: [{ speaker: 'main', label: 'Брошенных корзин' }] },
+        { text: 'Без ссылок', refs: [] },
+      ],
+      postponed: [{ topic: 'Сезон', why: 'нет данных о сезоне' }],
+      owner: [{ topic: 'Цены', question: 'Снижать?' }],
+    }, index)
+    expect(v.actions).toEqual([{ text: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }] }])
+    expect(v.dropped).toBe(2)
+    expect(v.postponed).toEqual([{ text: 'Сезон', why: 'нет данных о сезоне' }])
+    expect(v.owner).toEqual([{ text: 'Цены', why: 'Снижать?' }])
+    expect(councilSummary(v, false)).toBe('Выводов: 1, перенесено тем: 1, вам решить: 1.')
+  })
+  it('ни одного вывода на фактах — совет перенесён с причиной', () => {
+    const v = councilVerdict({ conclusions: [{ text: 'x', refs: [] }], postponed: [{ topic: 'Сезон', why: 'нет данных о сезоне' }] }, index)
+    expect(councilSummary(v, false)).toBe('Перенесено: нет данных о сезоне')
+    expect(councilSummary(councilVerdict({}, index), true)).toBe('Перенесено: ни один вывод не опирается на факты докладов')
+  })
+  it('реплика агента ссылается только на свой доклад', () => {
+    expect(realRefs([{ label: 'Брошенных корзин' }, { label: 'Растёт спрос' }], index, 'seller')).toEqual([{ speaker: 'seller', label: 'Брошенных корзин' }])
+  })
+})
+
+describe('совет, шаг 2: тексты для модели', () => {
+  const reports = [
+    { speaker: 'seller' as const, body: '', facts: [{ label: 'Брошенных корзин', value: '3', hint: 'на 9 000 ₸' }] },
+    { speaker: 'main' as const, body: 'Новых данных нет.', facts: [] },
+  ]
+  it('агенту — только его доклад', () => {
+    expect(councilReportsText(reports, 'seller')).toBe('[seller] Продавец\n- Брошенных корзин: 3 (на 9 000 ₸)')
+    expect(councilReportsText(reports)).toContain('[main] Главный: Новых данных нет.')
+  })
+  it('отклонённое владельцем — «не повторять», перенесённое — «второй раз владельцу»', () => {
+    const t = councilHistoryText({ decided: [{ text: 'Снизить цены', status: 'rejected' }, { text: 'Докупить', status: 'done' }], postponed: ['Сезон'] })
+    expect(t).toContain('не повторять:\n- Снизить цены')
+    expect(t).toContain('Владелец сделал:\n- Докупить')
+    expect(t).toContain('второй раз — владельцу):\n- Сезон')
+    expect(councilHistoryText({ decided: [], postponed: [] })).toBe('Прошлых решений владельца ещё нет.')
   })
 })

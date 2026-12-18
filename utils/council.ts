@@ -33,6 +33,11 @@ export interface CouncilMeeting {
   finishedAt: string | null
   summary: string | null
   costUsd: number
+  round: number
+  turns: number
+  queue: { to: Exclude<CouncilSpeaker, 'host'>, question: string }[]
+  concluding: boolean
+  lastTurnAt: string | null
 }
 
 export interface CouncilMessage {
@@ -42,12 +47,29 @@ export interface CouncilMessage {
   kind: 'report' | 'question' | 'answer' | 'conclusion' | 'note'
   body: string
   facts: CouncilFact[]
+  addressee: Exclude<CouncilSpeaker, 'host'> | null
+  refs: { speaker: Exclude<CouncilSpeaker, 'host'>, label: string }[]
+}
+
+export interface CouncilConclusion {
+  id: number
+  meetingId: number
+  createdAt: string
+  kind: 'action' | 'postponed' | 'owner'
+  text: string
+  why: string | null
+  refs: { speaker: Exclude<CouncilSpeaker, 'host'>, label: string }[]
+  status: 'open' | 'done' | 'rejected'
 }
 
 export interface CouncilPage {
   installed: boolean
+  /** Миграция шага 2 (20261218140000) применена */
+  talk: boolean
   meetings: CouncilMeeting[]
-  current: { meeting: CouncilMeeting, messages: CouncilMessage[] } | null
+  current: { meeting: CouncilMeeting, messages: CouncilMessage[], conclusions: CouncilConclusion[] } | null
+  /** Бюджет совета за месяц по Алматы */
+  budget: { spentUsd: number, budgetUsd: number }
 }
 
 /** Кто за столом — по порядку докладов */
@@ -221,4 +243,265 @@ export function councilReports(raw: CouncilRaw): CouncilReport[] {
   out.push(report('seller', sellerFacts, 'Заказов, брошенных корзин и вопросов за период нет.'))
 
   return out
+}
+
+// ---------- шаг 2: Ведущий и живые реплики (18.12.2026) ----------
+
+export type CouncilSeatId = Exclude<CouncilSpeaker, 'host'>
+export const COUNCIL_SEAT_IDS = COUNCIL_SEATS.map(s => s.id)
+
+/** Договорено с владельцем: не больше 3 кругов и 15 реплик, около 120 ₸ на совет, $10 в месяц */
+export const COUNCIL_MAX_ROUNDS = 3
+export const COUNCIL_MAX_TURNS = 15
+export const COUNCIL_MEETING_CAP_USD = 0.26
+export const COUNCIL_BUDGET_USD = 10
+/** Вопросов Ведущего за круг */
+export const COUNCIL_QUESTIONS_PER_ROUND = 3
+
+export interface CouncilQuestion { to: CouncilSeatId, question: string }
+export interface CouncilRef { speaker: CouncilSeatId, label: string }
+
+export interface CouncilState {
+  round: number
+  turns: number
+  queue: CouncilQuestion[]
+  concluding: boolean
+  costUsd: number
+}
+
+export type CouncilTurn
+  = | { kind: 'open' }
+    | { kind: 'answer', to: CouncilSeatId, question: string }
+    | { kind: 'review' }
+    | { kind: 'conclude', forced: boolean }
+
+/**
+ * Чья реплика следующая. Итог Ведущий подводит сам, когда спрашивать нечего,
+ * после третьего круга, на последней реплике из 15 и когда совет подошёл к
+ * своему потолку денег — тогда итог «вынужденный».
+ */
+export function nextCouncilTurn(s: CouncilState): CouncilTurn {
+  const lastTurn = s.turns >= COUNCIL_MAX_TURNS - 1
+  const broke = s.costUsd >= COUNCIL_MEETING_CAP_USD * 0.85
+  if (s.concluding || lastTurn || broke)
+    return { kind: 'conclude', forced: !s.concluding }
+  if (s.round === 0)
+    return { kind: 'open' }
+  if (s.queue.length)
+    return { kind: 'answer', to: s.queue[0]!.to, question: s.queue[0]!.question }
+  if (s.round >= COUNCIL_MAX_ROUNDS)
+    return { kind: 'conclude', forced: false }
+  return { kind: 'review' }
+}
+
+/** Вопросы Ведущего → очередь следующего круга; спрашивать нечего — подводим итог */
+export function afterHostTalk(s: CouncilState, questions: { to: string, question: string }[]): Pick<CouncilState, 'round' | 'queue' | 'concluding'> {
+  const seen = new Set<string>()
+  const queue: CouncilQuestion[] = []
+  for (const q of questions) {
+    const text = String(q.question ?? '').trim().slice(0, 600)
+    if (!COUNCIL_SEAT_IDS.includes(q.to as CouncilSeatId) || !text || seen.has(`${q.to}|${text}`))
+      continue
+    seen.add(`${q.to}|${text}`)
+    queue.push({ to: q.to as CouncilSeatId, question: text })
+  }
+  const room = COUNCIL_MAX_TURNS - s.turns - 2 // эта реплика и итог
+  const fit = queue.slice(0, Math.max(0, Math.min(COUNCIL_QUESTIONS_PER_ROUND, room)))
+  if (!fit.length || s.round >= COUNCIL_MAX_ROUNDS)
+    return { round: s.round, queue: [], concluding: true }
+  return { round: s.round + 1, queue: fit, concluding: false }
+}
+
+/** Ключ факта: «кто | подпись» — так на него ссылаются реплики и выводы */
+export function councilFactIndex(reports: { speaker: CouncilSpeaker, facts: CouncilFact[] }[]): Map<string, CouncilFact> {
+  const index = new Map<string, CouncilFact>()
+  for (const r of reports) {
+    for (const f of r.facts)
+      index.set(`${r.speaker}|${f.label}`, f)
+  }
+  return index
+}
+
+/** Ссылки только на существующие факты: выдуманную модель не протащит */
+export function realRefs(refs: { speaker?: string, label?: string }[] | null | undefined, index: Map<string, CouncilFact>, speaker?: CouncilSeatId): CouncilRef[] {
+  const out: CouncilRef[] = []
+  for (const r of refs ?? []) {
+    const who = (speaker ?? r.speaker) as CouncilSeatId
+    const label = String(r.label ?? '').trim()
+    if (index.has(`${who}|${label}`) && !out.some(o => o.speaker === who && o.label === label))
+      out.push({ speaker: who, label })
+  }
+  return out
+}
+
+export interface CouncilVerdict {
+  actions: { text: string, refs: CouncilRef[] }[]
+  postponed: { text: string, why: string }[]
+  owner: { text: string, why: string }[]
+  /** Выводы без опоры на факты — отброшены */
+  dropped: number
+}
+
+/** Итог Ведущего: вывод без ссылки на настоящий факт не проходит */
+export function councilVerdict(reply: { conclusions?: { text?: string, refs?: { speaker?: string, label?: string }[] }[], postponed?: { topic?: string, why?: string }[], owner?: { topic?: string, question?: string }[] }, index: Map<string, CouncilFact>): CouncilVerdict {
+  const clean = (t: unknown, max = 1000) => String(t ?? '').trim().slice(0, max)
+  const actions: CouncilVerdict['actions'] = []
+  let dropped = 0
+  for (const c of reply.conclusions ?? []) {
+    const text = clean(c.text)
+    const refs = realRefs(c.refs, index)
+    if (text && refs.length)
+      actions.push({ text, refs })
+    else if (text)
+      dropped++
+  }
+  return {
+    actions,
+    postponed: (reply.postponed ?? []).map(p => ({ text: clean(p.topic), why: clean(p.why) })).filter(p => p.text),
+    owner: (reply.owner ?? []).map(p => ({ text: clean(p.topic), why: clean(p.question) })).filter(p => p.text),
+    dropped,
+  }
+}
+
+export function councilSummary(v: CouncilVerdict, forced: boolean): string {
+  if (!v.actions.length) {
+    const why = v.postponed[0]?.why || 'ни один вывод не опирается на факты докладов'
+    return `Перенесено: ${why}`.slice(0, 2000)
+  }
+  const parts = [`Выводов: ${v.actions.length}`]
+  if (v.postponed.length)
+    parts.push(`перенесено тем: ${v.postponed.length}`)
+  if (v.owner.length)
+    parts.push(`вам решить: ${v.owner.length}`)
+  if (forced)
+    parts.push('итог подведён по лимиту')
+  return `${parts.join(', ')}.`
+}
+
+// ---------- тексты для модели ----------
+
+const SPEAKER_ENUM = [...COUNCIL_SEAT_IDS]
+
+export const COUNCIL_HOST_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['say', 'questions'],
+  properties: {
+    say: { type: 'string' },
+    questions: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, required: ['to', 'question'], properties: { to: { type: 'string', enum: SPEAKER_ENUM }, question: { type: 'string' } } },
+    },
+  },
+} as const
+
+export const COUNCIL_ANSWER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['say', 'refs'],
+  properties: {
+    say: { type: 'string' },
+    refs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label'], properties: { label: { type: 'string' } } } },
+  },
+} as const
+
+export const COUNCIL_CONCLUDE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['say', 'conclusions', 'postponed', 'owner'],
+  properties: {
+    say: { type: 'string' },
+    conclusions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['text', 'refs'],
+        properties: {
+          text: { type: 'string' },
+          refs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['speaker', 'label'], properties: { speaker: { type: 'string', enum: SPEAKER_ENUM }, label: { type: 'string' } } } },
+        },
+      },
+    },
+    postponed: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['topic', 'why'], properties: { topic: { type: 'string' }, why: { type: 'string' } } } },
+    owner: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['topic', 'question'], properties: { topic: { type: 'string' }, question: { type: 'string' } } } },
+  },
+} as const
+
+const SHOP = 'интернет-магазин детских игрушек «Ухтышка» в Алматы (uhti.kz): сайт, закуп у поставщиков из Telegram, продвижение в Google'
+
+export function councilHostSystem(turn: 'open' | 'review' | 'conclude'): string {
+  const base = [
+    `Ты — Ведущий ежедневного совета агентов. Магазин — ${SHOP}. За столом владелец смотрит и читает каждую реплику.`,
+    `Агенты: ${COUNCIL_SEATS.map(s => `${s.id} — ${s.name} (${s.about})`).join('; ')}.`,
+    'Пиши по-русски, коротко и по делу, без воды и без похвалы агентам. Цифры — только из докладов, ничего не выдумывай.',
+    'Цель совета — 1–5 конкретных действий для владельца на сегодня: что докупить, что завести на сайт, какую страницу или текст поправить, на что ответить. Ищи связи между докладами: спрос растёт, а товара нет; товар лежит в корзинах, а не покупают; вопрос без ответа; агент сломался.',
+  ]
+  if (turn === 'conclude') {
+    base.push(
+      'Сейчас — итог. conclusions — действия; у каждого refs — факты докладов, на которых он стоит: speaker и label ТОЧНО как в докладе. Действие без опоры на факт не пиши — его не примут.',
+      'postponed — темы, по которым фактов не хватило: topic и why (чего не хватает).',
+      'owner — темы, которые уже переносили на прошлом совете (список ниже): второй раз не переноси, отдай владельцу — topic и question.',
+      'Выводы, которые владелец отклонил («Не то»), не повторяй. say — одна-две фразы итога вслух.',
+    )
+  }
+  else {
+    base.push(
+      turn === 'open'
+        ? 'Сейчас — открытие: say — одна-две фразы, с чего начнём; questions — до 3 вопросов конкретным агентам по их докладам, там, где факт неясен или связан с фактом другого агента.'
+        : 'Сейчас — между кругами: say — что поняли из ответов; questions — до 3 новых вопросов, только если ответ реально изменит вывод. Если всё ясно — questions пустой, перейдём к итогу.',
+      'Агент знает только свой доклад: не спрашивай его о чужих данных.',
+    )
+  }
+  return base.join('\n')
+}
+
+export function councilAgentSystem(seat: CouncilSeatId): string {
+  const s = COUNCIL_SEATS.find(x => x.id === seat)!
+  return [
+    `Ты — ${s.name}, агент команды «${s.team}» магазина детских игрушек «Ухтышка» (${s.about}). Ты на ежедневном совете, отвечаешь Ведущему; владелец читает.`,
+    'Отвечай только по своему докладу ниже, 1–3 предложения, по-русски, без воды. Чего в докладе нет — так и скажи: «этого я не знаю», и что нужно, чтобы узнать. Цифры не выдумывай.',
+    'refs — подписи фактов из своего доклада, на которые опираешься, точно как в докладе.',
+  ].join('\n')
+}
+
+/** Доклады — для Ведущего все, для агента — только его */
+export function councilReportsText(reports: { speaker: CouncilSpeaker, body: string, facts: CouncilFact[] }[], only?: CouncilSeatId): string {
+  return reports
+    .filter(r => r.speaker !== 'host' && (!only || r.speaker === only))
+    .map((r) => {
+      const head = `[${r.speaker}] ${COUNCIL_SPEAKER_NAME[r.speaker]}`
+      if (!r.facts.length)
+        return `${head}: ${r.body}`
+      return [head, ...r.facts.map(f => `- ${f.label}: ${f.value}${f.hint ? ` (${f.hint})` : ''}`)].join('\n')
+    })
+    .join('\n\n')
+}
+
+/** Разговор на совете — для следующей реплики */
+export function councilTalkText(messages: { speaker: CouncilSpeaker, kind: string, body: string, addressee?: CouncilSeatId | null }[]): string {
+  return messages
+    .filter(m => m.kind !== 'report')
+    .map(m => `${COUNCIL_SPEAKER_NAME[m.speaker]}${m.addressee ? ` → ${COUNCIL_SPEAKER_NAME[m.addressee]}` : ''}: ${m.body}`)
+    .join('\n')
+}
+
+export interface CouncilHistory {
+  /** Ответы владельца на прошлые выводы */
+  decided: { text: string, status: 'done' | 'rejected' }[]
+  /** Темы, перенесённые на прошлом состоявшемся или перенесённом совете */
+  postponed: string[]
+}
+
+export function councilHistoryText(h: CouncilHistory): string {
+  const lines: string[] = []
+  const rejected = h.decided.filter(d => d.status === 'rejected')
+  const done = h.decided.filter(d => d.status === 'done')
+  if (rejected.length)
+    lines.push('Владелец отклонил («Не то») — не повторять:', ...rejected.map(d => `- ${d.text}`))
+  if (done.length)
+    lines.push('Владелец сделал:', ...done.map(d => `- ${d.text}`))
+  if (h.postponed.length)
+    lines.push('Перенесено на прошлом совете (второй раз — владельцу):', ...h.postponed.map(t => `- ${t}`))
+  return lines.length ? lines.join('\n') : 'Прошлых решений владельца ещё нет.'
 }
