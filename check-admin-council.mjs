@@ -1,16 +1,24 @@
 /**
- * Страж «Совета», шаг 1 (18.12.2026): доклады агентов и протокол.
+ * Страж «Совета», шаги 1–2 (18.12.2026): доклады, протокол, Ведущий и выводы.
  * Владелец: «штаб, где они собираются каждый день и делятся данными… я
  * должен видеть, как они совещаются». Здесь — кнопка «Собрать совет»,
  * семь докладов фактами из базы, повторный сбор в тот же день, вчерашний
- * несостоявшийся совет, телефон и состояние без миграции.
+ * несостоявшийся совет, телефон и состояние без миграции. Шаг 2: «Начать
+ * совет», реплики по одной, «пишет…», сбой модели и «Продолжить», вторая
+ * вкладка не шлёт вторую реплику, итог только на фактах, выводы в «Умном
+ * закупе» с «Сделано» / «Не то», отклонённое — в памяти следующего совета,
+ * бюджет совета на месяц.
  *
- * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя;
- * всё убирается в finally. ИИ и DataForSEO не нужны: доклады — без модели.
+ * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя,
+ * ключ Anthropic (заглушка 127.0.0.1:8788, настоящая модель не зовётся);
+ * всё убирается в finally.
  *
  *   SHOTS=<папка> node check-admin-council.mjs --base=http://localhost:3142
+ *   (сервер — с AI_STUB_URL=http://127.0.0.1:8788)
  */
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
+import http from 'node:http'
 import process from 'node:process'
 import { chromium } from 'playwright'
 
@@ -23,6 +31,88 @@ const PASSWORD = 'ProbaPassword123!'
 const SHOTS = process.env.SHOTS
 const STAMP = Date.now()
 const FAIL_TEXT = `Проба совета: на счёте DataForSEO не хватает денег ${STAMP}`
+
+const AI_KEY = `sk-ant-api03-PROBEcouncil${'x'.repeat(24)}Q7zX`
+
+// ---------- заглушка модели: Ведущий и агенты ----------
+
+const SEAT_BY_NAME = { 'Главный': 'main', 'Счётчик спроса': 'counter', 'Проверяющий': 'checker', 'Читатель': 'reader', 'Оценщик': 'assessor', 'Описатель': 'describer', 'Продавец': 'seller' }
+const ai = { calls: [], hold: null, failAssessor: 0 }
+function holdNext(key) {
+  let release
+  const gate = new Promise(r => (release = r))
+  ai.hold = { key, gate, release, seen: false }
+  return ai.hold
+}
+function whoAsks(system) {
+  if (system.includes('Сейчас — итог'))
+    return 'conclude'
+  if (system.includes('Сейчас — открытие'))
+    return 'open'
+  if (system.includes('Сейчас — между кругами'))
+    return 'review'
+  const name = /^Ты — ([^,]+),/.exec(system)?.[1]
+  return SEAT_BY_NAME[name] ?? 'unknown'
+}
+const REPLY = {
+  open: { say: 'Начнём с корзин и сбоя Оценщика.', questions: [{ to: 'seller', question: 'Что лежит в брошенных корзинах?' }, { to: 'assessor', question: 'Почему сбой?' }, { to: 'host', question: 'сам себе' }] },
+  review: { say: 'Картина ясна, подводим итог.', questions: [] },
+  seller: { say: 'В корзинах лежит конструктор, 4 штуки.', refs: [{ label: 'Брошенных корзин' }, { label: 'Выдумка продавца' }] },
+  assessor: { say: 'На счёте DataForSEO не хватает денег.', refs: [{ label: 'Сбои' }] },
+  conclude: {
+    say: 'Итог: одно действие, одна тема на потом, один вопрос вам.',
+    conclusions: [
+      { text: 'Проба: напомнить покупателям о брошенных корзинах', refs: [{ speaker: 'seller', label: 'Брошенных корзин' }] },
+      { text: 'Проба: выдуманный вывод без фактов', refs: [{ speaker: 'main', label: 'Нет такого факта' }] },
+    ],
+    postponed: [{ topic: 'Проба: сезон', why: 'нет данных о сезоне' }],
+    owner: [{ topic: 'Проба: пополнить DataForSEO', question: 'Пополнить счёт DataForSEO?' }],
+  },
+}
+const aiStub = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://x')
+  const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+  const chunks = []
+  if (process.env.DEBUG)
+    console.error('stub:', req.method, pathname)
+  req.on('data', c => chunks.push(c))
+  req.on('end', async () => {
+    if (req.headers['x-api-key'] !== AI_KEY)
+      return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })
+    if (req.method === 'GET' && pathname.startsWith('/v1/models/'))
+      return send(200, { type: 'model', id: pathname.slice(11), display_name: 'Claude', created_at: '2026-01-01T00:00:00Z', capabilities: { effort: { low: { supported: true } } } })
+    if (req.method !== 'POST' || pathname !== '/v1/messages')
+      return send(404, { type: 'error', error: { type: 'not_found_error', message: pathname } })
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    const system = Array.isArray(body.system) ? body.system.map(b => b.text ?? '').join('\n') : String(body.system ?? '')
+    const user = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : ''
+    const who = whoAsks(system)
+    ai.calls.push({ who, system, user, effort: body.output_config?.effort ?? null })
+    if (who === 'assessor' && ai.failAssessor > 0) {
+      ai.failAssessor--
+      return send(500, { type: 'error', error: { type: 'api_error', message: `secret-ish provider text ${AI_KEY.slice(0, 12)}` } })
+    }
+    if (ai.hold && ai.hold.key === who) {
+      const h = ai.hold
+      h.seen = true
+      ai.hold = null
+      await h.gate
+    }
+    const reply = REPLY[who]
+    if (!reply)
+      return send(400, { type: 'error', error: { type: 'invalid_request_error', message: `страж не ждёт ${who}` } })
+    send(200, {
+      id: `msg_${STAMP}_${ai.calls.length}`,
+      type: 'message',
+      role: 'assistant',
+      model: body.model,
+      content: [{ type: 'text', text: JSON.stringify(reply) }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 3000, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    })
+  })
+})
 
 const fails = []
 function check(ok, text) {
@@ -55,9 +145,15 @@ function tablesBack() {
 async function main() {
   if (psql(`SELECT to_regclass('public.ai_council_meetings') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет ai_council_meetings — примените миграцию 20261218120000')
+  if (psql(`SELECT to_regclass('public.ai_council_conclusions') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет ai_council_conclusions — примените миграцию 20261218140000')
   if (psql(`SELECT count(*) FROM public.ai_council_meetings;`) !== '0')
     throw new Error('На локальной базе уже есть советы — страж их не трогает')
+  if (psql(`SELECT (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%');`) !== '0')
+    throw new Error('На локальной базе уже есть расход ИИ или ключи — страж их не трогает')
+  await new Promise(r => aiStub.listen(8788, '127.0.0.1', r))
   started = true
+  psql(`SELECT vault.create_secret(:'k', 'ai_key_anthropic');`, { k: AI_KEY })
 
   // Факты за период: сбой Оценщика, текст Описателя, корзина гостя, вопрос без ответа
   const product = psql(`SELECT id || '|' || split_part(name, ' — ', 1) FROM public.products WHERE is_active ORDER BY created_at LIMIT 1;`).split('|')
@@ -181,9 +277,101 @@ COMMIT;
     check(fit.page <= 390 && fit.inside, `390: без прокрутки вбок, факты внутри экрана (${JSON.stringify(fit)})`)
     if (SHOTS)
       await phone.page.screenshot({ path: `${SHOTS}/council-390.png`, fullPage: true })
+
+    // 5) шаг 2: Ведущий. Совет сегодняшний, собран, ждёт владельца
+    const todayId = second.json.id
+    check(await (async () => (await api(phone.token, '/api/admin/council/start', 'POST')).status)() === 400, 'старт без номера — 400')
+    ai.failAssessor = 2 // SDK повторяет один раз: обе попытки падают
+    const hold = holdNext('seller')
+    const talkPage = await open({ width: 1366, height: 900 })
+    const t = talkPage.page
+    await t.locator('[data-testid=council-start]').waitFor({ timeout: 30000 })
+    check(ai.calls.length === 0, 'пока владелец не нажал «Начать совет», модель не зовётся')
+    await t.locator('[data-testid=council-start]').click()
+    await t.locator('[data-testid=council-typing][data-speaker=seller]').waitFor({ timeout: 30000 })
+    check(hold.seen, 'Ведущий открыл, Продавец пишет ответ — «Продавец пишет…»')
+    const opened = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
+    check(opened.join() === 'host:note,host:question,host:question', `Ведущий: слово и два вопроса, вопрос самому себе отброшен (${opened.join(', ')})`)
+    // Вторая вкладка не шлёт вторую реплику, пока пишется первая
+    const busy = await fetch(`${BASE}/api/admin/council/step`, { method: 'POST', headers: { 'Authorization': `Bearer ${talkPage.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: todayId }) }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }))
+    check(busy.status === 409 && busy.json?.message === 'busy', `вторая вкладка — 409 «busy» (${busy.status})`)
+    hold.release()
+    // Оценщик: модель падает — пауза с причиной и «Продолжить»
+    await t.locator('[data-testid=council-paused]').waitFor({ timeout: 60000 })
+    const pausedText = sp(await t.locator('[data-testid=council-paused]').textContent())
+    check(/Модель не ответила/.test(pausedText) && !pausedText.includes('secret-ish') && !pausedText.includes('sk-ant'), `сбой модели — пауза с понятной причиной, без текста провайдера: «${pausedText}»`)
+    const sellerCall = ai.calls.find(c => c.who === 'seller')
+    check(sellerCall && sellerCall.user.includes('[seller]') && !sellerCall.user.includes('[assessor]') && !sellerCall.user.includes('[main]'), 'агент получает только свой доклад')
+    check(sellerCall?.user.includes('Что лежит в брошенных корзинах?'), 'агент получает вопрос Ведущего')
+    check(ai.calls.every(c => c.effort === 'low'), 'реплики — на низком уровне рассуждений (дешевле)')
+    const midTurns = psql(`SELECT turns FROM public.ai_council_meetings WHERE id = ${todayId};`)
+    check(midTurns === '2', `реплик до сбоя — 2 (${midTurns}), неудачная не засчитана`)
+    await t.locator('[data-testid=council-resume]').click()
+    await t.locator('[data-testid=council-conclusions]').waitFor({ timeout: 60000 })
+    await t.locator('[data-testid=council-head][data-status=done]').waitFor({ timeout: 15000 })
+    const lines = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
+    check(lines.join() === 'host:note,host:question,host:question,seller:answer,assessor:answer,host:note,host:conclusion', `весь разговор по порядку: ${lines.join(', ')}`)
+    const sellerRefs = await t.locator('[data-testid=council-line][data-speaker=seller] .rounded-full').allInnerTexts()
+    check(sellerRefs.map(sp).join() === 'Брошенных корзин', `ссылка агента — только на настоящий факт (${sellerRefs.join(', ')})`)
+    const groups = await t.locator('[data-testid=council-conclusion-group]').evaluateAll(els => els.map(e => `${e.dataset.kind}:${e.querySelectorAll('[data-testid=council-conclusion]').length}`))
+    check(groups.join() === 'action:1,owner:1,postponed:1', `итог: действие, вопрос вам, перенесённое; выдуманный вывод отброшен (${groups.join(', ')})`)
+    check(sp(await t.locator('[data-testid=council-summary]').textContent()) === 'Выводов: 1, перенесено тем: 1, вам решить: 1.', 'строка итога в шапке')
+    check(/Круг 1 из 3 · реплик 5 из 15 · потрачено \$0\.\d\d/.test(sp(await t.locator('[data-testid=council-progress]').textContent())), `счётчик: ${sp(await t.locator('[data-testid=council-progress]').textContent())}`)
+    const done = JSON.parse(psql(`SELECT json_build_object('cost', cost_usd, 'lock', lock_until, 'fin', finished_at IS NOT NULL, 'usage', (SELECT count(*) FROM public.ai_usage_daily)) FROM public.ai_council_meetings WHERE id = ${todayId};`))
+    check(done.cost > 0 && done.lock === null && done.fin && done.usage > 0, `в базе: расход совета ${done.cost}, замок снят, расход в общем журнале ИИ`)
+    check(!JSON.stringify((await api(talkPage.token, '/api/admin/council')).json).includes('@'), 'в разговоре нет почт')
+    if (SHOTS)
+      await t.screenshot({ path: `${SHOTS}/council-talk-1366.png`, fullPage: true })
+    const again2 = await api(talkPage.token, '/api/admin/council/start', 'POST')
+    check(again2.status === 400 || again2.status === 409, 'закрытый совет не начать заново')
+
+    // 6) «Умный закуп» → «Что сделать сейчас»: действие и вопрос владельцу, перенесённое — нет
+    await t.locator('[data-testid=council-to-purchasing]').click()
+    await t.locator('[data-testid=council-todo]').waitFor({ timeout: 60000 })
+    const todo = await t.locator('[data-testid=council-todo-item]').evaluateAll(els => els.map(e => e.dataset.kind))
+    check(todo.sort().join() === 'action,owner', `в «Что сделать сейчас» — действие и вопрос вам (${todo.join(', ')})`)
+    check(sp(await t.locator('[data-testid=council-todo-refs]').first().textContent()).includes('Продавец: Брошенных корзин'), 'у действия — на каких фактах стоит')
+    if (SHOTS)
+      await t.locator('[data-testid=steps-card]').screenshot({ path: `${SHOTS}/council-todo-1366.png` })
+    await t.locator('[data-testid=council-todo-item][data-kind=action] [data-testid=council-todo-reject]').click()
+    await t.locator('[data-testid=council-todo-item][data-kind=action]').waitFor({ state: 'detached', timeout: 15000 })
+    await t.locator('[data-testid=council-todo-item][data-kind=owner] [data-testid=council-todo-done]').click()
+    await t.locator('[data-testid=council-todo]').waitFor({ state: 'detached', timeout: 15000 })
+    const decided = psql(`SELECT string_agg(kind || ':' || status || ':' || (decided_by = :'a')::text, ',' ORDER BY kind) FROM public.ai_council_conclusions WHERE status <> 'open';`, { a: adminId })
+    check(decided === 'action:rejected:true,owner:done:true', `ответы владельца в базе: ${decided}`)
+    check((await api(talkPage.token, '/api/admin/council/conclusions/999999999', 'POST')).status === 400, 'ответ без «Сделано»/«Не то» — 400')
+    await talkPage.ctx.close()
+
+    // 7) бюджет совета на месяц кончился — не начать
+    psql(`UPDATE public.ai_council_meetings SET cost_usd = 10 WHERE id = ${todayId};`)
+    const third = await api(phone.token, '/api/admin/council/gather', 'POST')
+    const startBroke = await fetch(`${BASE}/api/admin/council/start`, { method: 'POST', headers: { 'Authorization': `Bearer ${phone.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: third.json?.id }) }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }))
+    check(third.json?.created === true && startBroke.status === 409 && /Бюджет совета/.test(startBroke.json?.message ?? ''), `бюджет $10 кончился — «${startBroke.json?.message}»`)
+
+    // 8) следующий совет помнит: отклонённое не повторять, перенесённое — второй раз владельцу
+    psql(`UPDATE public.ai_council_meetings SET cost_usd = 0.05 WHERE id = ${todayId};`)
+    const callsBefore = ai.calls.length
+    const held = holdNext('open')
+    const startOk = fetch(`${BASE}/api/admin/council/start`, { method: 'POST', headers: { 'Authorization': `Bearer ${phone.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: third.json.id }) }).then(r => r.status)
+    check(await startOk === 200, 'второй совет начат')
+    const stepping = fetch(`${BASE}/api/admin/council/step`, { method: 'POST', headers: { 'Authorization': `Bearer ${phone.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: third.json.id }) }).then(r => r.status)
+    for (let i = 0; i < 100 && !held.seen; i++)
+      await new Promise(r => setTimeout(r, 100))
+    held.release()
+    check(await stepping === 200, 'реплика без страницы — тем же шагом')
+    const memo = ai.calls.slice(callsBefore).find(c => c.who === 'open')?.user ?? ''
+    check(memo.includes('не повторять:\n- Проба: напомнить покупателям о брошенных корзинах') && memo.includes('Владелец сделал:\n- Проба: пополнить DataForSEO') && memo.includes('второй раз — владельцу):\n- Проба: сезон'), 'Ведущий видит ответы владельца и перенесённое')
+    const paused = psql(`SELECT status || ':' || turns FROM public.ai_council_meetings WHERE id = ${third.json.id};`)
+    await new Promise(r => setTimeout(r, 2000))
+    check(psql(`SELECT status || ':' || turns FROM public.ai_council_meetings WHERE id = ${third.json.id};`) === paused && paused === 'running:1', `страницы нет — реплик никто не просит, совет стоит (${paused})`)
+    // Вчерашний недоговорённый — «перенесён», новый собирается
+    psql(`UPDATE public.ai_council_meetings SET gathered_at = now() - interval '1 day' WHERE id = ${third.json.id};`)
+    const fourth = await api(phone.token, '/api/admin/council/gather', 'POST')
+    const stale = psql(`SELECT status FROM public.ai_council_meetings WHERE id = ${third.json.id};`)
+    check(fourth.json?.created === true && stale === 'postponed', `вчерашний недоговорённый — «перенесён», собран новый (${stale})`)
     await phone.ctx.close()
 
-    // 5) миграции нет (превью dev до APPLY): строка про миграцию, сбор — 409
+    // 9) миграции нет (превью dev до APPLY): строка про миграцию, сбор — 409
     psql(`ALTER TABLE public.ai_council_meetings RENAME TO ai_council_meetings_probe_off; NOTIFY pgrst, 'reload schema';`)
     renamed = true
     await new Promise(r => setTimeout(r, 1500))
@@ -207,12 +395,16 @@ try {
 }
 catch (e) {
   console.error(e)
+  if (process.env.DEBUG) {
+    console.error('calls:', ai.calls.map(c => c.who).join(','))
+    console.error(psql(`SELECT id, status, round, turns, queue, lock_until, cost_usd FROM public.ai_council_meetings ORDER BY id;`))
+  }
   fails.push(String(e?.message ?? e))
 }
 finally {
   tablesBack()
   if (started) {
-    psql(`DELETE FROM public.ai_council_meetings;`)
+    psql(`DELETE FROM public.ai_council_meetings; DELETE FROM public.ai_usage_daily; DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';`)
     if (ids.log.length)
       psql(`DELETE FROM public.ai_agent_log WHERE id IN (${ids.log.join(',')});`)
     if (ids.cart)
@@ -223,5 +415,6 @@ finally {
   if (adminId)
     await fetch(`${SUPA}/auth/v1/admin/users/${adminId}`, { method: 'DELETE', headers: serviceHeaders })
 }
+aiStub.close()
 console.log(fails.length ? `\nПРОВАЛОВ: ${fails.length}` : '\nВсё зелёное')
 process.exit(fails.length ? 1 : 0)
