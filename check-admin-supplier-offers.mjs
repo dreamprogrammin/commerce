@@ -2405,6 +2405,10 @@ DELETE FROM public.products WHERE id IN (:'a', :'b', :'c');`, { a: ours16, b: ou
   // Haiku 5.5: $0,10 за миллион токенов входа, $0,50 — выхода
   const usd = (spent.in * 0.10 + spent.out * 0.50) / 1e6
   const cost = spent.models.length === 1 && spent.models[0] === `anthropic/${VISION}` ? (usd < 0.01 ? 'меньше $0,01' : `≈ $${usd.toFixed(2).replace('.', ',')}`) : null
+  // Расход на чтение и «батарейки» с 18.12.2026 — в «Платных сервисах»
+  await page.goto(`${BASE}/admin/services`, { waitUntil: 'load', timeout: 120000 })
+  await page.locator('[data-testid=usage-card]').waitFor({ timeout: 30000 })
+  aiStep.spend = sp(await page.locator('[data-testid=usage-ai-spend]').textContent())
   check(aiStep.spend?.startsWith(`за 30 дней — ${spent.posts} `) && (!cost || aiStep.spend.endsWith(cost)), `расход на чтение: «${aiStep.spend}»${cost ? `, ждали ${cost}` : ''}`)
 
   console.log('\n== батарейки')
@@ -2493,9 +2497,9 @@ DELETE FROM public.products WHERE id IN (:'a', :'b', :'c');`, { a: ours16, b: ou
     await cards(phone).nth(2).scrollIntoViewIfNeeded()
     await phone.screenshot({ path: `${SHOTS}/offers-390-cards.png` })
   }
-  await phone.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
+  await phone.goto(`${BASE}/admin/services`, { waitUntil: 'load', timeout: 120000 })
   await phone.locator('[data-testid=usage-card] [data-testid=battery-ai_limits]').waitFor({ timeout: 30000 })
-  check(await noScroll(phone), 'дашборд с батарейками на телефоне — без горизонтальной прокрутки')
+  check(await noScroll(phone), '«Платные сервисы» с батарейками на телефоне — без горизонтальной прокрутки')
   if (SHOTS)
     await phone.locator('[data-testid=usage-card]').screenshot({ path: `${SHOTS}/batteries-390.png` })
   await phone.context().close()
@@ -2560,6 +2564,9 @@ DELETE FROM public.products WHERE id IN (:'a', :'b', :'c');`, { a: ours16, b: ou
   await page.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
   await page.locator('[data-testid=purchasing-steps]').waitFor({ timeout: 30000 })
   const aiOff = await stepAi(page)
+  await page.goto(`${BASE}/admin/services`, { waitUntil: 'load', timeout: 120000 })
+  await page.locator('[data-testid=usage-ai-spend]').waitFor({ timeout: 30000 })
+  aiOff.spend = sp(await page.locator('[data-testid=usage-ai-spend]').textContent())
   check(aiOff.state === 'later' && aiOff.next === 'Ключ есть. Чтение при сборе «Товаров поставщиков» заработает после миграции базы.' && aiOff.spend === 'появится после миграции базы', `дашборд без миграции чтения — «${aiOff.next}», расход: «${aiOff.spend}»`)
   renameRead(true)
   readRenamed = false
