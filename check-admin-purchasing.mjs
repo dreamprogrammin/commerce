@@ -82,6 +82,7 @@ const OLD_LINKS = [
   '/admin/returns',
   '/admin/sales',
   '/admin/reports',
+  '/admin/council',
   '/admin/services',
   '/admin/carts',
   '/admin/promotions',
