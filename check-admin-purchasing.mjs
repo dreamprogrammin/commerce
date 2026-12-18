@@ -82,6 +82,7 @@ const OLD_LINKS = [
   '/admin/returns',
   '/admin/sales',
   '/admin/reports',
+  '/admin/services',
   '/admin/carts',
   '/admin/promotions',
   '/admin/broadcast',
@@ -422,8 +423,20 @@ try {
   // Поставщик: [имя, «N товаров · M к заказу · K каналов, L через аккаунт»]
   const supplierRows = page => page.locator('[data-testid=supplier-row]').evaluateAll(rows => rows.map(r => ['supplier-name', 'supplier-meta'].map(id => r.querySelector(`[data-testid=${id}]`).textContent.replace(/\s+/g, ' ').trim())))
   const goods = n => `${n} ${word(n, 'товар', 'товара', 'товаров')}`
+  // «Батарейки» с 18.12.2026 — в «Платных сервисах»: своя вкладка, перечитывается вместе с дашбордом
+  let svc = null
+  async function openServices() {
+    svc ??= await newPage({ width: 1366, height: 900 })
+    const done = svc.waitForResponse(r => r.url().includes('/api/admin/purchasing'), { timeout: 30000 })
+    await svc.goto(`${BASE}/admin/services`, { waitUntil: 'load', timeout: 120000 })
+    await done
+    await svc.locator('[data-testid=usage-card]').waitFor({ timeout: 30000 })
+    return svc
+  }
   // База поменялась — страницу заново, как владелец по кнопке «Обновить»
   async function refreshHub(page) {
+    if (svc)
+      await openServices()
     const done = page.waitForResponse(r => r.url().includes('/api/admin/purchasing'), { timeout: 30000 })
     await page.getByRole('button', { name: 'Обновить', exact: true }).click()
     await done
@@ -440,6 +453,7 @@ try {
 
   console.log('\n== дашборд, 1366 px')
   const page = await newPage({ width: 1366, height: 900 })
+  await openServices()
   const pageLinks = await page.locator('[data-testid=purchasing-pages] a').evaluateAll(as => as.map(a => [a.getAttribute('href'), a.textContent.trim()]))
   check(JSON.stringify(pageLinks) === JSON.stringify(PAGES), `кнопки страниц закупа по порядку: ${pageLinks.map(p => p[1]).join(', ')}`)
   // «Цифры Kaspi» стояли без иконки: в PAGE_ICON не было '/admin/kaspi' (найдено 26.11.2026)
@@ -463,15 +477,17 @@ try {
     check(await page.locator('[data-testid=demand-chart]').count() === 0, 'без цифр графика нет')
   }
   if (!hadCreds) {
-    check(await text(page, 'battery-dataforseo') !== null && sp(await page.locator('[data-testid=battery-dataforseo] [data-testid=battery-value]').textContent()) === 'ключа нет', '«Баланс DataForSEO» — ключа нет')
-    check(await page.locator('[data-testid=usage-balance]').count() === 0 && await text(page, 'usage-next') === 'не будет, пока не задан ключ', 'расход: ключа нет — само не обновится')
-    check(await page.locator('[data-testid=usage-dataforseo] a[href="/admin/demand"]').count() === 1, 'кнопка «Задать ключ» — на «Спрос на рынке»')
+    check(await text(svc, 'battery-dataforseo') !== null && sp(await svc.locator('[data-testid=battery-dataforseo] [data-testid=battery-value]').textContent()) === 'ключа нет', '«Баланс DataForSEO» — ключа нет')
+    check(await svc.locator('[data-testid=usage-balance]').count() === 0 && await text(svc, 'usage-next') === 'не будет, пока не задан ключ', 'расход: ключа нет — само не обновится')
+    check(await svc.locator('[data-testid=usage-dataforseo] a[href="/admin/demand"]').count() === 1, 'кнопка «Задать ключ» — на «Спрос на рынке»')
   }
   if (!hadRuns)
-    check(await text(page, 'usage-last') === 'ещё не было', 'расход: обновлений ещё не было')
+    check(await text(svc, 'usage-last') === 'ещё не было', 'расход: обновлений ещё не было')
   if (!hadAi)
-    check(await text(page, 'usage-ai-keys') === 'не заданы' && await page.locator('[data-testid=usage-ai] a[href="/admin/ai"]').count() === 1, 'ключей ИИ нет — кнопка на «Модели ИИ»')
+    check(await text(svc, 'usage-ai-keys') === 'не заданы' && await svc.locator('[data-testid=usage-ai] a[href="/admin/ai"]').count() === 1, 'ключей ИИ нет — кнопка на «Модели ИИ»')
 
+  check(await page.locator('[data-testid=usage-card]').count() === 0 && await page.locator('[data-testid=usage-link-card] a[href="/admin/services"]').count() === 1, '«Сервисы» на дашборде — короткой строкой со ссылкой в «Платные сервисы»')
+  check(await page.locator('[data-testid^=usage-short-]').count() === await svc.locator('[data-testid^=battery-][data-state]').count(), 'на дашборде — те же батарейки, что в «Платных сервисах»')
   const rows0 = await supplierRows(page)
   check(rows0.length === j.supplierLoad.length && rows0.every((r, i) => r[0] === j.supplierLoad[i].name && r[1].startsWith(goods(j.supplierLoad[i].products))), `поставщики — ${rows0.length} строк, товары как в базе`)
   // Строка «Без поставщика» — в списке поставщиков; без поставщиков списка нет, вместо него —
@@ -597,7 +613,7 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
   await refreshHub(page)
   const dem2 = await stepOf(page, 'demand')
   check(dem2.state === 'running' && dem2.badge === 'Идёт', `обновление спроса запрошено — шаг 2 «Идёт»: «${dem2.next}»`)
-  check((await text(page, 'usage-card')).includes('Обновление идёт — DataForSEO ещё не ответил.'), 'расход: обновление идёт')
+  check((await text(svc, 'usage-card')).includes('Обновление идёт — DataForSEO ещё не ответил.'), 'расход: обновление идёт')
 
   if (!hadCreds) {
     psql(`SELECT public.market_demand_credentials_set('${PROBE_LOGIN}', '${PROBE_PASSWORD}', :'a');`, { a: adminId })
@@ -607,7 +623,7 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
   await refreshHub(page)
   const dem3 = await stepOf(page, 'demand')
   check(dem3.state === 'action' && /не удалось/.test(dem3.next) && !dem3.facts.includes('ключ DataForSEO не задан'), `ключ задан, обновление не удалось — ждёт владельца: «${dem3.next}»`)
-  check((await text(page, 'usage-card')).includes('Последнее обновление не удалось'), 'расход: последнее обновление не удалось')
+  check((await text(svc, 'usage-card')).includes('Последнее обновление не удалось'), 'расход: последнее обновление не удалось')
   const withKey = await api('/api/admin/purchasing', adminToken)
   const keyJson = JSON.stringify(withKey.json)
   check(withKey.json?.demand?.hasKey === true && !keyJson.includes(PROBE_LOGIN) && !keyJson.includes(PROBE_PASSWORD) && !/login|last4|password/i.test(keyJson), 'ключ DataForSEO — только «задан», без логина, пароля и последних знаков')
@@ -615,22 +631,22 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
   if (probeCreds) {
     const asked = stub.log.filter(l => l.url === '/v3/appendix/user_data')
     check(asked.length > 0 && asked.every(l => l.good), asked.length ? 'за балансом — в DataForSEO с ключом из базы' : `стенд не ходит в заглушку — запустите его с DATAFORSEO_STUB_URL=http://localhost:${STUB_PORT}`)
-    const dfsValue = () => page.locator('[data-testid=battery-dataforseo] [data-testid=battery-value]').textContent().then(sp)
+    const dfsValue = () => svc.locator('[data-testid=battery-dataforseo] [data-testid=battery-value]').textContent().then(sp)
     const tb = await dfsValue()
-    check(tb === '$0,64 из $1,00' && await text(page, 'usage-balance') === 'хватит на 3 обновления', `«Баланс DataForSEO» — «${tb}», «${await text(page, 'usage-balance')}»`)
-    check(await text(page, 'usage-next') === `${nextAuto(null)} — каждое 5-е число`, `само обновится ${nextAuto(null)}`)
+    check(tb === '$0,64 из $1,00' && await text(svc, 'usage-balance') === 'хватит на 3 обновления', `«Баланс DataForSEO» — «${tb}», «${await text(svc, 'usage-balance')}»`)
+    check(await text(svc, 'usage-next') === `${nextAuto(null)} — каждое 5-е число`, `само обновится ${nextAuto(null)}`)
     for (const [balance, line] of [[0.25, 'хватит на 1 обновление — пора пополнить'], [0.1, 'не хватит ни на одно обновление — пополните баланс']]) {
       stub.balance = balance
       await refreshHub(page)
       const t = await dfsValue()
-      const u = await text(page, 'usage-balance')
+      const u = await text(svc, 'usage-balance')
       check(t === `${usd(balance)} из $1,00` && u === line, `остаток ${usd(balance)} — «${t}», «${u}»`)
     }
     stub.reject = true
     await refreshHub(page)
     const tr = await dfsValue()
-    const usageErr = sp(await page.locator('[data-testid=battery-dataforseo] [data-testid=battery-note]').textContent())
-    check(tr === 'не узнать' && usageErr === 'DataForSEO не принял логин и пароль API' && await page.locator('[data-testid=usage-balance]').count() === 0, `DataForSEO отказал — дашборд работает, причина видна: «${usageErr}»`)
+    const usageErr = sp(await svc.locator('[data-testid=battery-dataforseo] [data-testid=battery-note]').textContent())
+    check(tr === 'не узнать' && usageErr === 'DataForSEO не принял логин и пароль API' && await svc.locator('[data-testid=usage-balance]').count() === 0, `DataForSEO отказал — дашборд работает, причина видна: «${usageErr}»`)
     stub.reject = false
     stub.balance = 0.6412
   }
@@ -643,9 +659,9 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
   await refreshHub(page)
   const dem4 = await stepOf(page, 'demand')
   check(dem4.state === 'done' && dem4.facts.includes('обновлено 3 ноября') && /5-го числа/.test(dem4.next), `обновление пришло — «Готово», дата по Алматы: «${dem4.facts}»`)
-  check(await text(page, 'usage-last') === '3 ноября · $0,18', 'расход: последнее обновление — 3 ноября, $0,18 за обе задачи')
+  check(await text(svc, 'usage-last') === '3 ноября · $0,18', 'расход: последнее обновление — 3 ноября, $0,18 за обе задачи')
   if (probeCreds)
-    check(await text(page, 'usage-next') === `${nextAuto('2026-11-02T20:30:00Z')} — каждое 5-е число`, `обновляли недавно — само обновится ${nextAuto('2026-11-02T20:30:00Z')}`)
+    check(await text(svc, 'usage-next') === `${nextAuto('2026-11-02T20:30:00Z')} — каждое 5-е число`, `обновляли недавно — само обновится ${nextAuto('2026-11-02T20:30:00Z')}`)
 
   if (!hadAi) {
     psql(`SELECT public.ai_key_set('anthropic', '${PROBE_AI_KEY}', :'a');`, { a: adminId })
@@ -658,8 +674,8 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
     check(ai2.state === 'done' && (reads ? ai2.facts.startsWith(`${aiFacts} · прочитано за 30 дней: ${reads} `) : ai2.facts === aiFacts), `ключ ИИ задан, чтение подключено — «Готово»: «${ai2.facts}»`)
     check(ai2.next.startsWith('ИИ читает артикул и цену'), `дальше — чтение при сборе: «${ai2.next}»`)
     if (!reads)
-      check(await text(page, 'usage-ai-spend') === 'за 30 дней чтений не было', `расход на чтение: «${await text(page, 'usage-ai-spend')}»`)
-    check(await text(page, 'usage-ai-keys') === 'Anthropic (Claude)' && await page.locator('[data-testid=usage-ai] a[href="/admin/ai"]').count() === 0, 'расход: ключ Anthropic задан, кнопки «Добавить ключ» нет')
+      check(await text(svc, 'usage-ai-spend') === 'за 30 дней чтений не было', `расход на чтение: «${await text(svc, 'usage-ai-spend')}»`)
+    check(await text(svc, 'usage-ai-keys') === 'Anthropic (Claude)' && await svc.locator('[data-testid=usage-ai] a[href="/admin/ai"]').count() === 0, 'расход: ключ Anthropic задан, кнопки «Добавить ключ» нет')
     const aiJson = JSON.stringify((await api('/api/admin/purchasing', adminToken)).json)
     check(!aiJson.includes('probe') && !aiJson.includes(PROBE_AI_KEY.slice(-4)), 'ключ ИИ в ответе не виден ни знаком')
     psql(`INSERT INTO public.ai_settings (key, value) VALUES ('supplier_vision_model', '"openai/gpt-6.1-terra"');`)
@@ -667,7 +683,7 @@ INSERT INTO public.supplier_channels (supplier_id, invite_hash, title, chat_type
     await refreshHub(page)
     const ai3 = await stepOf(page, 'ai')
     check(ai3.state === 'action' && ai3.facts.includes('модель: gpt-6.1-terra') && /нет ключа/.test(ai3.next), `модель без ключа своего провайдера — ждёт владельца: «${ai3.next}»`)
-    check((await text(page, 'usage-ai')).includes('openai/gpt-6.1-terra'), 'расход: видна выбранная модель')
+    check((await text(svc, 'usage-ai')).includes('openai/gpt-6.1-terra'), 'расход: видна выбранная модель')
   }
   else {
     console.log('  --   ключ ИИ: на локальной базе уже есть свой — проверки ключа пропущены')

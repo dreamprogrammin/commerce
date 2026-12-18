@@ -177,7 +177,7 @@ async function main() {
       throw new Error(`вход: ${loginError}`)
     const sp = t => (t ?? '').replace(/\s+/g, ' ').trim()
 
-    await page.goto(`${BASE}/admin`, { waitUntil: 'networkidle' })
+    await page.goto(`${BASE}/admin/services`, { waitUntil: 'networkidle' })
     await page.locator('[data-testid=vercel-key-form]').waitFor({ timeout: 20000 })
     check(await page.locator('[data-testid=vercel-key-form] a[href="https://vercel.com/account/settings/tokens"]').count() === 1, 'без ключа: форма со ссылкой, где его создать')
     await page.fill('[data-testid=vercel-token]', GOOD)
@@ -197,7 +197,9 @@ async function main() {
     const deploys = await page.locator('[data-testid=vercel-deploy]').evaluateAll(els => els.map(e => e.getAttribute('data-state')))
     check(deploys.join(',') === 'READY,ERROR,READY', `сборки: боевая первой, потом превью (${deploys.join(',')})`)
     check(sp(await page.locator('[data-testid=vercel-deploy][data-state=ERROR]').textContent()).startsWith('превью · dev — упало'), 'упавшее превью — «упало»')
-    check(/^Потреблено с 1 ноября: \$28,10 \(подписка и услуги\) · услуги к концу месяца ≈ \$\d+,\d\d · сверх включённого в Pro: \$2,50$/.test(sp(await page.locator('[data-testid=vercel-total]').textContent())), `итог: «${sp(await page.locator('[data-testid=vercel-total]').textContent()).slice(0, 120)}»`)
+    // Месяц — текущий по Алматы: страж писали в ноябре, и «с 1 ноября» стояло буквой (18.12.2026)
+    const monthStart = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'long' }).format(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Almaty' }).replace(/\/\d+\//, '/1/')))
+    check(new RegExp(`^Потреблено с ${monthStart}: \\\$28,10 \\(подписка и услуги\\) · услуги к концу месяца ≈ \\$\\d+,\\d\\d · сверх включённого в Pro: \\$2,50$`).test(sp(await page.locator('[data-testid=vercel-total]').textContent())), `итог: «${sp(await page.locator('[data-testid=vercel-total]').textContent()).slice(0, 120)}»`)
     const vrow = page.locator('[data-testid=paid-row][data-name="Vercel"] [data-testid=paid-reading]')
     check(sp(await vrow.textContent()).startsWith('расход в этом месяце $28,10'), `строка Vercel в «Платных сервисах»: «${sp(await vrow.textContent())}»`)
     if (SHOTS)
@@ -211,7 +213,7 @@ async function main() {
     // 3) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
     const p2 = await phone.newPage()
-    await p2.goto(`${BASE}/admin`, { waitUntil: 'networkidle' })
+    await p2.goto(`${BASE}/admin/services`, { waitUntil: 'networkidle' })
     await p2.locator('[data-testid=vercel-services]').waitFor({ timeout: 20000 })
     const overflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     check(overflow <= 0, `телефон: без горизонтальной прокрутки (${overflow})`)

@@ -41,6 +41,7 @@ const groups: { title: string, items: NavItem[] }[] = [
       { to: '/admin/pos', label: 'Оффлайн касса', icon: 'lucide:store' },
       { to: '/admin/returns', label: 'Возвраты', icon: 'lucide:undo-2' },
       { to: '/admin/reports', label: 'Отчёты', icon: 'lucide:chart-column' },
+      { to: '/admin/services', label: 'Платные сервисы', icon: 'lucide:wallet' },
     ],
   },
   {
