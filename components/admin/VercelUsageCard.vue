@@ -6,9 +6,14 @@ import { SERVICE_RU, usdText } from '@/utils/vercelUsage'
 
 /*
  * Vercel на дашборде (21 ноября 2026). Владелец: «а ты можешь взять и в
- * версел данные и показывать в админке и давать подсказки туда». Расход за
- * месяц по услугам, прогноз, последние сборки и подсказки — что дорого и что
- * сломалось. Ключ задаёт владелец здесь; он лежит в Vault и наружу не уходит.
+ * версел данные и показывать в админке и давать подсказки туда». Расход по
+ * услугам, прогноз, последние сборки и подсказки — что дорого и что сломалось.
+ * Ключ задаёт владелец здесь; он лежит в Vault и наружу не уходит.
+ *
+ * С 18.12.2026 — за расчётный период Vercel, а не с 1-го числа, и подписка
+ * Pro в «сверх включённого» не входит: владелец увидел «уже $11,33» сверх при
+ * «On-demand $0» у Vercel — это были суточные строки самой подписки. Даты — по
+ * Лос-Анджелесу, как на странице Usage у Vercel («Nov 20 – Dec 19»).
  */
 const props = defineProps<{ vercel: VercelPanel }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -20,8 +25,13 @@ const changing = ref(false)
 const confirmDelete = ref(false)
 
 const u = computed(() => props.vercel.usage)
-// Услуги с расходом; тариф — отдельно, мелочь меньше цента не показываем
-const rows = computed(() => (u.value?.services ?? []).filter(s => s.name !== 'Pro' && s.effective >= 0.005).slice(0, 8))
+// Услуги с расходом (подписки среди них нет); мелочь меньше цента не показываем
+const rows = computed(() => (u.value?.services ?? []).filter(s => s.effective >= 0.005).slice(0, 8))
+
+const laDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'America/Los_Angeles' })
+const day = (iso: string) => laDay.format(new Date(iso))
+/** Конец у Vercel не включается: последний день — на миллисекунду раньше */
+const lastDay = (iso: string) => laDay.format(new Date(new Date(iso).getTime() - 1))
 
 function qty(n: number, unit: string) {
   const v = n >= 100 ? Math.round(n).toLocaleString('ru-RU') : (Math.round(n * 100) / 100).toLocaleString('ru-RU')
@@ -89,10 +99,17 @@ async function removeKey() {
         </a>
       </div>
       <CardDescription v-if="u" data-testid="vercel-total">
-        Потреблено с {{ new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'America/Los_Angeles' }).format(new Date(u.periodStart)) }}: <span class="font-medium text-foreground">{{ usdText(u.effective) }}</span> (подписка и услуги)<template v-if="u.forecast != null">
-          · услуги к концу месяца ≈ <span class="font-medium text-foreground">{{ usdText(u.forecast) }}</span>
+        Период Vercel {{ day(u.periodStart) }}<template v-if="u.periodEnd">
+          – {{ lastDay(u.periodEnd) }}
+        </template>.
+        Услуги<template v-if="u.dataUntil">
+          по {{ lastDay(u.dataUntil) }}
+        </template>: <span class="font-medium text-foreground">{{ usdText(u.effective) }}</span><template v-if="u.included != null">
+          из {{ usdText(u.included) }}, включённых в Pro
+        </template><template v-if="u.forecast != null">
+          · к концу периода ≈ <span class="font-medium text-foreground">{{ usdText(u.forecast) }}</span>
         </template>
-        · сверх включённого в Pro: <span :class="u.billed >= 0.01 ? 'font-medium text-red-700' : 'font-medium text-foreground'">{{ usdText(u.billed) }}</span>
+        · сверх включённого: <span :class="u.billed >= 0.01 ? 'font-medium text-red-700' : 'font-medium text-foreground'">{{ usdText(u.billed) }}</span>
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
@@ -148,7 +165,7 @@ async function removeKey() {
           <!-- Услуги -->
           <div>
             <p class="mb-1 text-xs font-medium text-muted-foreground">
-              На что ушло в этом месяце
+              На что ушло за период
             </p>
             <table class="w-full text-sm" data-testid="vercel-services">
               <tbody>

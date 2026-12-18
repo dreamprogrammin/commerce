@@ -63,7 +63,11 @@ export interface VercelPanel {
   error: string | null
 }
 
-/** Батарейка Vercel: шкалы нет — у Pro нет «остатка», есть расход и прогноз */
+/**
+ * Батарейка Vercel: шкалы нет — включённые в Pro $20 не остаток на счету, а
+ * порог, после которого услуги идут в счёт. Показываем услуги из включённого
+ * и прогноз к концу расчётного периода; подписка в «сверх» не входит (18.12.2026)
+ */
 export function vercelGauge(v: VercelPanel): Gauge | null {
   if (!v.installed)
     return null
@@ -72,9 +76,9 @@ export function vercelGauge(v: VercelPanel): Gauge | null {
   if (v.error || !v.usage)
     return { id: 'vercel', title: 'Vercel', state: 'low', level: null, value: 'нет данных', note: v.error ?? 'Vercel не ответил.', reset: null }
   const u = v.usage
-  const parts = [`расход в этом месяце ${usdText(u.effective)}`]
+  const parts = [`услуги ${usdText(u.effective)}${u.included != null ? ` из ${usdText(u.included)}` : ''}`]
   if (u.forecast != null)
-    parts.push(`услуги к концу месяца ≈ ${usdText(u.forecast)}`)
+    parts.push(`к концу периода ≈ ${usdText(u.forecast)}`)
   return {
     id: 'vercel',
     title: 'Vercel',

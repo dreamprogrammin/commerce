@@ -1,13 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VercelDeploy, VercelUsage } from '~/utils/vercelUsage'
 import process from 'node:process'
-import { aggregateCharges, billingMonthStart, forecastMonth, isPlanService } from '~/utils/vercelUsage'
+import { billingPeriod, usageSummary } from '~/utils/vercelUsage'
 
 /**
- * Vercel для админки (21 ноября 2026): проверка ключа, расход за месяц
- * (/v1/billing/charges, только на Pro) и последние сборки проекта. Ключ — в
- * Vault (миграция 20261121140000_vercel_key), наружу не уходит. Ответ держим
+ * Vercel для админки (21 ноября 2026): проверка ключа, расход за расчётный
+ * период (/v1/billing/charges, только на Pro) и последние сборки проекта. Ключ —
+ * в Vault (миграция 20261121140000_vercel_key), наружу не уходит. Ответ держим
  * 10 минут: расход у Vercel обновляется не чаще, а дашборд открывают часто.
+ *
+ * Период (с 18.12.2026) — у команды, /v2/teams/{id}: у Pro он идёт с дня
+ * подключения тарифа, и включённые $20 — на него. Команда не ответила —
+ * календарный месяц, как раньше.
  */
 const API = 'https://api.vercel.com'
 const PROJECT = 'commerce'
@@ -77,19 +81,19 @@ export function forgetVercelUsage() {
 export async function vercelUsage(key: VercelKey, now = new Date()): Promise<VercelUsage> {
   if (cache && cache.teamId === key.teamId && now.getTime() - cache.at < TTL)
     return cache.usage
-  const start = billingMonthStart(now)
   const team = `teamId=${encodeURIComponent(key.teamId)}`
-  const [charges, deploys] = await Promise.all([
-    call(key.token, `/v1/billing/charges?from=${encodeURIComponent(start.toISOString())}&to=${encodeURIComponent(now.toISOString())}&${team}`),
+  const [teamInfo, deploys] = await Promise.all([
+    call(key.token, `/v2/teams/${encodeURIComponent(key.teamId)}`).then(r => r.ok ? r.json() : null).catch(() => null),
     json<{ deployments: any[] }>(key.token, `/v6/deployments?app=${PROJECT}&limit=20&${team}`),
   ])
+  const period = billingPeriod(teamInfo, now)
+  const charges = await call(key.token, `/v1/billing/charges?from=${encodeURIComponent(period.start.toISOString())}&to=${encodeURIComponent(now.toISOString())}&${team}`)
   if (charges.status === 401 || charges.status === 403)
     throw new Error('Vercel не дал расход: ключ без доступа к оплате команды')
-  // 404 «Costs not found» — за период расхода ещё нет
-  const services = charges.status === 404 ? [] : charges.ok ? aggregateCharges(await charges.text()) : null
-  if (!services)
+  if (!charges.ok && charges.status !== 404)
     throw new Error(`Vercel ответил ${charges.status} на расход`)
-  const effective = services.reduce((n, s) => n + s.effective, 0)
+  // 404 «Costs not found» — за период расхода ещё нет
+  const summary = usageSummary(charges.ok ? await charges.text() : null, period, now)
   const list: VercelDeploy[] = (deploys.deployments ?? []).map(d => ({
     target: d.target === 'production' ? 'production' as const : 'preview' as const,
     state: String(d.state ?? d.readyState ?? ''),
@@ -100,16 +104,7 @@ export async function vercelUsage(key: VercelKey, now = new Date()): Promise<Ver
   // Последняя боевая и последние превью
   const prod = list.find(d => d.target === 'production')
   const deploysOut = [...(prod ? [prod] : []), ...list.filter(d => d.target === 'preview').slice(0, 3)]
-  const usage: VercelUsage = {
-    periodStart: start.toISOString(),
-    periodEnd: now.toISOString(),
-    services,
-    effective: Math.round(effective * 10000) / 10000,
-    billed: Math.round(services.reduce((n, s) => n + s.billed, 0) * 10000) / 10000,
-    // Подписка начисляется сама по себе — прогнозируем только услуги
-    forecast: forecastMonth(services.filter(s => !isPlanService(s.name)).reduce((n, s) => n + s.effective, 0), start, now),
-    deploys: deploysOut,
-  }
+  const usage: VercelUsage = { ...summary, deploys: deploysOut }
   cache = { at: now.getTime(), teamId: key.teamId, usage }
   return usage
 }
