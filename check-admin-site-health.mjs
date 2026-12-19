@@ -259,9 +259,15 @@ UPDATE public.paid_services SET cost = 6000, renews_on = '2027-03-01' WHERE name
     await row('ImprovMX').locator('[data-testid=paid-edit]').click()
     await page.click('[data-testid=paid-delete]')
     check(sp(await page.locator('[data-testid=paid-delete]').textContent()) === 'Точно удалить?', 'удаление — со вторым нажатием')
+    // Ждём ответ на удаление, а не «строка пропала» (19.12.2026): с 18.12 форма правки стоит на месте
+    // строки (`v-if` формы / `v-else-if` строки в PaidServicesPanel), строки нет уже с «Изменить» —
+    // ожидание срабатывало сразу, и база проверялась раньше, чем доходил DELETE
+    const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/api/admin/paid-services/'), { timeout: 10000 })
     await page.click('[data-testid=paid-delete]')
+    const delStatus = (await deleted).status()
+    await page.locator('[data-testid=paid-form]').waitFor({ state: 'detached', timeout: 10000 })
     await row('ImprovMX').waitFor({ state: 'detached', timeout: 10000 })
-    check(psql(`SELECT count(*) FROM public.paid_services WHERE name = 'ImprovMX';`) === '0', 'удалён из базы')
+    check(delStatus === 200 && psql(`SELECT count(*) FROM public.paid_services WHERE name = 'ImprovMX';`) === '0', `удалён из базы (ответ ${delStatus})`)
 
     // 5) сайт снова открывается. Время у проверок разное: с одинаковым «последней» оказывалась любая из двух (0,9 или 0,7 с)
     psql(`UPDATE public.site_health_incidents SET ended_at = now(), recovered_alerted_at = now() WHERE ended_at IS NULL;
