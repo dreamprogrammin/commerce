@@ -80,6 +80,8 @@ COMMIT;
 }
 
 const stamp = Date.now()
+// Метка строк журнала агента, которые страж вставляет на шаге «телефон» (19.12.2026)
+const LOG_MARK = `страж состояния сайта ${stamp}`
 const emails = { admin: `site-admin-${stamp}@probe.local`, buyer: `site-buyer-${stamp}@probe.local` }
 const users = []
 const errors = []
@@ -89,6 +91,7 @@ let started = false
 
 function cleanup() {
   psql(`DELETE FROM public.site_health_checks; DELETE FROM public.site_health_incidents;`)
+  psql(`DELETE FROM public.ai_agent_log WHERE summary LIKE :'mark';`, { mark: `%${LOG_MARK}%` })
   if (servicesBefore != null) {
     psql(`DELETE FROM public.paid_services;
 INSERT INTO public.paid_services SELECT * FROM json_populate_recordset(null::public.paid_services, :'rows'::json);`, { rows: servicesBefore })
@@ -170,23 +173,36 @@ UPDATE public.paid_services SET cost = 6000, renews_on = '2027-03-01' WHERE name
     const sp = t => (t ?? '').replace(/\s+/g, ' ').trim()
 
     // Сводка отвечает позже продаж (на бою так и есть: функция в Вашингтоне, база в Сеуле) —
-    // продажи не должны съезжать, когда над ними догрузится строка (21.11.2026)
+    // продажи не должны съезжать, когда над ними догрузится строка (21.11.2026).
+    // То же — карточка «Агент ИИ сегодня» (19.12.2026): она стоит между строкой и продажами и грузится
+    // своим запросом, тяжёлым (очередь Писателя). Отвечал позже продаж — карточка появлялась и сдвигала их
+    // на 204 px; страж ловил это, только когда запрос случайно опаздывал. Теперь он задержан нарочно
     let healthRequests = 0
     page.on('request', r => r.url().startsWith(`${BASE}/api/admin/site-health`) && healthRequests++)
     await page.route('**/api/admin/site-health', async (r) => {
       await sleep(1500)
       await r.continue()
     })
+    await page.route('**/api/admin/ai-agent/drafts*', async (r) => {
+      await sleep(2500)
+      await r.continue()
+    })
     await page.goto(`${BASE}/admin`)
     const yOf = sel => page.locator(sel).first().evaluate(e => Math.round(e.getBoundingClientRect().top + window.scrollY))
+    const heightOf = sel => page.locator(sel).first().evaluate(e => Math.round(e.getBoundingClientRect().height)).catch(() => null)
     await page.locator('[data-testid=stats-cards]').waitFor({ timeout: 20000 })
     const statsBefore = await yOf('[data-testid=stats-cards]')
     const stripLoading = await page.locator('[data-testid=site-health-strip]').getAttribute('data-state')
+    const agentBefore = await page.locator('[data-testid=agent-today]').count() ? await heightOf('[data-testid=agent-today]') : null
     await page.waitForFunction(() => !['loading', undefined].includes(document.querySelector('[data-testid=site-health-strip]')?.dataset.state), null, { timeout: 20000 })
+    await page.locator('[data-testid=agent-today-budget]').waitFor({ timeout: 20000 })
     await page.waitForLoadState('networkidle')
     const statsAfter = await yOf('[data-testid=stats-cards]')
-    check(stripLoading === 'loading' && statsBefore === statsAfter, `продажи на месте, пока догружается строка сайта (${statsBefore} → ${statsAfter}, строка была «${stripLoading}»)`)
+    const agentAfter = await heightOf('[data-testid=agent-today]')
+    check(stripLoading === 'loading' && statsBefore === statsAfter, `продажи на месте, пока догружаются строка сайта и агент ИИ (${statsBefore} → ${statsAfter}, строка была «${stripLoading}»)`)
+    check(agentBefore != null && agentBefore === agentAfter, `место под «Агент ИИ сегодня» занято сразу: ${agentBefore ?? 'карточки ещё нет'} → ${agentAfter} px`)
     await page.unroute('**/api/admin/site-health')
+    await page.unroute('**/api/admin/ai-agent/drafts*')
     check(healthRequests === 1, `сводка запрошена один раз на строку и карточки (${healthRequests})`)
     const strip = page.locator('[data-testid=site-health-strip]')
     check(await strip.getAttribute('data-state') === 'empty' && sp(await strip.locator('[data-testid=strip-headline]').textContent()) === 'Сайт не открывается', 'строка над продажами: «Сайт не открывается», красная')
@@ -283,8 +299,26 @@ INSERT INTO public.site_health_checks (checked_at, url, ok, status, ms) VALUES (
     // 6) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
     const p2 = await phone.newPage()
-    await p2.goto(`${BASE}/admin`, { waitUntil: 'networkidle' })
+    // Агент ИИ и на телефоне отвечает позже продаж: высота карточки не меняется (19.12.2026).
+    // Журнал на бою за день полон — 6 записей, длинных: на телефоне они переносились, и карточка росла
+    psql(`INSERT INTO public.ai_agent_log (task, status, summary, cost_usd)
+SELECT 'draft', 'done', 'Черновик «Толокар с длинным названием для проверки переноса» — товар, 20-е место, 300 показов (' || :'mark' || ', ' || g || ')', 0.0123
+FROM generate_series(1, 6) g;`, { mark: LOG_MARK })
+    await p2.route('**/api/admin/ai-agent/drafts*', async (r) => {
+      await sleep(2500)
+      await r.continue()
+    })
+    await p2.goto(`${BASE}/admin`)
+    await p2.locator('[data-testid=stats-cards]').waitFor({ timeout: 20000 })
+    const agentHeight = () => p2.locator('[data-testid=agent-today]').count().then(n => n ? p2.locator('[data-testid=agent-today]').evaluate(e => Math.round(e.getBoundingClientRect().height)) : null)
+    const p2AgentBefore = await agentHeight()
+    await p2.locator('[data-testid=agent-today-budget]').waitFor({ timeout: 20000 })
+    await p2.unroute('**/api/admin/ai-agent/drafts*')
+    const p2AgentAfter = await agentHeight()
+    const p2LogLines = await p2.locator('[data-testid=agent-today-log] li').count()
+    check(p2AgentBefore != null && p2AgentBefore === p2AgentAfter && p2LogLines === 6, `телефон: место под «Агент ИИ сегодня» занято сразу, и с полным журналом: ${p2AgentBefore ?? 'карточки ещё нет'} → ${p2AgentAfter} px, записей ${p2LogLines}`)
     await p2.locator('[data-testid=site-health]').waitFor({ timeout: 20000 })
+    await p2.waitForFunction(() => !['loading', undefined].includes(document.querySelector('[data-testid=site-health-strip]')?.dataset.state), null, { timeout: 20000 })
     const overflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     check(overflow <= 0, `телефон: без горизонтальной прокрутки (${overflow})`)
     const p2Stats = await p2.locator('[data-testid=stats-cards]').evaluate(e => Math.round(e.getBoundingClientRect().top))
