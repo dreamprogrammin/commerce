@@ -308,7 +308,73 @@ INSERT INTO public.site_health_checks (checked_at, url, ok, status, ms) VALUES (
     check(/^Проверено только что · ответ 0,9 с · за 24 ч — 9\d(,\d)?%/.test(sp(await page.locator('[data-testid=site-health-note]').textContent())), `подпись: «${sp(await page.locator('[data-testid=site-health-note]').textContent())}»`)
     check(sp(await page.locator('[data-testid=strip-headline]').textContent()) === 'Сайт работает' && /^за сутки 9\d(?:,\d)?% · ответ 0,9 с$/.test(sp(await page.locator('[data-testid=strip-facts]').textContent())), `строка: «Сайт работает», ${sp(await page.locator('[data-testid=strip-facts]').textContent())}`)
 
-    // 6) телефон
+    // Дашборд, у которого строка сайта и агент ИИ отвечают позже продаж (на бою так и есть): что над
+    // продажами, пока они догружаются, и что после. Задержки нарочные — иначе сдвиг ловится через раз
+    async function dashboardSettles(p) {
+      await p.route('**/api/admin/site-health', async (r) => {
+        await sleep(1500)
+        await r.continue()
+      })
+      await p.route('**/api/admin/ai-agent/drafts*', async (r) => {
+        await sleep(2500)
+        await r.continue()
+      })
+      await p.goto(`${BASE}/admin`)
+      await p.locator('[data-testid=stats-cards]').waitFor({ timeout: 20000 })
+      const box = sel => p.locator(sel).first().evaluate((e) => {
+        const r = e.getBoundingClientRect()
+        return { y: Math.round(r.top + window.scrollY), h: Math.round(r.height) }
+      })
+      const agentHeight = async () => await p.locator('[data-testid=agent-today]').count() ? (await box('[data-testid=agent-today]')).h : null
+      const before = {
+        stats: (await box('[data-testid=stats-cards]')).y,
+        strip: (await box('[data-testid=site-health-strip]')).h,
+        state: await p.locator('[data-testid=site-health-strip]').getAttribute('data-state'),
+        agent: await agentHeight(),
+      }
+      await p.waitForFunction(() => !['loading', undefined].includes(document.querySelector('[data-testid=site-health-strip]')?.dataset.state), null, { timeout: 20000 })
+      await p.locator('[data-testid=agent-today-budget]').waitFor({ timeout: 20000 })
+      await p.unroute('**/api/admin/site-health')
+      await p.unroute('**/api/admin/ai-agent/drafts*')
+      return {
+        before,
+        after: {
+          stats: (await box('[data-testid=stats-cards]')).y,
+          strip: (await box('[data-testid=site-health-strip]')).h,
+          agent: await agentHeight(),
+          alerts: await p.locator('[data-testid=strip-alert]').count(),
+        },
+      }
+    }
+    const stripHeld = (m, alerts) => m.before.state === 'loading' && m.after.alerts === alerts && m.before.stats === m.after.stats && m.before.strip === m.after.strip
+    // Лента тревог не влезла — у правого края гаснет; долистали до конца — гаснуть нечему
+    async function laneFades(p) {
+      const lane = p.locator('[data-testid=strip-info]')
+      const on = await lane.getAttribute('data-more') === ''
+      await lane.evaluate(e => e.scrollTo({ left: e.scrollWidth }))
+      await p.waitForFunction(() => !document.querySelector('[data-testid=strip-info]')?.hasAttribute('data-more'), null, { timeout: 3000 }).catch(() => {})
+      const off = await lane.getAttribute('data-more') == null
+      await lane.evaluate(e => e.scrollTo({ left: 0 }))
+      return on && off
+    }
+    const stripText = m => `продажи ${m.before.stats} → ${m.after.stats}, строка ${m.before.strip} → ${m.after.strip} px, была «${m.before.state}», тревог ${m.after.alerts}`
+
+    // 6) строка сайта не растёт, когда догрузится, — и с тремя тревогами (19.12.2026). Она переносилась
+    // по содержимому: на телефоне скелет 60 px, с одной тревогой ~90, и продажи съезжали; до xl — так же
+    psql(`UPDATE public.paid_services SET renews_on = (now() AT TIME ZONE 'Asia/Almaty')::date + 2 WHERE name = 'Домен uhti.kz';
+UPDATE public.paid_services SET renews_on = (now() AT TIME ZONE 'Asia/Almaty')::date + 5 WHERE name = 'Supabase';`)
+    for (const width of [1366, 1024]) {
+      const pw = await ctx.newPage()
+      await pw.setViewportSize({ width, height: 900 })
+      const m = await dashboardSettles(pw)
+      check(stripHeld(m, 3), `${width}: продажи на месте, пока догружается строка сайта с тремя тревогами (${stripText(m)})`)
+      if (SHOTS)
+        await pw.locator('[data-testid=site-health-strip]').screenshot({ path: `${SHOTS}/strip-${width}.png` })
+      check(await laneFades(pw), `${width}: лента тревог не влезла — край гаснет, долистали — нет`)
+      await pw.close()
+    }
+
+    // 7) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
     const p2 = await phone.newPage()
     // Агент ИИ и на телефоне отвечает позже продаж: высота карточки не меняется (19.12.2026).
@@ -316,21 +382,12 @@ INSERT INTO public.site_health_checks (checked_at, url, ok, status, ms) VALUES (
     psql(`INSERT INTO public.ai_agent_log (task, status, summary, cost_usd)
 SELECT 'draft', 'done', 'Черновик «Толокар с длинным названием для проверки переноса» — товар, 20-е место, 300 показов (' || :'mark' || ', ' || g || ')', 0.0123
 FROM generate_series(1, 6) g;`, { mark: LOG_MARK })
-    await p2.route('**/api/admin/ai-agent/drafts*', async (r) => {
-      await sleep(2500)
-      await r.continue()
-    })
-    await p2.goto(`${BASE}/admin`)
-    await p2.locator('[data-testid=stats-cards]').waitFor({ timeout: 20000 })
-    const agentHeight = () => p2.locator('[data-testid=agent-today]').count().then(n => n ? p2.locator('[data-testid=agent-today]').evaluate(e => Math.round(e.getBoundingClientRect().height)) : null)
-    const p2AgentBefore = await agentHeight()
-    await p2.locator('[data-testid=agent-today-budget]').waitFor({ timeout: 20000 })
-    await p2.unroute('**/api/admin/ai-agent/drafts*')
-    const p2AgentAfter = await agentHeight()
+    const m2 = await dashboardSettles(p2)
     const p2LogLines = await p2.locator('[data-testid=agent-today-log] li').count()
-    check(p2AgentBefore != null && p2AgentBefore === p2AgentAfter && p2LogLines === 6, `телефон: место под «Агент ИИ сегодня» занято сразу, и с полным журналом: ${p2AgentBefore ?? 'карточки ещё нет'} → ${p2AgentAfter} px, записей ${p2LogLines}`)
+    check(m2.before.agent != null && m2.before.agent === m2.after.agent && p2LogLines === 6, `телефон: место под «Агент ИИ сегодня» занято сразу, и с полным журналом: ${m2.before.agent ?? 'карточки ещё нет'} → ${m2.after.agent} px, записей ${p2LogLines}`)
+    check(stripHeld(m2, 3), `телефон: продажи на месте, пока догружается строка сайта с тремя тревогами (${stripText(m2)})`)
+    check(await laneFades(p2), 'телефон: лента тревог не влезла — край гаснет, долистали — нет')
     await p2.locator('[data-testid=site-health]').waitFor({ timeout: 20000 })
-    await p2.waitForFunction(() => !['loading', undefined].includes(document.querySelector('[data-testid=site-health-strip]')?.dataset.state), null, { timeout: 20000 })
     const overflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     check(overflow <= 0, `телефон: без горизонтальной прокрутки (${overflow})`)
     const p2Stats = await p2.locator('[data-testid=stats-cards]').evaluate(e => Math.round(e.getBoundingClientRect().top))
