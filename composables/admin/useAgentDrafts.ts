@@ -31,12 +31,14 @@ export interface AgentWriteOutcome {
  */
 export function useAgentDrafts(key: string, opts: { auto?: boolean, lazy?: boolean } = {}) {
   const auto = opts.auto !== false
-  const { data, error, refresh } = useAsyncData(
+  const { data, error, refresh, status } = useAsyncData(
     key,
     () => adminFetch<{ state: AgentDraftsState | null }>('/api/admin/ai-agent/drafts', auto ? {} : { query: { quiet: '1' } }),
     { server: false, immediate: !opts.lazy },
   )
   const state = computed(() => data.value?.state ?? null)
+  /** Первый ответ ещё не пришёл (19.12.2026): карточка дашборда держит под себя место, пока его ждёт. У lazy — и до первого чтения */
+  const loading = computed(() => !data.value && (status.value === 'idle' || status.value === 'pending'))
   const writing = ref(false)
 
   /** Можно писать сейчас: ключ есть, деньги есть, сегодня не все 5, очередь не пуста */
@@ -144,5 +146,5 @@ export function useAgentDrafts(key: string, opts: { auto?: boolean, lazy?: boole
     away = true
   })
 
-  return { data, state, error, refresh, writing, canWrite, write }
+  return { data, state, loading, error, refresh, writing, canWrite, write }
 }
