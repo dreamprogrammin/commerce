@@ -87,11 +87,19 @@ const users = []
 const errors = []
 const failedResponses = []
 let servicesBefore = null
+// Дашборд будит агента ИИ (с 5.12.2026): раз в сутки он пересчитывает спрос — пишет product_search_volume
+// и строку журнала. Страж возвращает их как было (19.12.2026): иначе страж черновиков агента
+// не стартует — «на локальной базе уже есть журнал агента, спрос товаров»
+let agentLogMax = null
+let demandWasEmpty = false
 let started = false
 
 function cleanup() {
   psql(`DELETE FROM public.site_health_checks; DELETE FROM public.site_health_incidents;`)
-  psql(`DELETE FROM public.ai_agent_log WHERE summary LIKE :'mark';`, { mark: `%${LOG_MARK}%` })
+  if (agentLogMax != null)
+    psql(`DELETE FROM public.ai_agent_log WHERE id > :'max';`, { max: agentLogMax })
+  if (demandWasEmpty)
+    psql(`DELETE FROM public.product_search_volume WHERE true;`)
   if (servicesBefore != null) {
     psql(`DELETE FROM public.paid_services;
 INSERT INTO public.paid_services SELECT * FROM json_populate_recordset(null::public.paid_services, :'rows'::json);`, { rows: servicesBefore })
@@ -104,6 +112,8 @@ async function main() {
   if (psql(`SELECT (SELECT count(*) FROM public.site_health_checks) + (SELECT count(*) FROM public.site_health_incidents);`) !== '0')
     throw new Error('На локальной базе уже есть проверки сторожа — страж их не трогает')
   servicesBefore = psql(`SELECT coalesce(json_agg(p), '[]') FROM public.paid_services p;`)
+  agentLogMax = psql(`SELECT coalesce(max(id), 0) FROM public.ai_agent_log;`)
+  demandWasEmpty = psql(`SELECT NOT EXISTS (SELECT 1 FROM public.product_search_volume);`) === 't'
   started = true
   const adminId = await createUser(emails.admin)
   const buyerId = await createUser(emails.buyer)
@@ -285,9 +295,11 @@ UPDATE public.paid_services SET cost = 6000, renews_on = '2027-03-01' WHERE name
     await row('ImprovMX').waitFor({ state: 'detached', timeout: 10000 })
     check(delStatus === 200 && psql(`SELECT count(*) FROM public.paid_services WHERE name = 'ImprovMX';`) === '0', `удалён из базы (ответ ${delStatus})`)
 
-    // 5) сайт снова открывается. Время у проверок разное: с одинаковым «последней» оказывалась любая из двух (0,9 или 0,7 с)
+    // 5) сайт снова открывается. Время у проверок разное: с одинаковым «последней» оказывалась любая из двух (0,9 или 0,7 с).
+    // Время проверки — по часам машины, а не now() базы (19.12.2026): «только что» считает браузер, а часы
+    // Docker-VM под нагрузкой отстают — после сборки подпись вышла «Проверено 3 мин назад»
     psql(`UPDATE public.site_health_incidents SET ended_at = now(), recovered_alerted_at = now() WHERE ended_at IS NULL;
-INSERT INTO public.site_health_checks (checked_at, url, ok, status, ms) VALUES (now(), 'https://uhti.kz/', true, 200, 900), (now() - interval '1 second', 'https://uhti.kz/catalog', true, 200, 700);`)
+INSERT INTO public.site_health_checks (checked_at, url, ok, status, ms) VALUES (:'t'::timestamptz, 'https://uhti.kz/', true, 200, 900), (:'t'::timestamptz - interval '1 second', 'https://uhti.kz/catalog', true, 200, 700);`, { t: new Date().toISOString() })
     // С «Платных сервисов» назад на дашборд — networkidle тут не наступает (обход роботов), ждём сами карточки
     await page.goto(`${BASE}/admin`, { waitUntil: 'load', timeout: 60000 })
     await panel.waitFor({ timeout: 30000 })
@@ -328,7 +340,8 @@ FROM generate_series(1, 6) g;`, { mark: LOG_MARK })
       await p2.screenshot({ path: `${SHOTS}/dashboard-top-390.png`, fullPage: false })
       await p2.locator('[data-testid=site-health]').screenshot({ path: `${SHOTS}/site-health-390.png` })
     }
-    await p2.goto(`${BASE}/admin/services`, { waitUntil: 'networkidle' })
+    // networkidle и здесь не наступает, пока идёт обход роботов (19.12.2026: 30 с не хватило) — ждём сами карточки
+    await p2.goto(`${BASE}/admin/services`, { waitUntil: 'load', timeout: 60000 })
     await p2.locator('[data-testid=paid-services]').waitFor({ timeout: 20000 })
     await p2.locator('[data-testid=usage-card]').waitFor({ timeout: 20000 })
     const svcOverflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
