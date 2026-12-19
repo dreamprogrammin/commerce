@@ -84,14 +84,43 @@ COMMIT;
 /*
  * Подставной API Vercel: сервер запущен с VERCEL_API_STUB_URL=http://127.0.0.1:8791.
  * Цифры придуманы. Принимается только GOOD; команда с проектом — вторая в списке.
+ *
+ * Строки расхода — по форме настоящих (сверено 18.12.2026 на счёте сайта): по
+ * суткам, у каждой ChargeCategory и расчётный период BillingPeriodStart/End.
+ * Подписка Pro — строки Purchase, по $20/30 в сутки, и BilledCost у неё равен
+ * EffectiveCost. Карточка складывала их в «сверх включённого»: владелец увидел
+ * «сверх включённого в Pro уже $11,33» при «On-demand $0» у самого Vercel.
+ * Период — не календарный месяц, а с дня подключения Pro (у сайта — с 20-го).
  */
 const GOOD = `stub-vercel-token-${'x'.repeat(16)}GOOD`
 const TEAM = 'team_stubTeam1234'
-const charge = (name, q, unit, eff, billed) => JSON.stringify({ ServiceName: name, ConsumedQuantity: q, ConsumedUnit: unit, EffectiveCost: eff, BilledCost: billed })
+const DAY = 86_400_000
+// Расчётный период подставной команды: начался 10 суток назад, 30 суток; данные — по вчерашние сутки
+const PERIOD_START = Math.floor(Date.now() / DAY) * DAY - 10 * DAY + 8 * 3_600_000
+const PERIOD_END = PERIOD_START + 30 * DAY
+function iso(ms) {
+  return new Date(ms).toISOString()
+}
+function charge(day, name, category, q, unit, eff, billed) {
+  return JSON.stringify({
+    ServiceName: name,
+    ChargeCategory: category,
+    ConsumedQuantity: q,
+    ConsumedUnit: unit,
+    EffectiveCost: eff,
+    BilledCost: billed,
+    ChargePeriodStart: iso(PERIOD_START + day * DAY),
+    ChargePeriodEnd: iso(PERIOD_START + (day + 1) * DAY),
+    BillingPeriodStart: iso(PERIOD_START),
+    BillingPeriodEnd: iso(PERIOD_END),
+  })
+}
 const stubHits = []
+const stubUrls = []
 const stub = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x')
   stubHits.push(u.pathname)
+  stubUrls.push(u)
   if (req.headers.authorization !== `Bearer ${GOOD}`) {
     res.writeHead(403).end('{"error":{"code":"forbidden"}}')
     return
@@ -101,13 +130,20 @@ const stub = http.createServer((req, res) => {
     return send(200, { teams: [{ id: 'team_otherTeam000', name: 'Чужая', slug: 'other' }, { id: TEAM, name: 'Проба', slug: 'proba' }] })
   if (u.pathname === '/v9/projects/commerce')
     return u.searchParams.get('teamId') === TEAM ? send(200, { id: 'prj_x', name: 'commerce' }) : send(404, { error: { code: 'not_found' } })
+  // Команда: тариф и расчётный период в мс — как у настоящей (в публичной схеме API периода нет, в ответе есть)
+  if (u.pathname === `/v2/teams/${TEAM}`)
+    return send(200, { id: TEAM, name: 'Проба', slug: 'proba', billing: { plan: 'pro', period: { start: PERIOD_START, end: PERIOD_END } } })
   if (u.pathname === '/v1/billing/charges' && u.searchParams.get('teamId') === TEAM) {
     return send(200, [
-      charge('Pro', 0, 'USD', 20, 0),
-      charge('ISR Writes', 1200000, 'Writes', 4, 1.5),
-      charge('ISR Writes', 800000, 'Writes', 2.5, 1),
-      charge('Build CPU Minutes', 300, 'minute', 1.2, 0),
-      charge('Fast Data Transfer', 3.2, 'gigabyte', 0.4, 0),
+      // Подписка — по суткам, 10 суток × $20/30; у неё BilledCost = EffectiveCost
+      ...Array.from({ length: 10 }, (_, d) => charge(d, 'Pro', 'Purchase', 20 / 30, 'USD', 20 / 30, 20 / 30)),
+      charge(0, 'Flat Rate CDN 1M', 'Purchase', 0, 'USD', 0, 0),
+      charge(2, 'Build CPU Minutes', 'Usage', 300, 'minute', 3.6, 0),
+      charge(4, 'Function Storage', 'Usage', 0.01, 'gigabyte-hour', 0.004, 1.2e-11),
+      charge(5, 'Fast Data Transfer', 'Usage', 3.2, 'gigabyte', 0.9, 0),
+      // Включённые $20 кончились — дальше услуги идут в счёт
+      charge(8, 'ISR Writes', 'Usage', 1200000, 'Writes', 12, 1.5),
+      charge(9, 'ISR Writes', 'Usage', 800000, 'Writes', 6, 1),
       'мусор',
     ].join('\n'), 'application/jsonl')
   }
@@ -187,28 +223,36 @@ async function main() {
     check(sp(await page.locator('[data-testid=vercel-key]').textContent()) === 'Ключ …GOOD, команда Проба', `подпись ключа: «${sp(await page.locator('[data-testid=vercel-key]').textContent())}»`)
 
     const names = await page.locator('[data-testid=vercel-service]').evaluateAll(els => els.map(e => e.getAttribute('data-name')))
-    check(names.join('|') === 'ISR Writes|Build CPU Minutes|Fast Data Transfer', `услуги без тарифа, дорогие первыми: ${names.join(', ')}`)
+    check(names.join('|') === 'ISR Writes|Build CPU Minutes|Fast Data Transfer', `услуги без подписки и мелочи, дорогие первыми: ${names.join(', ')}`)
     const isr = await page.locator('[data-testid=vercel-service][data-name="ISR Writes"] td').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()).join(' | '))
-    check(isr === 'Пересборки кеша страниц | 2 000 000 | $6,50', `строка ISR по-русски, строки дня сложены: «${isr}»`)
+    check(isr === 'Пересборки кеша страниц | 2 000 000 | $18', `строка ISR по-русски, строки дней сложены: «${isr}»`)
     const hints = await page.locator('[data-testid=vercel-hint]').evaluateAll(els => els.map(e => `${e.getAttribute('data-level')}:${e.textContent.replace(/\s+/g, ' ').trim()}`))
-    check(hints[0] === 'warn:Сверх включённого в Pro уже $2,50 — это придёт в счёт в конце месяца.', `подсказка о счёте: «${hints[0]}»`)
-    check(/^info:Пересборки кеша страниц — 80% расхода \(\$6,50\)\. Страницы пересобираются часто/.test(hints[1] ?? ''), `подсказка о главной статье: «${(hints[1] ?? '').slice(0, 70)}»`)
+    check(hints[0] === 'warn:Сверх включённого в Pro уже $2,50 — это придёт в счёт в конце периода.', `подсказка о счёте — только услуги, без подписки: «${hints[0]}»`)
+    check(/^info:Пересборки кеша страниц — 80% расхода \(\$18\)\. Страницы пересобираются часто/.test(hints[1] ?? ''), `подсказка о главной статье: «${(hints[1] ?? '').slice(0, 70)}»`)
     check(hints[2] === 'warn:Превью (dev) не собралось — dev.uhti.kz показывает прежнюю сборку.' && hints.length === 3, `подсказка об упавшем превью: «${hints[2]}»`)
     const deploys = await page.locator('[data-testid=vercel-deploy]').evaluateAll(els => els.map(e => e.getAttribute('data-state')))
     check(deploys.join(',') === 'READY,ERROR,READY', `сборки: боевая первой, потом превью (${deploys.join(',')})`)
     check(sp(await page.locator('[data-testid=vercel-deploy][data-state=ERROR]').textContent()).startsWith('превью · dev — упало'), 'упавшее превью — «упало»')
-    // Месяц — текущий по Алматы: страж писали в ноябре, и «с 1 ноября» стояло буквой (18.12.2026)
-    const monthStart = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'long' }).format(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Almaty' }).replace(/\/\d+\//, '/1/')))
-    check(new RegExp(`^Потреблено с ${monthStart}: \\\$28,10 \\(подписка и услуги\\) · услуги к концу месяца ≈ \\$\\d+,\\d\\d · сверх включённого в Pro: \\$2,50$`).test(sp(await page.locator('[data-testid=vercel-total]').textContent())), `итог: «${sp(await page.locator('[data-testid=vercel-total]').textContent()).slice(0, 120)}»`)
+    // Период — расчётный период Vercel, а не календарный месяц: даты — как на странице Usage у Vercel
+    // («Nov 20 – Dec 19»), последний день включительно; услуги — по последние сутки в данных (18.12.2026)
+    const day = ms => new Intl.DateTimeFormat('ru-RU', { timeZone: 'America/Los_Angeles', day: 'numeric', month: 'long' }).format(new Date(ms))
+    const total = `Период Vercel ${day(PERIOD_START)} – ${day(PERIOD_END - 1)}. Услуги по ${day(PERIOD_START + 10 * DAY - 1)}: $22,50 из $20, включённых в Pro · к концу периода ≈ $67,51 · сверх включённого: $2,50`
+    check(sp(await page.locator('[data-testid=vercel-total]').textContent()) === total, `итог: «${sp(await page.locator('[data-testid=vercel-total]').textContent()).slice(0, 170)}» (ждём «${total}»)`)
     const vrow = page.locator('[data-testid=paid-row][data-name="Vercel"] [data-testid=paid-reading]')
-    check(sp(await vrow.textContent()).startsWith('расход в этом месяце $28,10'), `строка Vercel в «Платных сервисах»: «${sp(await vrow.textContent())}»`)
+    check(sp(await vrow.textContent()).startsWith('услуги $22,50 из $20, к концу периода ≈ $67,51'), `строка Vercel в «Платных сервисах»: «${sp(await vrow.textContent())}»`)
     if (SHOTS)
       await page.locator('[data-testid=vercel]').screenshot({ path: `${SHOTS}/vercel-1366.png` })
 
     // 2) ключ наружу не уходит
     s = (await api('/api/admin/site-health', adminToken)).json
     check(bodies.every(b => !b.includes(GOOD) && !b.includes('stub-vercel-token')), 'ответы сайта ключа не содержат')
-    check(s.vercel.usage.services.length === 4, 'сводка: четыре услуги (с тарифом)')
+    const su = s.vercel.usage
+    check(su.services.length === 4 && !su.services.some(x => x.name === 'Pro' || x.name === 'Flat Rate CDN 1M'), `сводка: четыре услуги, подписки среди них нет (${su.services.map(x => x.name).join(', ')})`)
+    check(su.billed === 2.5 && su.effective === 22.504 && su.included === 20, `сводка: сверх включённого ${su.billed}, услуги ${su.effective}, включено ${su.included}`)
+    check(su.periodStart === new Date(PERIOD_START).toISOString() && su.periodEnd === new Date(PERIOD_END).toISOString(), `сводка: период команды ${su.periodStart} – ${su.periodEnd}`)
+    const asked = stubUrls.find(x => x.pathname === '/v1/billing/charges')
+    check(asked?.searchParams.get('from') === new Date(PERIOD_START).toISOString(), `расход спрошен с начала периода, а не с 1-го: from=${asked?.searchParams.get('from')}`)
+    check(stubHits.includes(`/v2/teams/${TEAM}`), 'период брался у команды')
 
     // 3) телефон
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() })
