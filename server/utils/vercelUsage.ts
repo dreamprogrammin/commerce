@@ -3,7 +3,7 @@ import type { VercelDeploy, VercelUsage } from '~/utils/vercelUsage'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { billingPeriod, usageSummary } from '~/utils/vercelUsage'
-import { VERCEL_LOGIN_PATH, VERCEL_LOGIN_TTL, vercelLoginCookieDomain } from './vercelLoginState'
+import { VERCEL_LOGIN_PATH, VERCEL_LOGIN_TTL, vercelInstallPage, vercelLoginCookieDomain } from './vercelLoginState'
 
 /**
  * Vercel для админки (21 ноября 2026): проверка ключа, расход за расчётный
@@ -121,9 +121,14 @@ export function vercelOauth(): VercelOauth | null {
   return clientId && clientSecret && /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug) ? { clientId, clientSecret, slug } : null
 }
 
-/** Страница Vercel, где владелец ставит интеграцию в свою команду */
+/**
+ * Страница Vercel, где владелец ставит интеграцию в свою команду. Не
+ * /integrations/<slug>/new: у приватной интеграции он отдаёт 404 даже владельцу
+ * (проверено 20.12.2026). Работает страница интеграции в команде — с кнопкой
+ * «Connect Account».
+ */
 export function vercelInstallUrl(o: VercelOauth, state: string): string {
-  return `${vercelStubOrigin() ?? SITE}/integrations/${encodeURIComponent(o.slug)}/new?state=${encodeURIComponent(state)}`
+  return vercelInstallPage(vercelStubOrigin() ?? SITE, o.slug, state)
 }
 
 /** Кука входа: httpOnly, только на маршруты входа, на сайт с поддоменами */

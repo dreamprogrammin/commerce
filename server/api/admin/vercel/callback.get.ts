@@ -22,7 +22,8 @@ export default defineEventHandler(async (event) => {
     return fail('config')
   if (q.error)
     return fail('denied')
-  if (!ticket || !sameVercelState(ticket.state, q.state))
+  // Без куки к Vercel не идём. Пришедший state обязан совпасть; не пришёл — решает кука
+  if (!ticket || !vercelStateOk(ticket.state, q.state))
     return fail('state')
   if (typeof q.code !== 'string' || !q.code)
     return fail('exchange')
