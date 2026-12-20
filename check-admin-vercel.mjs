@@ -145,7 +145,8 @@ const SHORT = `stub-short-token-${'z'.repeat(16)}`
 const SHORT_OTHER = `stub-short-other-${'z'.repeat(16)}`
 const CODES = { 'code-ok': [INSTALL, TEAM], 'code-other': [INSTALL_OTHER, 'team_otherTeam000'], 'code-personal': [INSTALL_PERSONAL, null] }
 const CALLBACK = `${BASE}/api/admin/vercel/callback`
-const oauth = { exchanges: [], mints: 0, installs: [] }
+// passState: вернёт ли «Vercel» state на Redirect URL — со страницы интеграции в дашборде это не описано, проверяем оба пути
+const oauth = { exchanges: [], mints: 0, installs: [], passState: true }
 
 const stubHits = []
 const stubUrls = []
@@ -156,11 +157,18 @@ const stub = http.createServer((req, res) => {
   stubUrls.push(u)
   const send = (code, body, type = 'application/json') => res.writeHead(code, { 'content-type': type }).end(typeof body === 'string' ? body : JSON.stringify(body))
 
-  // Страница установки интеграции: человек «подтвердил» — назад на Redirect URL
-  if (u.pathname === `/integrations/${SLUG}/new`) {
-    oauth.installs.push(u.searchParams.get('state'))
+  // Страница интеграции в команде владельца (vercel.com/d?to=/[team]/~/integrations/<slug>):
+  // человек нажал «Connect Account» — назад на Redirect URL. Приватную интеграцию ставят
+  // только отсюда: /integrations/<slug>/new отдаёт 404 даже владельцу (проверено 20.12.2026)
+  if (u.pathname === '/d') {
+    const to = new URL(u.searchParams.get('to') ?? '', 'http://x')
+    if (to.pathname !== `/[team]/~/integrations/${SLUG}`)
+      return send(404, { error: { message: `нет такой страницы: ${to.pathname}` } })
+    oauth.installs.push(to.searchParams.get('state'))
     const [inst, team] = CODES['code-ok']
-    const back = new URLSearchParams({ code: 'code-ok', configurationId: inst, teamId: team, next: `${STUB}/done`, state: u.searchParams.get('state') ?? '', source: 'external' })
+    const back = new URLSearchParams({ code: 'code-ok', configurationId: inst, teamId: team, next: `${STUB}/done`, source: 'external' })
+    if (oauth.passState)
+      back.set('state', to.searchParams.get('state') ?? '')
     res.writeHead(302, { location: `${CALLBACK}?${back}` }).end()
     return
   }
@@ -310,13 +318,18 @@ async function main() {
     const begun = await start.json()
     const setCookie = start.headers.get('set-cookie') ?? ''
     const cookie = setCookie.split(';')[0]
-    const state = begun.url ? new URL(begun.url).searchParams.get('state') : null
-    check(start.status === 200 && begun.url?.startsWith(`${STUB}/integrations/${SLUG}/new?state=`) && state?.length >= 32, `начало входа: адрес установки интеграции с state (${begun.url?.replace(/state=.*/, 'state=…')})`)
+    const to = begun.url ? new URL(new URL(begun.url).searchParams.get('to') ?? '', 'http://x') : null
+    const state = to?.searchParams.get('state') ?? null
+    check(start.status === 200 && begun.url?.startsWith(`${STUB}/d?to=`) && to?.pathname === `/[team]/~/integrations/${SLUG}` && state?.length >= 32, `начало входа: страница интеграции в команде владельца, state в адресе (${begun.url?.replace(/state.*/, 'state…')})`)
+    if (!state)
+      throw new Error('в адресе начала входа нет state — дальше проверять нечего')
     check(begun.since === null, 'начало входа: прежнего входа нет')
     check(/HttpOnly/i.test(setCookie) && /SameSite=Lax/i.test(setCookie) && /Path=\/api\/admin\/vercel(?:;|$)/i.test(setCookie) && /Max-Age=900/i.test(setCookie) && !/Domain=/i.test(setCookie) && cookie.startsWith('uhti_vercel_login='), `кука входа: httpOnly, Lax, только маршруты входа, 15 минут, свой хост («${setCookie.replace(/=[^;]+/, '=…')}»)`)
 
     let c = await callback({ code: 'code-ok', state })
     check(c.status === 302 && c.location === `${back}?vercel_error=state`, `возврат без куки — «state» (${c.location})`)
+    c = await callback({ code: 'code-ok' })
+    check(c.location === `${back}?vercel_error=state`, `возврат без куки и без state — «state» (${c.location})`)
     check(!oauth.exchanges.length, 'возврат без куки к Vercel не ходил — код не истрачен')
     c = await callback({ code: 'code-ok', state: `${state[0] === 'x' ? 'y' : 'x'}${state.slice(1)}` }, cookie)
     check(c.location === `${back}?vercel_error=state`, 'чужой state — «state»')
@@ -338,8 +351,9 @@ async function main() {
     check(ex?.redirect_uri === CALLBACK && ex.client_id === CLIENT_ID && ex.client_secret === CLIENT_SECRET && !ex.grant_type, 'код обменивали с Redirect URL возврата, id и секретом интеграции в теле')
 
     const mints = oauth.mints
-    c = await callback({ code: 'code-ok', state, next: 'https://evil.example/x' }, cookie)
-    check(c.location === `${back}?vercel=ok`, `удачно, но next не с Vercel — в админку (${c.location})`)
+    // Со страницы интеграции в дашборде Vercel state может не вернуться: тогда решает кука
+    c = await callback({ code: 'code-ok', next: 'https://evil.example/x' }, cookie)
+    check(c.location === `${back}?vercel=ok`, `удачно без state (установка из дашборда Vercel), next не с Vercel — в админку (${c.location})`)
     const v = loginValue()
     check(v?.installationId === INSTALL && v.teamId === TEAM && v.teamName === 'Проба' && v.admin === adminId, `вход в app_settings: установка, команда, кто входил (${JSON.stringify(v)})`)
     check(vaultRows() === '0', 'вход через Vercel Vault не тронул')
@@ -459,7 +473,9 @@ async function main() {
       await page.locator('[data-testid=vercel]').screenshot({ path: `${SHOTS}/vercel-1366.png` })
 
     if (LOGIN) {
-      // Вход поверх ключа: ключ остаётся (по нему ходит сборка без настройки входа), а вход главнее
+      // Вход поверх ключа: ключ остаётся (по нему ходит сборка без настройки входа), а вход главнее.
+      // Здесь «Vercel» state не возвращает — так может быть со страницы интеграции в дашборде
+      oauth.passState = false
       await page.click('[data-testid=vercel-change]')
       const [tab2] = await Promise.all([ctx.waitForEvent('page'), page.click('[data-testid=vercel-login]')])
       await tab2.waitForURL(`${STUB}/done`, { timeout: 20000 })

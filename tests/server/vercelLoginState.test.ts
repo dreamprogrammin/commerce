@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
-import { openVercelLoginTicket, sameVercelState, VERCEL_LOGIN_TTL, vercelLoginCookieDomain, vercelLoginTicket, vercelNextUrl } from '~/server/utils/vercelLoginState'
+import { openVercelLoginTicket, VERCEL_LOGIN_TTL, vercelInstallPage, vercelLoginCookieDomain, vercelLoginTicket, vercelNextUrl, vercelStateOk } from '~/server/utils/vercelLoginState'
 
 /**
  * Вход через Vercel (19.12.2026): кука, по которой сайт узнаёт администратора,
@@ -32,10 +32,27 @@ describe('кука входа через Vercel', () => {
     expect(openVercelLoginTicket(cookie, '', NOW)).toBeNull()
   })
 
-  it('state из адреса — только точное совпадение', () => {
-    expect(sameVercelState('abc', 'abc')).toBe(true)
-    for (const v of ['abd', 'ab', 'abcd', '', undefined, ['abc'], 123])
-      expect(sameVercelState('abc', v)).toBe(false)
+  it('state из адреса: пришёл — только точное совпадение; не пришёл — решает кука', () => {
+    expect(vercelStateOk('abc', 'abc')).toBe(true)
+    // Приватную интеграцию ставят со страницы в дашборде Vercel («Connect Account»),
+    // и вернёт ли Vercel оттуда state, не описано: без него хватает подписанной куки
+    expect(vercelStateOk('abc', undefined)).toBe(true)
+    expect(vercelStateOk('abc', '')).toBe(true)
+    for (const v of ['abd', 'ab', 'abcd', 'undefined', ['abc'], ['abc', 'abc'], 123, null])
+      expect(vercelStateOk('abc', v)).toBe(false)
+  })
+})
+
+describe('куда отправить ставить интеграцию', () => {
+  it('страница интеграции в команде владельца — команду Vercel подставит сам, state едет в адресе', () => {
+    const url = vercelInstallPage('https://vercel.com', 'uhti-admin', 'st-1_Z')
+    expect(url).toBe('https://vercel.com/d?to=%2F%5Bteam%5D%2F~%2Fintegrations%2Fuhti-admin%3Fstate%3Dst-1_Z')
+    const to = new URL(new URL(url).searchParams.get('to') ?? '', 'https://vercel.com')
+    expect(to.pathname).toBe('/[team]/~/integrations/uhti-admin')
+    expect(to.searchParams.get('state')).toBe('st-1_Z')
+    // Не /integrations/<slug>/new: у приватной интеграции он отдаёт 404 даже владельцу
+    expect(url).not.toContain('/new')
+    expect(vercelInstallPage('http://127.0.0.1:8791', 'uhti-admin-stub', 'x')).toBe('http://127.0.0.1:8791/d?to=%2F%5Bteam%5D%2F~%2Fintegrations%2Fuhti-admin-stub%3Fstate%3Dx')
   })
 })
 

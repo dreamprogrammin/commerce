@@ -13,6 +13,13 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
  * Подделать её нельзя без секрета, прочитать чужую — без доступа к браузеру
  * администратора (httpOnly).
  *
+ * 20.12.2026, когда владелец создал интеграцию: у приватной интеграции адрес
+ * установки из документации (/integrations/<slug>/new) отдаёт 404 даже
+ * владельцу. Ставят её со страницы интеграции в команде, кнопкой «Connect
+ * Account». Вернёт ли Vercel оттуда state, не описано. Поэтому пришедший state
+ * обязан совпасть, а без него решает кука. Код установки приватной интеграции
+ * выдают только команде владельца, так что подсунуть чужой код некому.
+ *
  * Здесь только чистые функции — без Nitro, их проверяют юнит-тесты.
  */
 
@@ -68,9 +75,23 @@ export function openVercelLoginTicket(cookie: string | undefined, secret: string
   return t.expires > now ? t as VercelLoginTicket : null
 }
 
-/** state из адреса совпал с тем, что в куке; сравнение — без утечки по времени */
-export function sameVercelState(ticketState: string, fromUrl: unknown): boolean {
-  return typeof fromUrl === 'string' && fromUrl.length > 0 && same(ticketState, fromUrl)
+/**
+ * state из адреса: не пришёл — решает кука (установка из дашборда Vercel может
+ * вернуться без него); пришёл — обязан совпасть с тем, что в куке. Сравнение —
+ * без утечки по времени.
+ */
+export function vercelStateOk(ticketState: string, fromUrl: unknown): boolean {
+  if (fromUrl === undefined || fromUrl === '')
+    return true
+  return typeof fromUrl === 'string' && same(ticketState, fromUrl)
+}
+
+/**
+ * Где владелец ставит интеграцию: её страница в его команде. Команду Vercel
+ * подставит сам (/d?to=/[team]/…), state едет в адресе — вдруг Vercel его вернёт.
+ */
+export function vercelInstallPage(base: string, slug: string, state: string): string {
+  return `${base}/d?to=${encodeURIComponent(`/[team]/~/integrations/${slug}?state=${state}`)}`
 }
 
 /**

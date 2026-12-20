@@ -229,10 +229,10 @@ onBeforeUnmount(stopWaiting)
       <template v-else-if="!vercel.key || changing">
         <div class="space-y-3 text-sm" data-testid="vercel-connect">
           <template v-if="vercel.login">
-            <p>Чтобы сайт видел расход Vercel, войдите через Vercel: откроется Vercel, там установите интеграцию сайта в команду, где лежит сайт. Доступ у сайта — только на чтение расхода и сборок.</p>
+            <p>Чтобы сайт видел расход Vercel, войдите через Vercel: откроется страница интеграции сайта в вашей команде Vercel, там нажмите «Connect Account» и дайте доступ к проекту commerce. Доступ у сайта — только на чтение расхода и сборок.</p>
             <div v-if="waiting" class="flex flex-wrap items-center gap-2 rounded-md bg-primary/10 p-3" data-testid="vercel-login-wait">
               <Loader2 class="size-4 shrink-0 animate-spin" />
-              <span class="min-w-0 flex-1">Жду Vercel — закончите вход во вкладке Vercel, здесь всё обновится само.</span>
+              <span class="min-w-0 flex-1">Жду Vercel — во вкладке Vercel нажмите «Connect Account», здесь всё обновится само.</span>
               <Button type="button" size="sm" variant="ghost" class="h-8" @click="stopWaiting">
                 Отмена
               </Button>
