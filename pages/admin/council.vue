@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CouncilConclusion, CouncilPage, CouncilSpeaker, CouncilStatus } from '@/utils/council'
-import { Play, Store, Users } from 'lucide-vue-next'
+import { Play, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_SEATS, COUNCIL_SPEAKER_NAME, COUNCIL_STATUS_LABEL } from '@/utils/council'
 
@@ -13,8 +13,9 @@ definePageMeta({ layout: 'admin' })
  * говорит фактами из своих таблиц за период, без ИИ. Шаг 2 — Ведущий:
  * владелец жмёт «Начать совет», и страница просит реплики по одной
  * (POST /api/admin/council/step). Ушёл со страницы или спрятал вкладку —
- * реплик никто не просит, совет на паузе; вернулся — продолжается. Дальше:
- * стол с роботами (3), роботы уходят с мест (4), сбор в 10:00 и Telegram (5).
+ * реплик никто не просит, совет на паузе; вернулся — продолжается. Шаг 3 —
+ * стол с роботами (components/admin/CouncilTable.vue) над лентой. Дальше:
+ * роботы уходят с мест (4), сбор в 10:00 и Telegram (5).
  */
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
@@ -162,14 +163,6 @@ const STATUS_TONE: Record<CouncilStatus, string> = {
   postponed: 'bg-amber-100 text-amber-800',
   cancelled: 'bg-neutral-100 text-neutral-500',
 }
-const ROBOT: Partial<Record<CouncilSpeaker | 'host', 'main' | 'counter' | 'checker' | 'reader' | 'assessor' | 'describer'>> = {
-  main: 'main',
-  counter: 'counter',
-  checker: 'checker',
-  reader: 'reader',
-  assessor: 'assessor',
-  describer: 'describer',
-}
 const when = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'long' }).format(new Date(iso))
 </script>
@@ -264,6 +257,17 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
               </p>
             </section>
 
+            <!-- Стол с роботами (шаг 3) -->
+            <section v-if="data.talk && current.meeting.status !== 'cancelled'" class="overflow-hidden px-5 pb-3 pt-2" :class="CARD">
+              <AdminCouncilTable
+                :meeting-id="current.meeting.id"
+                :status="current.meeting.status"
+                :messages="current.messages"
+                :next="writer"
+                :typing="looping"
+              />
+            </section>
+
             <!-- Итог -->
             <section v-if="conclusionGroups.length" class="flex flex-col gap-3 p-5" :class="CARD" data-testid="council-conclusions">
               <h3 class="text-base font-semibold">
@@ -296,11 +300,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
               </h3>
               <div v-for="m in talk" :key="m.id" class="flex gap-3" data-testid="council-line" :data-speaker="m.speaker" :data-kind="m.kind">
                 <div class="size-9 shrink-0">
-                  <AdminAkRobot v-if="ROBOT[m.speaker]" :role="ROBOT[m.speaker]" mood="ready" class="size-full" />
-                  <span v-else class="flex size-full items-center justify-center rounded-xl text-primary" :class="m.speaker === 'host' ? 'bg-amber-100 text-amber-700' : 'bg-primary/10'">
-                    <Users v-if="m.speaker === 'host'" class="size-5" />
-                    <Store v-else class="size-5" />
-                  </span>
+                  <AdminAkRobot :role="m.speaker" mood="ready" class="size-full" />
                 </div>
                 <div class="flex min-w-0 flex-1 flex-col gap-1">
                   <span class="text-xs font-semibold">
@@ -335,10 +335,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                 :data-speaker="r.seat.id"
               >
                 <div class="size-14 shrink-0">
-                  <AdminAkRobot v-if="ROBOT[r.seat.id]" :role="ROBOT[r.seat.id]" mood="ready" class="size-full" />
-                  <span v-else class="flex size-full items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                    <Store class="size-7" />
-                  </span>
+                  <AdminAkRobot :role="r.seat.id" mood="ready" class="size-full" />
                 </div>
                 <div class="flex min-w-0 flex-1 flex-col gap-2">
                   <div class="flex flex-wrap items-baseline gap-x-2">

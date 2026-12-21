@@ -8,6 +8,10 @@
  * вкладка не шлёт вторую реплику, итог только на фактах, выводы в «Умном
  * закупе» с «Сделано» / «Не то», отклонённое — в памяти следующего совета,
  * бюджет совета на месяц.
+ * Шаг 3 (21.12.2026) — стол с роботами: до начала дремлют, Ведущий зовёт;
+ * говорящий привстаёт с облачком, вопрос — пунктир к тому, кого спросили,
+ * три точки у того, кто пишет; итог — радуются, перенесён — грустят;
+ * облачко не вылезает за экран на 390.
  *
  * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя,
  * ключ Anthropic (заглушка 127.0.0.1:8788, настоящая модель не зовётся);
@@ -127,6 +131,58 @@ function psql(sql, vars = {}) {
   return execFileSync('docker', args, { input: sql, encoding: 'utf8' }).trim()
 }
 const sp = t => (t ?? '').replace(/\s+/g, ' ').trim()
+const SEAT_ORDER = 'host,main,counter,checker,reader,assessor,describer,seller'
+/** Стол: места по порядку, настроения, кто привстал, облачко и его рамка относительно сцены и окна */
+function tableState(page) {
+  return page.evaluate(() => {
+    const scene = document.querySelector('[data-testid=council-table]')
+    if (!scene)
+      return null
+    const seats = [...scene.querySelectorAll('[data-testid=council-seat]')]
+    const b = scene.querySelector('[data-testid=council-bubble]')
+    const sr = scene.getBoundingClientRect()
+    const br = b?.getBoundingClientRect()
+    return {
+      status: scene.dataset.status,
+      order: seats.map(e => e.dataset.speaker).join(),
+      moods: Object.fromEntries(seats.map(e => [e.dataset.speaker, e.dataset.mood])),
+      risen: seats.filter(e => e.hasAttribute('data-risen')).map(e => e.dataset.speaker),
+      riseY: Object.fromEntries(seats.map(e => [e.dataset.speaker, Math.round(e.getBoundingClientRect().top - sr.top)])),
+      bubble: b ? { speaker: b.dataset.speaker, kind: b.dataset.kind, name: b.querySelector('[data-testid=council-bubble-name]')?.textContent?.trim(), text: b.querySelector('[data-testid=council-bubble-text]')?.textContent?.trim(), left: br.left, right: br.right, inScene: br.left >= sr.left - 0.5 && br.right <= sr.right + 0.5, inView: br.left >= -0.5 && br.right <= window.innerWidth + 0.5 } : null,
+      ask: scene.querySelector('[data-testid=council-ask]')?.dataset.to ?? null,
+      typing: scene.querySelector('[data-testid=council-seat-typing]')?.dataset.speaker ?? null,
+      pageWidth: document.documentElement.scrollWidth,
+    }
+  })
+}
+/** Снимок стола: под липкой строкой админки и над нижней панелью телефона */
+async function shotTable(page, name) {
+  if (!SHOTS)
+    return
+  const el = page.locator('[data-testid=council-table]').locator('xpath=..')
+  await el.evaluate((e) => {
+    e.scrollIntoView({ block: 'start' })
+    window.scrollBy(0, -140)
+  })
+  // Нижняя панель телефона прибита к низу окна — на время снимка окно выше
+  const vp = page.viewportSize()
+  if (vp.width < 500)
+    await page.setViewportSize({ width: vp.width, height: 1800 })
+  const box = await el.boundingBox()
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, clip: box })
+  await page.setViewportSize(vp)
+}
+async function waitTable(page, test, timeout = 30000) {
+  const until = Date.now() + timeout
+  let st = null
+  while (Date.now() < until) {
+    st = await tableState(page)
+    if (st && test(st))
+      return st
+    await new Promise(r => setTimeout(r, 200))
+  }
+  return st
+}
 const serviceHeaders = { 'apikey': SERVICE, 'Authorization': `Bearer ${SERVICE}`, 'Content-Type': 'application/json' }
 const email = `probe-council-admin-${STAMP}@example.com`
 let adminId = null
@@ -275,6 +331,9 @@ COMMIT;
       inside: [...document.querySelectorAll('[data-testid=council-fact]')].every(f => f.getBoundingClientRect().right <= window.innerWidth + 0.5),
     }))
     check(fit.page <= 390 && fit.inside, `390: без прокрутки вбок, факты внутри экрана (${JSON.stringify(fit)})`)
+    const phoneTable = await waitTable(phone.page, st => !!st.bubble)
+    await shotTable(phone.page, 'table-gathered-390')
+    check(phoneTable?.order === SEAT_ORDER && phoneTable.bubble?.inView && phoneTable.bubble.inScene && phoneTable.pageWidth <= 390, `390: за столом все восемь, облачко внутри экрана (${JSON.stringify(phoneTable && { order: phoneTable.order, bubble: phoneTable.bubble, page: phoneTable.pageWidth })})`)
     if (SHOTS)
       await phone.page.screenshot({ path: `${SHOTS}/council-390.png`, fullPage: true })
 
@@ -287,9 +346,24 @@ COMMIT;
     const t = talkPage.page
     await t.locator('[data-testid=council-start]').waitFor({ timeout: 30000 })
     check(ai.calls.length === 0, 'пока владелец не нажал «Начать совет», модель не зовётся')
+    const before = await waitTable(t, st => !!st.bubble)
+    const sleepers = Object.entries(before?.moods ?? {}).filter(([s, m]) => s !== 'host' && m === 'sleep').length
+    check(before?.status === 'gathered' && before.order === SEAT_ORDER && before.moods.host === 'wait' && sleepers === 7, `стол до начала: Ведущий во главе ждёт, семь агентов дремлют (${JSON.stringify(before?.moods)})`)
+    check(before?.bubble?.speaker === 'host' && /нажмёте «Начать совет»/.test(before.bubble.text) && !before.risen.length && !before.typing, `Ведущий зовёт начать: «${before?.bubble?.text}»`)
+    await shotTable(t, 'table-gathered-1366')
     await t.locator('[data-testid=council-start]').click()
+    const first = await waitTable(t, st => st.status === 'running' && st.bubble?.kind === 'note')
+    check(first?.bubble?.speaker === 'host' && first.bubble.text === 'Начнём с корзин и сбоя Оценщика.' && first.risen.join() === 'host' && first.moods.host === 'talk', `первым — слово Ведущего, он привстал (${JSON.stringify(first?.bubble)})`)
+    check(first && first.moods.seller === 'listen' && first.moods.main === 'listen', 'остальные слушают Ведущего')
     await t.locator('[data-testid=council-typing][data-speaker=seller]').waitFor({ timeout: 30000 })
+    for (let i = 0; i < 100 && !hold.seen; i++)
+      await new Promise(r => setTimeout(r, 100))
     check(hold.seen, 'Ведущий открыл, Продавец пишет ответ — «Продавец пишет…»')
+    const asked = await waitTable(t, st => st.ask === 'seller' && st.typing === 'seller', 15000)
+    check(asked?.bubble?.name === 'Ведущий → Продавец' && asked.bubble.text === 'Что лежит в брошенных корзинах?' && asked.ask === 'seller', `вопрос — облачко «Ведущий → Продавец» и пунктир к Продавцу (${JSON.stringify(asked?.bubble)})`)
+    check(asked?.typing === 'seller' && asked.risen.join() === 'host' && asked.riseY.host < asked.riseY.main - 5, `Продавец пишет — три точки у него; Ведущий привстал (${JSON.stringify(asked?.riseY)})`)
+    check(asked?.bubble?.inScene, 'облачко не выходит за стол')
+    await shotTable(t, 'table-asked-1366')
     const opened = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
     check(opened.join() === 'host:note,host:question,host:question', `Ведущий: слово и два вопроса, вопрос самому себе отброшен (${opened.join(', ')})`)
     // Вторая вкладка не шлёт вторую реплику, пока пишется первая
@@ -309,6 +383,17 @@ COMMIT;
     await t.locator('[data-testid=council-resume]').click()
     await t.locator('[data-testid=council-conclusions]').waitFor({ timeout: 60000 })
     await t.locator('[data-testid=council-head][data-status=done]').waitFor({ timeout: 15000 })
+    // Облачка идут очередью: ответ Продавца, вопрос Оценщику, ответ, слово, итог
+    const seen = new Set()
+    const happy = await waitTable(t, (st) => {
+      if (st.bubble)
+        seen.add(`${st.bubble.speaker}:${st.bubble.kind}`)
+      return Object.values(st.moods).every(m => m === 'happy')
+    }, 60000)
+    check(happy?.bubble?.kind === 'conclusion' && happy.bubble.name === 'Ведущий · итог' && !happy.typing && !happy.ask, `итог за столом — облачко «Ведущий · итог», точек и пунктира нет (${JSON.stringify(happy?.bubble)})`)
+    check(Object.values(happy?.moods ?? {}).every(m => m === 'happy'), 'совет состоялся — все радуются')
+    await shotTable(t, 'table-done-1366')
+    check(['seller:answer', 'host:question', 'assessor:answer', 'host:conclusion'].every(k => seen.has(k)), `облачки по очереди, ни одно не проскочило: ${[...seen].join(', ')}`)
     const lines = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
     check(lines.join() === 'host:note,host:question,host:question,seller:answer,assessor:answer,host:note,host:conclusion', `весь разговор по порядку: ${lines.join(', ')}`)
     const sellerRefs = await t.locator('[data-testid=council-line][data-speaker=seller] .rounded-full').allInnerTexts()
@@ -369,6 +454,10 @@ COMMIT;
     const fourth = await api(phone.token, '/api/admin/council/gather', 'POST')
     const stale = psql(`SELECT status FROM public.ai_council_meetings WHERE id = ${third.json.id};`)
     check(fourth.json?.created === true && stale === 'postponed', `вчерашний недоговорённый — «перенесён», собран новый (${stale})`)
+    await phone.page.goto(`${BASE}/admin/council?id=${third.json.id}`)
+    const sad = await waitTable(phone.page, st => st.status === 'postponed' && Object.values(st.moods).every(m => m === 'sad'))
+    check(sad?.status === 'postponed' && Object.values(sad.moods).every(m => m === 'sad'), `совет перенесён — за столом грустят (${JSON.stringify(sad?.moods)})`)
+    await shotTable(phone.page, 'table-sad-390')
     await phone.ctx.close()
 
     // 9) миграции нет (превью dev до APPLY): строка про миграцию, сбор — 409
