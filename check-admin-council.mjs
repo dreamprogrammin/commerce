@@ -15,6 +15,11 @@
  * Шаг 4 (21.12.2026) — пока совет идёт, участники уходят со своих мест на
  * «Прокачать ИИ» и «Умном закупе» (стул с табличкой «На совете»), гуляющие —
  * в пункт меню «Совет»; брошенный дольше 5 минут — все возвращаются.
+ * Шаг 5 (21.12.2026) — расписание: адрес сайта в админке, база в 10:00 зовёт
+ * сайт с секретом из Vault, сайт собирает совет, база пишет владельцу через
+ * send-user-telegram (здесь — заглушка 0.0.0.0:8795, настоящий Telegram не
+ * зовётся), в 20:00 несостоявшийся — «не состоялся», брошенный — «перенесён».
+ * База видит WSL только по адресу eth0 — его страж и подставляет.
  *
  * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя,
  * ключ Anthropic (заглушка 127.0.0.1:8788, настоящая модель не зовётся);
@@ -221,6 +226,26 @@ let renamed = false
 let started = false
 const ids = { log: [], cart: null, question: null }
 const errors = []
+
+// Расписание (шаг 5): заглушка send-user-telegram и прежние настройки
+const tgCalls = []
+const tgStub = http.createServer((req, res) => {
+  const chunks = []
+  req.on('data', c => chunks.push(c))
+  req.on('end', () => {
+    tgCalls.push({ path: new URL(req.url, 'http://x').pathname, secret: req.headers['x-internal-secret'] ?? '', body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') })
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+  })
+})
+let settingsSaved = null
+function settingsBack() {
+  if (settingsSaved === null)
+    return
+  psql(`DELETE FROM public.app_settings WHERE key IN ('functions_url', 'council_site_url');`)
+  for (const [k, v] of Object.entries(settingsSaved))
+    psql(`INSERT INTO public.app_settings (key, value) VALUES (:'k', :'v');`, { k, v })
+  settingsSaved = null
+}
 
 function tablesBack() {
   if (renamed) {
@@ -551,6 +576,67 @@ COMMIT;
     await off.ctx.close()
     tablesBack()
 
+    // 10) шаг 5: расписание
+    const eth0 = execFileSync('sh', ['-c', 'ip -4 addr show eth0 | grep -oP \'inet \\K[\\d.]+\''], { encoding: 'utf8' }).trim()
+    settingsSaved = Object.fromEntries(psql(`SELECT key || '|' || value FROM public.app_settings WHERE key IN ('functions_url', 'council_site_url');`).split('\n').filter(Boolean).map(l => l.split('|')))
+    psql(`DELETE FROM public.app_settings WHERE key = 'council_site_url';`)
+    await new Promise(r => tgStub.listen(8795, '0.0.0.0', r))
+    const sch = await open({ width: 1366, height: 900 })
+    await sch.page.locator('[data-testid=council-schedule-state]').waitFor({ timeout: 30000 })
+    check(sp(await sch.page.locator('[data-testid=council-schedule-state]').textContent()).startsWith('Выключено') && await sch.page.locator('[data-testid=council-site-save]').isDisabled(), 'расписание: адреса нет — «Выключено», сохранять нечего')
+    const badSite = await fetch(`${BASE}/api/admin/council/site`, { method: 'POST', headers: { 'Authorization': `Bearer ${sch.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'http://dev.uhti.kz' }) }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }))
+    check(badSite.status === 400 && badSite.json?.message === 'Нужен адрес с https://', `адрес без https — 400 «${badSite.json?.message}»`)
+    await sch.page.locator('[data-testid=council-site-input]').fill('https://Dev.Uhti.kz/admin/council')
+    await sch.page.locator('[data-testid=council-site-save]').click()
+    await sch.page.locator('[data-testid=council-schedule-state][data-on]').waitFor({ timeout: 15000 })
+    const savedSite = psql(`SELECT value FROM public.app_settings WHERE key = 'council_site_url';`)
+    check(savedSite === 'https://dev.uhti.kz' && await sch.page.locator('[data-testid=council-site-input]').inputValue() === 'https://dev.uhti.kz', `«Сохранить» — адрес без пути: ${savedSite}`)
+    check(/10:00.*Telegram.*20:00/.test(sp(await sch.page.locator('[data-testid=council-schedule-state]').textContent())), 'расписание включено: «10:00 … Telegram … до 20:00»')
+    if (SHOTS)
+      await sch.page.locator('[data-testid=council-schedule]').screenshot({ path: `${SHOTS}/council-schedule-1366.png` })
+    // Вызов расписания без секрета или с чужим — 403, совет не собирается
+    const countBefore = psql(`SELECT count(*) FROM public.ai_council_meetings;`)
+    const noSecret = await fetch(`${BASE}/api/cron/council-gather`, { method: 'POST' }).then(r => r.status)
+    const wrongSecret = await fetch(`${BASE}/api/cron/council-gather`, { method: 'POST', headers: { 'x-internal-secret': 'x'.repeat(64) } }).then(r => r.status)
+    check(noSecret === 403 && wrongSecret === 403 && psql(`SELECT count(*) FROM public.ai_council_meetings;`) === countBefore, `без секрета и с чужим — 403, совета нет (${noSecret}, ${wrongSecret})`)
+    // 10:00: база зовёт сайт стенда, сайт собирает, база пишет владельцу в заглушку
+    psql(`UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE status IN ('gathered', 'running', 'paused');`)
+    psql(`DELETE FROM public.app_settings WHERE key IN ('functions_url', 'council_site_url'); INSERT INTO public.app_settings (key, value) VALUES ('functions_url', :'f'), ('council_site_url', :'s');`, { f: `http://${eth0}:8795`, s: `http://${eth0}:${new URL(BASE).port}` })
+    psql(`SELECT public.council_tick();`)
+    const auto = await waitFor(async () => psql(`SELECT coalesce((SELECT id || '|' || (gathered_by IS NULL) || '|' || (SELECT count(*) FROM public.ai_council_messages m WHERE m.meeting_id = c.id) FROM public.ai_council_meetings c WHERE status = 'gathered'), '')`), v => !!v, 40000)
+    const [autoId, autoNoAdmin, autoMsgs] = (auto ?? '').split('|')
+    check(!!autoId && autoNoAdmin === 'true' && autoMsgs === '7', `10:00 — совет собран расписанием: без администратора, 7 докладов (${auto})`)
+    const told = await waitFor(async () => tgCalls.find(c => c.path === '/send-user-telegram') ?? null, v => !!v, 20000)
+    const realSecret = psql(`SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'internal_functions_secret';`)
+    check(told?.body.title === 'Совет агентов собран' && /до 20:00/.test(told.body.body) && told.secret === realSecret && typeof told.body.chat_id === 'number', `владельцу — «Совет агентов собран … до 20:00», с секретом (${told?.body.title})`)
+    check(Array.isArray(told?.body.buttons) && told.body.buttons.length === 0, 'адрес сайта без https — без кнопки (Telegram открывает только https)')
+    // Кнопка — на совет по https
+    tgCalls.length = 0
+    psql(`UPDATE public.app_settings SET value = 'https://dev.uhti.kz' WHERE key = 'council_site_url'; UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE status = 'gathered';`)
+    const manualId = psql(`INSERT INTO public.ai_council_meetings (status, period_from, period_to) VALUES ('gathered', now() - interval '1 day', now()) RETURNING id;`).split('\n')[0]
+    const told2 = await waitFor(async () => tgCalls[0] ?? null, v => !!v, 20000)
+    check(told2?.body.buttons?.[0]?.text === 'Открыть совет' && told2.body.buttons[0].url === `https://dev.uhti.kz/admin/council?id=${manualId}`, `кнопка «Открыть совет» → ${told2?.body.buttons?.[0]?.url}`)
+    // Собранный администратором — без сообщения: он и так на странице
+    tgCalls.length = 0
+    psql(`UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE status = 'gathered';`)
+    const byHand = await api(sch.token, '/api/admin/council/gather', 'POST')
+    await new Promise(r => setTimeout(r, 3000))
+    check(byHand.json?.created === true && tgCalls.length === 0, `собран кнопкой — в Telegram не пишем (${tgCalls.length})`)
+    // 20:00: не начатый — «не состоялся»; брошенный — «перенесён»; идущий — не трогаем (открытый совет один — по очереди)
+    const row = id => psql(`SELECT status || '|' || coalesce(summary, '') FROM public.ai_council_meetings WHERE id = ${id};`).split('|')
+    const closed1 = psql(`SELECT public.council_close_day();`)
+    const [st1, sum1] = row(byHand.json.id)
+    check(st1 === 'cancelled' && /до 20:00/.test(sum1) && closed1 === '1', `20:00 — не начатый «не состоялся»: «${sum1}»`)
+    psql(`UPDATE public.ai_council_meetings SET status = 'running', started_at = now() - interval '30 minutes', last_turn_at = now() - interval '10 minutes', summary = NULL WHERE id = ${manualId};`)
+    psql(`SELECT public.council_close_day();`)
+    const [st2, sum2] = row(manualId)
+    check(st2 === 'postponed' && /до 20:00/.test(sum2), `20:00 — брошенный «перенесён»: «${sum2}»`)
+    psql(`UPDATE public.ai_council_meetings SET status = 'running', started_at = now() - interval '30 minutes', last_turn_at = now() - interval '1 minute', summary = NULL, finished_at = NULL WHERE id = ${byHand.json.id};`)
+    const closed3 = psql(`SELECT public.council_close_day();`)
+    check(row(byHand.json.id)[0] === 'running' && closed3 === '0', `20:00 — идущий прямо сейчас не трогаем (закрыто ${closed3})`)
+    await sch.ctx.close()
+    settingsBack()
+
     check(!errors.length, `ошибок в консоли нет${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`)
   }
   finally {
@@ -571,6 +657,8 @@ catch (e) {
 }
 finally {
   tablesBack()
+  settingsBack()
+  tgStub.close()
   if (started) {
     psql(`DELETE FROM public.ai_council_meetings; DELETE FROM public.ai_usage_daily; DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';`)
     if (ids.log.length)

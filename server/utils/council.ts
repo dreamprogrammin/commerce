@@ -269,13 +269,14 @@ async function talkInstalled(db: SupabaseClient): Promise<boolean> {
 
 /** Страница «Совет»: последние советы и выбранный (по умолчанию — открытый или последний) */
 export async function councilPage(db: SupabaseClient, id: number | null, now = new Date()): Promise<CouncilPage> {
-  const [list, talk] = await Promise.all([
+  const [list, talk, schedule] = await Promise.all([
     db.from('ai_council_meetings').select('*').order('gathered_at', { ascending: false }).limit(30),
     talkInstalled(db).catch(() => false),
+    councilSchedule(db),
   ])
   const budget = { spentUsd: 0, budgetUsd: COUNCIL_BUDGET_USD }
   if (councilNotInstalled(list.error))
-    return { installed: false, talk: false, meetings: [], current: null, budget }
+    return { installed: false, talk: false, meetings: [], current: null, budget, schedule }
   if (list.error)
     fail(list.error)
   const meetings = (list.data ?? []).map(toMeeting)
@@ -284,7 +285,7 @@ export async function councilPage(db: SupabaseClient, id: number | null, now = n
   if (!pick) {
     if (id != null)
       throw createError({ statusCode: 404, message: 'Совет не найден' })
-    return { installed: true, talk, meetings, current: null, budget }
+    return { installed: true, talk, meetings, current: null, budget, schedule }
   }
   const [msgs, concl] = await Promise.all([
     db.from('ai_council_messages').select('*').eq('meeting_id', pick.id).order('id'),
@@ -294,7 +295,7 @@ export async function councilPage(db: SupabaseClient, id: number | null, now = n
     fail(msgs.error)
   if (concl.error)
     fail(concl.error)
-  return { installed: true, talk, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget }
+  return { installed: true, talk, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget, schedule }
 }
 
 /**
@@ -313,4 +314,35 @@ export async function councilLive(db: SupabaseClient, now = new Date()): Promise
   if (error || !m)
     return null
   return councilIsLive({ status: m.status, startedAt: m.started_at, lastTurnAt: m.last_turn_at, lockUntil: m.lock_until }, now) ? { id: m.id } : null
+}
+
+// ---------- Сбор по расписанию (шаг 5, 21.12.2026) ----------
+
+const SITE_KEY = 'council_site_url'
+
+/** Есть ли расписание (миграция 20261221120000) и куда оно стучится */
+export async function councilSchedule(db: SupabaseClient): Promise<CouncilPage['schedule']> {
+  // Функции нет — PostgREST отвечает ошибкой; пустой секрет — просто false
+  const probe = await db.rpc('council_cron_secret_ok', { p_secret: '' })
+  if (probe.error)
+    return { installed: false, siteUrl: null }
+  const { data } = await db.from('app_settings').select('value').eq('key', SITE_KEY).maybeSingle()
+  return { installed: true, siteUrl: (data as { value: string } | null)?.value ?? null }
+}
+
+/** Адрес сайта для расписания; null — выключить */
+export async function setCouncilSiteUrl(db: SupabaseClient, url: string | null): Promise<void> {
+  const r = url
+    ? await db.from('app_settings').upsert({ key: SITE_KEY, value: url, updated_at: new Date().toISOString() })
+    : await db.from('app_settings').delete().eq('key', SITE_KEY)
+  if (r.error)
+    fail(r.error)
+}
+
+/** Вызов от расписания базы: тот же секрет из Vault, что у эдж-функций */
+export async function councilCronAllowed(db: SupabaseClient, secret: string | null | undefined): Promise<boolean> {
+  if (!secret)
+    return false
+  const { data, error } = await db.rpc('council_cron_secret_ok', { p_secret: secret })
+  return !error && data === true
 }

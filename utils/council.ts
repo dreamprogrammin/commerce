@@ -70,6 +70,8 @@ export interface CouncilPage {
   current: { meeting: CouncilMeeting, messages: CouncilMessage[], conclusions: CouncilConclusion[] } | null
   /** Бюджет совета за месяц по Алматы */
   budget: { spentUsd: number, budgetUsd: number }
+  /** Сбор по расписанию (шаг 5): installed — миграция 20261221120000; siteUrl — куда стучится расписание */
+  schedule: { installed: boolean, siteUrl: string | null }
 }
 
 /** Кто за столом — по порядку докладов */
@@ -579,4 +581,30 @@ export function councilIsLive(m: { status: string, startedAt: string | null, las
     return true
   const last = Math.max(m.lastTurnAt ? Date.parse(m.lastTurnAt) : 0, m.startedAt ? Date.parse(m.startedAt) : 0)
   return t - last <= COUNCIL_LIVE_MS
+}
+
+// ---------- Сбор по расписанию (шаг 5, 21.12.2026) ----------
+
+/**
+ * Адрес сайта для расписания: «dev.uhti.kz», «https://dev.uhti.kz/admin» →
+ * «https://dev.uhti.kz». Только https и только имя сайта — расписание
+ * дописывает путь само, а кнопка в Telegram открывается лишь по https.
+ * Пусто — расписание выключено (null). Не адрес — ошибка с причиной.
+ */
+export function councilSiteUrl(input: string): { ok: true, url: string | null } | { ok: false, error: string } {
+  const raw = input.trim()
+  if (!raw)
+    return { ok: true, url: null }
+  let u: URL
+  try {
+    u = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)
+  }
+  catch {
+    return { ok: false, error: 'Это не адрес сайта' }
+  }
+  if (u.protocol !== 'https:')
+    return { ok: false, error: 'Нужен адрес с https://' }
+  if (!/^[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(u.hostname) || u.username || u.password)
+    return { ok: false, error: 'Это не адрес сайта' }
+  return { ok: true, url: `https://${u.host.toLowerCase()}` }
 }
