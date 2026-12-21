@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centsToUsd, claudeModelLabel, costByDay, costByModel, hourFloorUtc, looksLikeAdminKey, monthStartUtc } from '~/utils/claudeCost'
+import { centsToUsd, claudeModelLabel, costByDay, costByModel, hourFloorUtc, keyExpiry, keyExpiryInput, looksLikeAdminKey, monthStartUtc } from '~/utils/claudeCost'
 
 function row(day: string, model: string | null, amount: string) {
   return {
@@ -61,5 +61,27 @@ describe('claudeCost', () => {
     expect(looksLikeAdminKey(`sk-ant-api03-${'a'.repeat(40)}`)).toBe(false)
     expect(looksLikeAdminKey(`sk-ant-admin01- ${'a'.repeat(40)}`)).toBe(false)
     expect(looksLikeAdminKey(`sk-ant-admin01-${'a'.repeat(400)}`)).toBe(false)
+  })
+})
+
+describe('срок ключа', () => {
+  it('ввод: пусто — без срока, мусор и несуществующая дата — ошибка', () => {
+    expect(keyExpiryInput('')).toEqual({ ok: true, date: null })
+    expect(keyExpiryInput(null)).toEqual({ ok: true, date: null })
+    expect(keyExpiryInput('2027-12-21')).toEqual({ ok: true, date: '2027-12-21' })
+    expect(keyExpiryInput('21.12.2027').ok).toBe(false)
+    expect(keyExpiryInput('2027-02-30').ok).toBe(false)
+    expect(keyExpiryInput(42).ok).toBe(false)
+  })
+
+  it('дни по Алматы и подсветка: 14 — жёлтым, 7 — красным', () => {
+    // 21.12 19:30 UTC — в Алматы уже 22.12
+    const now = new Date('2026-12-21T19:30:00Z')
+    expect(keyExpiry('2027-12-22', now)).toEqual({ days: 365, level: 'ok' })
+    expect(keyExpiry('2027-01-05', now)).toEqual({ days: 14, level: 'soon' })
+    expect(keyExpiry('2026-12-29', now)).toEqual({ days: 7, level: 'urgent' })
+    expect(keyExpiry('2026-12-22', now)).toEqual({ days: 0, level: 'urgent' })
+    expect(keyExpiry('2026-12-21', now)).toEqual({ days: -1, level: 'expired' })
+    expect(keyExpiry(null, now)).toBeNull()
   })
 })
