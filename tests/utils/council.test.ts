@@ -1,6 +1,6 @@
 import type { CouncilRaw } from '~/utils/council'
 import { describe, expect, it } from 'vitest'
-import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, councilFactIndex, councilHistoryText, councilPeriod, councilReports, councilReportsText, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
+import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, councilFactIndex, councilHistoryText, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
 
 const now = new Date('2026-12-18T05:00:00Z')
 
@@ -167,5 +167,53 @@ describe('совет, шаг 2: тексты для модели', () => {
     expect(t).toContain('Владелец сделал:\n- Докупить')
     expect(t).toContain('второй раз — владельцу):\n- Сезон')
     expect(councilHistoryText({ decided: [], postponed: [] })).toBe('Прошлых решений владельца ещё нет.')
+  })
+})
+
+describe('councilScenePlan — порядок реплик за столом', () => {
+  const m = (id: number, speaker: any, kind: any, addressee: any = null) => ({ id, speaker, kind, body: `${speaker}-${kind}-${id}`, addressee })
+  const ids = (items: { id: number }[]) => items.map(i => i.id)
+
+  it('доклады не идут, вопрос — перед ответом того, кого спросили', () => {
+    const msgs = [
+      m(1, 'main', 'report'),
+      m(2, 'host', 'note'),
+      m(3, 'host', 'question', 'counter'),
+      m(4, 'host', 'question', 'seller'),
+      m(5, 'counter', 'answer'),
+      m(6, 'seller', 'answer'),
+    ]
+    expect(ids(councilScenePlan(msgs, 'host'))).toEqual([2, 3, 5, 4, 6])
+  })
+
+  it('неотвеченный вопрос — последним и только тому, кто пишет', () => {
+    const msgs = [m(2, 'host', 'note'), m(3, 'host', 'question', 'counter'), m(4, 'host', 'question', 'seller'), m(5, 'counter', 'answer')]
+    expect(ids(councilScenePlan(msgs, 'seller'))).toEqual([2, 3, 5, 4])
+    // Совет на паузе у Ведущего — висящих вопросов не показываем
+    expect(ids(councilScenePlan(msgs, 'host'))).toEqual([2, 3, 5])
+    expect(ids(councilScenePlan(msgs, null))).toEqual([2, 3, 5])
+  })
+
+  it('второй вопрос тому же агенту в следующем круге — к своему ответу', () => {
+    const msgs = [
+      m(2, 'host', 'note'),
+      m(3, 'host', 'question', 'counter'),
+      m(4, 'counter', 'answer'),
+      m(5, 'host', 'note'),
+      m(6, 'host', 'question', 'counter'),
+      m(7, 'counter', 'answer'),
+      m(8, 'host', 'conclusion'),
+    ]
+    expect(ids(councilScenePlan(msgs, null))).toEqual([2, 3, 4, 5, 6, 7, 8])
+  })
+
+  it('порядок по id, даже если пришли вразнобой', () => {
+    expect(ids(councilScenePlan([m(5, 'counter', 'answer'), m(3, 'host', 'question', 'counter'), m(2, 'host', 'note')], null))).toEqual([2, 3, 5])
+  })
+
+  it('облачко держится 2.5–9 с', () => {
+    expect(councilSceneDwell('')).toBe(2500)
+    expect(councilSceneDwell('x'.repeat(100))).toBe(6000)
+    expect(councilSceneDwell('x'.repeat(4000))).toBe(9000)
   })
 })

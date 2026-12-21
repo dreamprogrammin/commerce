@@ -25,6 +25,8 @@ export type TeamStepId = 'pour' | 'clean' | 'demand' | 'results' | 'drafts'
 export type TeamStepStatus = 'wait' | 'run' | 'done' | 'skip' | 'fail'
 /** read, weigh, write — роботы «Умного закупа» (utils/buyTeam.ts, 11.12.2026): газета, весы, перо */
 export type TeamMood = 'drink' | 'wake' | 'clean' | 'count' | 'check' | 'type' | 'read' | 'weigh' | 'write' | 'sleep' | 'happy' | 'wait' | 'ready'
+  /** За столом «Совета» (21.12.2026): говорит, слушает говорящего, совет перенесён */
+  | 'talk' | 'listen' | 'sad'
 
 export const TEAM_STEPS: readonly { id: TeamStepId, robot: TeamRobotId, title: string }[] = [
   { id: 'pour', robot: 'main', title: 'Налить свежее из Google' },

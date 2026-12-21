@@ -505,3 +505,55 @@ export function councilHistoryText(h: CouncilHistory): string {
     lines.push('Перенесено на прошлом совете (второй раз — владельцу):', ...h.postponed.map(t => `- ${t}`))
   return lines.length ? lines.join('\n') : 'Прошлых решений владельца ещё нет.'
 }
+
+// ---------- Стол с роботами (шаг 3, 21.12.2026) ----------
+
+/** Что показывает стол: реплика в облачке у говорящего */
+export interface CouncilSceneItem {
+  /** id сообщения */
+  id: number
+  speaker: CouncilSpeaker
+  kind: CouncilMessage['kind']
+  body: string
+  addressee: CouncilSeatId | null
+}
+
+/**
+ * Порядок показа реплик за столом. Ведущий пишет заметку и все вопросы круга
+ * разом, а агенты отвечают по одному — поэтому вопрос ставится прямо перед
+ * ответом того, кого спросили: «Ведущий → Счётчик», «Счётчик», «Ведущий →
+ * Проверяющий», «Проверяющий». Вопрос, ответа на который ещё нет, идёт
+ * последним — только тому, кто пишет сейчас (next); остальные ждут своей
+ * очереди. Доклады за стол не идут — они карточками ниже.
+ */
+export function councilScenePlan(
+  messages: Pick<CouncilMessage, 'id' | 'speaker' | 'kind' | 'body' | 'addressee'>[],
+  next: CouncilSpeaker | null,
+): CouncilSceneItem[] {
+  const item = (m: (typeof messages)[number]): CouncilSceneItem => ({ id: m.id, speaker: m.speaker, kind: m.kind, body: m.body, addressee: m.addressee })
+  const asked = new Map<CouncilSeatId, (typeof messages)[number][]>()
+  const out: CouncilSceneItem[] = []
+  for (const m of [...messages].sort((a, b) => a.id - b.id)) {
+    if (m.kind === 'report')
+      continue
+    if (m.kind === 'question' && m.addressee) {
+      asked.set(m.addressee, [...(asked.get(m.addressee) ?? []), m])
+      continue
+    }
+    if (m.kind === 'answer' && m.speaker !== 'host') {
+      const q = asked.get(m.speaker)?.shift()
+      if (q)
+        out.push(item(q))
+    }
+    out.push(item(m))
+  }
+  const waiting = next && next !== 'host' ? asked.get(next)?.[0] : undefined
+  if (waiting)
+    out.push(item(waiting))
+  return out
+}
+
+/** Сколько держать реплику в облачке, мс: прочитать начало и не заскучать */
+export function councilSceneDwell(body: string): number {
+  return Math.min(9000, 2500 + body.length * 35)
+}

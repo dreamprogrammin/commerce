@@ -20,16 +20,21 @@ import type { BuyAgentId } from '@/utils/buyTeam'
  * 11.12.2026 — команда «Умного закупа»: Читатель с газетой (читает посты
  * поставщиков), Оценщик с весами (взвешивает спрос), Описатель с пером и
  * листом (пишет тексты новинкам).
+ *
+ * 21.12.2026 — стол «Совета»: Ведущий с молоточком и Продавец с кассой;
+ * настроения talk (рот шевелится), listen (голова и глаза к говорящему по look),
+ * sad (совет перенесён).
  */
 const props = withDefaults(defineProps<{
   mood: TeamMood
-  role?: TeamRobotId | BuyAgentId
+  role?: AkRobotRole
   failed?: boolean
   look?: { x: number, y: number } | null
   walk?: 'walk' | 'run' | null
 }>(), { role: 'main', failed: false, look: null, walk: null })
 
-const TONE: Record<TeamRobotId | BuyAgentId, { bulb: string, band: string }> = {
+type AkRobotRole = TeamRobotId | BuyAgentId | 'host' | 'seller'
+const TONE: Record<AkRobotRole, { bulb: string, band: string }> = {
   main: { bulb: 'fill-sky-400', band: 'fill-sky-300' },
   cleaner: { bulb: 'fill-amber-400', band: 'fill-amber-300' },
   counter: { bulb: 'fill-emerald-400', band: 'fill-emerald-300' },
@@ -38,6 +43,8 @@ const TONE: Record<TeamRobotId | BuyAgentId, { bulb: string, band: string }> = {
   reader: { bulb: 'fill-teal-400', band: 'fill-teal-300' },
   assessor: { bulb: 'fill-orange-400', band: 'fill-orange-300' },
   describer: { bulb: 'fill-fuchsia-400', band: 'fill-fuchsia-300' },
+  host: { bulb: 'fill-yellow-400', band: 'fill-yellow-300' },
+  seller: { bulb: 'fill-indigo-400', band: 'fill-indigo-300' },
 }
 const EYES: Partial<Record<TeamMood, string>> = {
   wait: 'ak-eyes--look',
@@ -49,11 +56,13 @@ const EYES: Partial<Record<TeamMood, string>> = {
   read: 'ak-eyes--dart',
   weigh: 'ak-eyes--side',
   write: 'ak-eyes--down',
+  listen: 'ak-eyes--aim',
+  sad: 'ak-eyes--down',
 }
 const tone = computed(() => TONE[props.role])
 const asleep = computed(() => props.mood === 'sleep')
 /** Инструмент в обеих руках перед собой — руки согнуты к нему */
-const front = computed(() => ['writer', 'counter', 'reader', 'describer'].includes(props.role))
+const front = computed(() => ['writer', 'counter', 'reader', 'describer', 'seller'].includes(props.role))
 const aim = computed(() => ({
   ...(props.look ? { '--ak-lx': props.look.x.toFixed(2), '--ak-ly': props.look.y.toFixed(2) } : {}),
   ...(props.walk ? { '--ak-step': props.walk === 'run' ? '0.26s' : '0.42s' } : {}),
@@ -96,6 +105,8 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
       </g>
       <!-- Рот -->
       <path v-if="mood === 'happy'" d="M 60 62 q 10 8 20 0" class="stroke-sky-300" stroke-width="2.5" fill="none" stroke-linecap="round" />
+      <path v-else-if="mood === 'sad'" d="M 61 66 q 9 -6 18 0" class="stroke-sky-300" stroke-width="2.5" fill="none" stroke-linecap="round" />
+      <rect v-else-if="mood === 'talk'" x="63" y="60" width="14" height="7" rx="3.5" class="ak-mouth fill-sky-300" />
       <rect v-else-if="mood === 'sleep'" x="65" y="63" width="10" height="2.5" rx="1" class="fill-sky-300/60" />
       <rect v-else-if="['type', 'count', 'check', 'read', 'weigh', 'write'].includes(mood)" x="66" y="62" width="8" height="3" rx="1.5" class="fill-sky-300" />
       <rect v-else x="62" y="62" width="16" height="3" rx="1.5" class="fill-sky-300" />
@@ -142,6 +153,11 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
             <path d="M 95 103 q 6 5 12 0 Z M 121 103 q 6 5 12 0 Z" class="fill-orange-300 stroke-orange-700" stroke-width="1.2" />
           </g>
         </g>
+        <!-- Молоточек Ведущего -->
+        <g v-else-if="role === 'host'" class="ak-gavel">
+          <line x1="114" y1="118" x2="120" y2="100" stroke-width="3.5" stroke-linecap="round" class="stroke-yellow-800" />
+          <rect x="111" y="91" width="20" height="10" rx="3" transform="rotate(18 121 96)" class="fill-yellow-600 stroke-yellow-800" stroke-width="1.5" />
+        </g>
         <!-- Лупа Проверяющего -->
         <g v-else-if="role === 'checker'" class="ak-lens">
           <line x1="114" y1="118" x2="121" y2="108" stroke-width="4" stroke-linecap="round" class="stroke-slate-500" />
@@ -170,6 +186,14 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
       <rect x="46" y="108" width="20" height="4" rx="1" class="fill-teal-500" />
       <rect x="74" y="108" width="20" height="4" rx="1" class="fill-slate-400" />
       <path d="M 46 116 h 20 M 46 121 h 17 M 46 126 h 20 M 74 116 h 20 M 74 121 h 20 M 74 126 h 14" stroke-width="1.5" stroke-linecap="round" class="stroke-slate-300" />
+    </g>
+    <!-- Касса Продавца: окошко с суммой и клавиши -->
+    <g v-if="role === 'seller'">
+      <rect x="44" y="108" width="52" height="24" rx="3" class="fill-indigo-100 stroke-indigo-700" stroke-width="2" />
+      <rect x="50" y="101" width="26" height="9" rx="2" class="fill-slate-800" />
+      <path d="M 54 105.5 h 6 M 63 105.5 h 9" stroke-width="2" stroke-linecap="round" class="stroke-emerald-300" />
+      <path d="M 50 116 h 6 M 60 116 h 6 M 70 116 h 6 M 50 123 h 6 M 60 123 h 6 M 70 123 h 6" stroke-width="3" stroke-linecap="round" class="stroke-indigo-400" />
+      <rect x="81" y="113" width="10" height="14" rx="2" class="fill-emerald-400" />
     </g>
     <!-- Лист и перо Описателя: строки появляются, перо выводит -->
     <g v-if="role === 'describer'">
@@ -213,6 +237,8 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
 .ak-paper,
 .ak-beam,
 .ak-quill,
+.ak-gavel,
+.ak-mouth,
 .ak-leg {
   transform-box: fill-box;
 }
@@ -344,6 +370,38 @@ const KEYS = [0, 1, 2, 3, 4, 5].flatMap(i => [{ x: 46 + i * 8.5, y: 117, d: i * 
   to {
     opacity: 1;
   }
+}
+/* За столом «Совета»: говорит — рот шевелится, Ведущий постукивает молоточком;
+   слушает — голова к говорящему; перенесено — голова опущена */
+.ak-mouth {
+  transform-origin: center;
+  animation: ak-say 0.32s ease-in-out infinite alternate;
+}
+@keyframes ak-say {
+  to {
+    transform: scaleY(0.3);
+  }
+}
+.ak-robot--talk.ak-role--host .ak-arm-right {
+  transform-origin: 0% 0%;
+  animation: ak-knock 1.2s ease-in-out infinite;
+}
+@keyframes ak-knock {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+  80% {
+    transform: rotate(-28deg);
+  }
+}
+.ak-robot--listen .ak-head {
+  rotate: calc(var(--ak-lx, 0) * 7deg);
+}
+.ak-robot--sad .ak-head {
+  translate: 0 3px;
+  rotate: -4deg;
 }
 /* Проверяющий: лупа водит по странице */
 .ak-robot--check .ak-lens {
