@@ -241,9 +241,20 @@ export function useAgentWork() {
       setTimeout(() => run(), OWN_WRITER.includes(route.path) ? 8000 : 1500)
   })
 
+  /**
+   * Идёт совет (шаг 4 «Совета», 21.12.2026): участники уходят со своих мест на
+   * «Прокачать ИИ» и «Умном закупе» с табличкой «На совете», гуляющие — в пункт
+   * меню «Совет». Владелец выбрал: работа при этом идёт, роботы только нарисованы
+   * на совете. Страница совета знает точно (councilHere), остальные — по пульсу.
+   */
+  const councilHere = ref<boolean | null>(null)
+  const atCouncil = computed(() => councilHere.value ?? !!team.pulse.value?.council)
+
   return {
     view: team.view,
     main,
+    atCouncil,
+    councilHere,
     known: team.known,
     steps: team.steps,
     /** Идёт обход знаний — плашка «идёт обход» в их сцене; у закупа — buy.running */

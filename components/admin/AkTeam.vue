@@ -4,6 +4,8 @@ import type { BuyAgentId } from '@/utils/buyTeam'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { Check, Loader2, Minus, X } from 'lucide-vue-next'
 import { useAdminRobots } from '@/composables/admin/useAdminRobots'
+import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
+import { COUNCIL_SEAT_SET } from '@/utils/council'
 
 /*
  * «Прокачать ИИ», команда агентов (7.12.2026). Владелец: «я там сделал робота
@@ -34,6 +36,12 @@ import { useAdminRobots } from '@/composables/admin/useAdminRobots'
  * трое своих. По админке пока ходят только Главный и четверо «Прокачать ИИ»
  * (WALKERS) — роботы закупа стоят здесь, на своих местах. Главный приходит
  * домой в сцену той страницы, где она есть: на «Умном закупе» — сюда.
+ */
+/*
+ * 21.12.2026 — «Совет», шаг 4: пока идёт совет, места его участников пустые —
+ * стул с табличкой «На совете» (ссылка на совет), в облаке «Ушёл на совет».
+ * Чистильщик и Писатель в совете не сидят — остаются. Работа идёт как шла
+ * (владелец выбрал так): роботы только нарисованы на совете.
  */
 type RobotId = TeamRobotId | BuyAgentId
 const props = withDefaults(defineProps<{
@@ -70,13 +78,17 @@ const ICON: Record<TeamStepStatus, string> = {
 const main = computed(() => props.view.main)
 const still = useMediaQuery('(prefers-reduced-motion: reduce)')
 const { active } = useAdminRobots()
+const { atCouncil } = useInjectedAgentWork()
+/** Ушёл на совет: место пустое, табличка */
+const away = (id: RobotId) => atCouncil.value && COUNCIL_SEAT_SET.has(id)
+const AWAY = { think: 'Ушёл на совет', next: 'Работа идёт без него — вернётся, когда совет закончится', label: 'на совете' }
 const mounted = ref(false)
 onMounted(() => {
   mounted.value = true
 })
 /** Роботы ходят по админке: здесь только их места */
 const roam = computed(() => mounted.value && active.value)
-const roams = (id: RobotId) => roam.value && WALKERS.includes(id)
+const roams = (id: RobotId) => roam.value && WALKERS.includes(id) && !away(id)
 
 // ---------- провод от Главного к тому, кого будит ----------
 
@@ -96,7 +108,7 @@ function measure() {
   const target = main.value.target
   const root = scene.value
   const m = mainBot.value
-  const t = target ? bots[target] : null
+  const t = target && !away(target) && !away('main') ? bots[target] : null
   if (!root || !m || !t || !list.value) {
     wire.value = null
     look.value = null
@@ -160,23 +172,27 @@ onMounted(() => nextTick(measure))
       </svg>
 
       <!-- Главный: облако, робот, план на сегодня -->
-      <div class="relative z-[1] flex min-w-0 flex-col gap-3" data-testid="ak-team-main" :data-mood="main.mood" :data-target="main.target ?? ''" :data-failed="main.failed">
+      <div class="relative z-[1] flex min-w-0 flex-col gap-3" data-testid="ak-team-main" :data-mood="main.mood" :data-target="main.target ?? ''" :data-failed="main.failed" :data-away="away('main') ? '' : undefined">
         <div class="ak-cloud ak-cloud--main relative rounded-2xl border bg-background px-3 py-2 shadow-sm" data-testid="ak-team-cloud">
-          <p :key="main.think" class="ak-fade text-[13px] font-medium leading-snug text-pretty" data-testid="ak-team-think">
-            {{ main.think }}
+          <p :key="away('main') ? AWAY.think : main.think" class="ak-fade text-[13px] font-medium leading-snug text-pretty" data-testid="ak-team-think">
+            {{ away('main') ? AWAY.think : main.think }}
           </p>
-          <p :key="main.next" class="ak-fade mt-1 text-xs leading-snug text-muted-foreground text-pretty" data-testid="ak-team-next">
-            {{ main.next }}
+          <p :key="away('main') ? AWAY.next : main.next" class="ak-fade mt-1 text-xs leading-snug text-muted-foreground text-pretty" data-testid="ak-team-next">
+            {{ away('main') ? AWAY.next : main.next }}
           </p>
+          <NuxtLink v-if="away('main')" to="/admin/council" class="mt-1 inline-block text-xs text-primary hover:underline" data-testid="ak-team-council-link">
+            Смотреть совет →
+          </NuxtLink>
         </div>
         <!-- pb-1 — зазор над планшетом: по нему провод уходит из-под ног Главного -->
         <div class="flex items-center gap-3 pb-1">
-          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roam ? 'main' : undefined" :data-robot-mood="roam ? main.mood : undefined">
-            <AdminAkRobot role="main" :mood="main.mood" :failed="main.failed" :look="look" :class="{ invisible: roam }" />
+          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roams('main') ? 'main' : undefined" :data-robot-mood="roams('main') ? main.mood : undefined">
+            <AdminCouncilAwaySeat v-if="away('main')" robot="main" />
+            <AdminAkRobot v-else role="main" :mood="main.mood" :failed="main.failed" :look="look" :class="{ invisible: roams('main') }" />
           </div>
           <div class="flex min-w-0 flex-col items-start gap-1">
             <span class="text-sm font-semibold">{{ main.name }}</span>
-            <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="chip('main', main.mood)" data-testid="ak-team-label">{{ main.label }}</span>
+            <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="away('main') ? 'bg-amber-50 text-amber-900' : chip('main', main.mood)" data-testid="ak-team-label">{{ away('main') ? AWAY.label : main.label }}</span>
             <span class="text-[11px] leading-tight text-muted-foreground">{{ main.job }}</span>
           </div>
         </div>
@@ -223,25 +239,30 @@ onMounted(() => nextTick(measure))
           :data-robot="a.id"
           :data-mood="a.mood"
           :data-failed="a.failed"
+          :data-away="away(a.id) ? '' : undefined"
         >
           <div class="flex w-[88px] shrink-0 flex-col items-center gap-1 text-center xl:row-start-2 xl:w-auto">
             <!-- xl:mb-3 — «пол» под ногами: по нему провод идёт к дальним, не задевая имён -->
             <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job" :data-robot-home="roams(a.id) ? a.id : undefined" :data-robot-mood="roams(a.id) ? a.mood : undefined">
-              <AdminAkRobot :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roams(a.id) }" />
+              <AdminCouncilAwaySeat v-if="away(a.id)" :robot="a.id" />
+              <AdminAkRobot v-else :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roams(a.id) }" />
             </div>
             <span class="text-[13px] font-semibold leading-tight">{{ a.name }}</span>
-            <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="chip(a.id, a.mood)" data-testid="ak-team-label">{{ a.label }}</span>
+            <span class="rounded-full px-2 py-0.5 text-[11px] font-medium" :class="away(a.id) ? 'bg-amber-50 text-amber-900' : chip(a.id, a.mood)" data-testid="ak-team-label">{{ away(a.id) ? AWAY.label : a.label }}</span>
             <span v-if="a.failed" class="text-[11px] leading-tight text-red-700" data-testid="ak-team-failed">сбой сегодня</span>
             <span class="hidden text-[11px] leading-tight text-muted-foreground xl:block">{{ a.job }}</span>
           </div>
           <div class="ak-cloud ak-cloud--agent relative min-w-0 flex-1 rounded-2xl border bg-background px-3 py-2 shadow-sm xl:row-start-1 xl:self-end" data-testid="ak-team-cloud">
-            <p :key="a.think" class="ak-fade text-[13px] font-medium leading-snug text-pretty" data-testid="ak-team-think">
-              {{ a.think }}
+            <p :key="away(a.id) ? AWAY.think : a.think" class="ak-fade text-[13px] font-medium leading-snug text-pretty" data-testid="ak-team-think">
+              {{ away(a.id) ? AWAY.think : a.think }}
             </p>
-            <p :key="a.next" class="ak-fade mt-1 text-xs leading-snug text-muted-foreground text-pretty" data-testid="ak-team-next">
-              {{ a.next }}
+            <p :key="away(a.id) ? AWAY.next : a.next" class="ak-fade mt-1 text-xs leading-snug text-muted-foreground text-pretty" data-testid="ak-team-next">
+              {{ away(a.id) ? AWAY.next : a.next }}
             </p>
-            <NuxtLink v-if="a.link" :to="a.link.to" class="mt-1 inline-block text-xs text-primary hover:underline" data-testid="ak-team-link">
+            <NuxtLink v-if="away(a.id)" to="/admin/council" class="mt-1 inline-block text-xs text-primary hover:underline" data-testid="ak-team-council-link">
+              Смотреть совет →
+            </NuxtLink>
+            <NuxtLink v-else-if="a.link" :to="a.link.to" class="mt-1 inline-block text-xs text-primary hover:underline" data-testid="ak-team-link">
               {{ a.link.text }}
             </NuxtLink>
           </div>

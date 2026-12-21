@@ -32,6 +32,7 @@ import { agentSpent, cleanupNotInstalled, logEntry } from './aiKnowledgeCleanup'
 import { aiLeased, aiLeaseHeld, aiLeaseRows, AK_WORK_KEYS, akWork } from './aiLease'
 import { aiMerchantByProduct } from './aiMerchant'
 import { claudeFor } from './contentWriter'
+import { councilLive } from './council'
 import { runRevalidation } from './runRevalidation'
 import { readFailure } from './supplierVision'
 import { writerBudget } from './usageMeters'
@@ -594,13 +595,14 @@ export async function runAgentDemand(db: SupabaseClient, adminId: string | null,
  */
 export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Promise<AgentTeamPulse | null> {
   const dayStart = agentDayStart(now)
-  const [leases, today, pending, demand, results, log] = await Promise.all([
+  const [leases, today, pending, demand, results, log, council] = await Promise.all([
     aiLeaseRows(db, [DRAFT_LEASE.key, ...AK_WORK_KEYS]),
     db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).gte('created_at', dayStart),
     db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).eq('status', 'pending').gt('expires_at', now.toISOString()),
     db.from('product_search_volume').select('refreshed_at').order('refreshed_at', { ascending: false }).limit(1),
     db.from('ai_agent_drafts').select('decided_at').eq('status', 'approved').is('result_at', null).order('decided_at').limit(200),
     db.from('ai_agent_log').select('at, task, status, summary').not('task', 'like', 'buy_%').gte('at', dayStart).order('id', { ascending: false }).limit(30),
+    councilLive(db, now),
   ])
   if (draftsNotInstalled(today.error))
     return null
@@ -621,6 +623,7 @@ export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Prom
     demandDue: demand.error ? null : demandDue((demand.data as { refreshed_at: string }[] | null)?.[0]?.refreshed_at ?? null, now),
     resultsDue: results.error ? null : ((results.data ?? []) as { decided_at: string | null }[]).filter(r => r.decided_at && resultDue(r.decided_at, now)).length,
     log: (log.data ?? []) as AgentTeamPulse['log'],
+    council,
   }
 }
 

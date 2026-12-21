@@ -3,6 +3,7 @@ import type { TeamMood, TeamRobot, TeamRobotId, TeamStepId } from '@/utils/aiAge
 import { gsap } from 'gsap'
 import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
 import { TEAM_ROBOTS } from '@/utils/aiAgentTeam'
+import { COUNCIL_SEAT_SET } from '@/utils/council'
 
 /*
  * Роботы по всей админке (8.12.2026). Владелец: «чтобы эти роботы могли ходить
@@ -22,6 +23,10 @@ import { TEAM_ROBOTS } from '@/utils/aiAgentTeam'
  *   если он виден, иначе работает, где стоит.
  * - На «Прокачать ИИ» дом — «Команда агентов». Страницу роботы не листают: место
  *   работы выше или ниже экрана отмечает плашка у края, по ней страница листается.
+ * - Идёт совет (21.12.2026, «Совет», шаг 4) — его участники (Главный, Счётчик,
+ *   Проверяющий) идут в пункт меню «Совет» и сидят там, пункт светится; на
+ *   телефоне — в кнопку «Меню». Это важнее работы: владелец выбрал, что работа
+ *   идёт, а роботы нарисованы на совете. Кончился совет — выходят.
  */
 
 const work = useInjectedAgentWork()
@@ -35,6 +40,7 @@ const WORK_STEP: Partial<Record<TeamMood, TeamStepId>> = { drink: 'pour', clean:
 /** Работы нет — изображает дело своей роли */
 const PLAY: Record<Id, TeamMood> = { main: 'wake', cleaner: 'clean', counter: 'count', checker: 'check', writer: 'type' }
 const KNOWLEDGE = '/admin/ai-knowledge'
+const COUNCIL = '/admin/council'
 const DRAFTS = '/admin/ai-drafts'
 /** Ниже md — телефон: бокового меню нет, внизу меню высотой 64 */
 const PHONE_BELOW = 768
@@ -506,6 +512,44 @@ async function doWork(b: Bot, g: number) {
   }
 }
 
+const atCouncil = (b: Bot) => work.atCouncil.value && COUNCIL_SEAT_SET.has(b.ui.id)
+
+/** Ушёл на совет: в пункт меню «Совет» (телефон — в «Меню») и сидит там, пока совет идёт */
+async function attend(b: Bot, g: number) {
+  b.spotEl = null
+  b.spotAt = null
+  b.cloudUntil = 0
+  b.ui.spot = 'council'
+  const door = phone
+    ? barItems().find(e => /Меню/.test(e.textContent ?? '')) ?? barItems().at(-1) ?? null
+    : navItems().find(e => e.getAttribute('href') === COUNCIL) ?? null
+  if (b.ui.mode !== 'inside' || b.inside !== door) {
+    await toFloor(b, g)
+    b.ui.mood = walkMood(b)
+    if (door && phone) {
+      const r = shown(door)!
+      await move(b, g, floorAt(r.left + r.width / 2), { speed: 110, walk: 'walk' })
+      b.inside = door
+      await move(b, g, underBar(door), { dur: 0.35, ease: 'power2.in' })
+      b.ui.mode = 'inside'
+    }
+    else if (door) {
+      const [a] = floorRange()
+      await move(b, g, floorAt(a + rand(0, 40)), { speed: 130, walk: 'run' })
+      await move(b, g, perch(door), { dur: 0.85, arc: 70, ease: 'power2.out' })
+      b.inside = door
+      await move(b, g, perch(door, 0.05), { dur: 0.3, ease: 'power2.in' })
+      b.ui.mode = 'inside'
+    }
+    else {
+      // Пункта «Совет» не видно (меню пролистано) — ждёт на полу
+      b.ui.mood = 'wait'
+    }
+  }
+  while (atCouncil(b))
+    await wait(b, g, 0.5)
+}
+
 async function life(b: Bot) {
   for (;;) {
     if (dead)
@@ -513,7 +557,9 @@ async function life(b: Bot) {
     const g = b.gen
     try {
       const home = b.ui.task ? null : homeOf(b.ui.id)
-      if (b.ui.task)
+      if (atCouncil(b))
+        await attend(b, g)
+      else if (b.ui.task)
         await doWork(b, g)
       else if (home)
         await stayHome(b, g, home)
@@ -541,6 +587,8 @@ function assign() {
   }
 }
 watch(() => IDS.map(id => robotOf(id).mood).join(), assign)
+// Совет начался или кончился — участники уходят в «Совет» или выходят из него
+watch(() => work.atCouncil.value, () => bots.filter(b => COUNCIL_SEAT_SET.has(b.ui.id)).forEach(interrupt))
 // Другая страница — другие опоры: дом, места работы, пол
 watch(() => route.path, () => bots.forEach(interrupt))
 

@@ -407,6 +407,8 @@ export interface AgentTeamPulse {
   resultsDue: number | null
   /** Журнал агента за сегодня, свежие первыми */
   log: { at: string, task: string, status: 'done' | 'skipped' | 'failed', summary: string }[]
+  /** Идёт совет (21.12.2026): участники ушли со своих мест; null — нет или миграции совета нет */
+  council?: { id: number } | null
 }
 
 export interface AgentRunResult {

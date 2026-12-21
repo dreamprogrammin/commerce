@@ -2,6 +2,7 @@
 import type { CouncilConclusion, CouncilPage, CouncilSpeaker, CouncilStatus } from '@/utils/council'
 import { Play, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
 import { COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_SEATS, COUNCIL_SPEAKER_NAME, COUNCIL_STATUS_LABEL } from '@/utils/council'
 
 definePageMeta({ layout: 'admin' })
@@ -138,6 +139,16 @@ onMounted(() => document.addEventListener('visibilitychange', onVisible))
 onBeforeUnmount(() => {
   alive.on = false
   document.removeEventListener('visibilitychange', onVisible)
+})
+
+// Роботы на «Прокачать ИИ» и «Умном закупе» уходят на совет, пока он идёт (шаг 4)
+const work = useInjectedAgentWork()
+// Открыт свежий совет — страница знает точно; старый протокол — пусть решает пульс
+watch(() => [running.value, current.value?.meeting.id === data.value?.meetings[0]?.id], ([on, latest]) => {
+  work.councilHere.value = on ? true : latest && current.value ? false : null
+}, { immediate: true })
+onBeforeUnmount(() => {
+  work.councilHere.value = null
 })
 
 function resume() {
