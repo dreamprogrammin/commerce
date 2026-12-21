@@ -1,6 +1,6 @@
 import type { CouncilRaw } from '~/utils/council'
 import { describe, expect, it } from 'vitest'
-import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, councilFactIndex, councilHistoryText, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
+import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, COUNCIL_SEAT_SET, councilFactIndex, councilHistoryText, councilIsLive, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
 
 const now = new Date('2026-12-18T05:00:00Z')
 
@@ -215,5 +215,28 @@ describe('councilScenePlan — порядок реплик за столом', (
     expect(councilSceneDwell('')).toBe(2500)
     expect(councilSceneDwell('x'.repeat(100))).toBe(6000)
     expect(councilSceneDwell('x'.repeat(4000))).toBe(9000)
+  })
+})
+
+describe('councilIsLive — роботы на совете', () => {
+  const now = new Date('2026-12-21T06:00:00Z')
+  const m = (over: Partial<{ status: string, startedAt: string | null, lastTurnAt: string | null, lockUntil: string | null }> = {}) => ({ status: 'running', startedAt: '2026-12-21T05:50:00Z', lastTurnAt: null, lockUntil: null, ...over })
+
+  it('только начат — идёт', () => {
+    expect(councilIsLive(m({ startedAt: '2026-12-21T05:57:00Z' }), now)).toBe(true)
+  })
+  it('свежая реплика — идёт; брошен дольше 5 минут — роботы вернулись', () => {
+    expect(councilIsLive(m({ lastTurnAt: '2026-12-21T05:55:30Z' }), now)).toBe(true)
+    expect(councilIsLive(m({ lastTurnAt: '2026-12-21T05:54:00Z' }), now)).toBe(false)
+  })
+  it('реплика пишется прямо сейчас (замок) — идёт, даже если прошлая давно', () => {
+    expect(councilIsLive(m({ lastTurnAt: '2026-12-21T05:00:00Z', lockUntil: '2026-12-21T06:01:00Z' }), now)).toBe(true)
+  })
+  it('не начат, закончен или перенесён — не идёт', () => {
+    for (const status of ['gathered', 'done', 'postponed', 'cancelled'])
+      expect(councilIsLive(m({ status, startedAt: '2026-12-21T05:59:00Z' }), now)).toBe(false)
+  })
+  it('на совете — семеро, Чистильщик и Писатель остаются', () => {
+    expect([...COUNCIL_SEAT_SET].sort()).toEqual(['assessor', 'checker', 'counter', 'describer', 'main', 'reader', 'seller'])
   })
 })

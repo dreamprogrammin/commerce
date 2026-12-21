@@ -557,3 +557,26 @@ export function councilScenePlan(
 export function councilSceneDwell(body: string): number {
   return Math.min(9000, 2500 + body.length * 35)
 }
+
+// ---------- Роботы уходят на совет (шаг 4, 21.12.2026) ----------
+
+/** Совет «идёт», если последняя реплика (или начало) не старше этого: ушли со страницы — роботы вернутся */
+export const COUNCIL_LIVE_MS = 5 * 60_000
+
+/** Участники совета — их места на «Прокачать ИИ» и «Умном закупе» пустеют */
+export const COUNCIL_SEAT_SET: ReadonlySet<string> = new Set(COUNCIL_SEATS.map(s => s.id))
+
+/**
+ * Идёт ли совет прямо сейчас — для табличек «На совете». Начатый и брошенный
+ * совет висит «идёт» до конца дня, поэтому нужна свежая реплика, начало или
+ * реплика, которая пишется сейчас (замок).
+ */
+export function councilIsLive(m: { status: string, startedAt: string | null, lastTurnAt: string | null, lockUntil: string | null }, now: Date): boolean {
+  if (m.status !== 'running')
+    return false
+  const t = now.getTime()
+  if (m.lockUntil && Date.parse(m.lockUntil) > t)
+    return true
+  const last = Math.max(m.lastTurnAt ? Date.parse(m.lastTurnAt) : 0, m.startedAt ? Date.parse(m.startedAt) : 0)
+  return t - last <= COUNCIL_LIVE_MS
+}

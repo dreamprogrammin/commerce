@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CouncilConclusion, CouncilLogRow, CouncilMeeting, CouncilMessage, CouncilPage, CouncilRaw, CouncilStatus } from '~/utils/council'
-import { COUNCIL_BUDGET_USD, councilPeriod, councilReports } from '~/utils/council'
+import { COUNCIL_BUDGET_USD, councilIsLive, councilPeriod, councilReports } from '~/utils/council'
 
 /**
  * «Совет» агентов, шаг 1 (18.12.2026): сбор докладов и протокол. Цифры —
@@ -295,4 +295,22 @@ export async function councilPage(db: SupabaseClient, id: number | null, now = n
   if (concl.error)
     fail(concl.error)
   return { installed: true, talk, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget }
+}
+
+/**
+ * Идёт ли совет сейчас (шаг 4, 21.12.2026) — для пульса команды агентов:
+ * участники уходят со своих мест с табличкой «На совете». Без миграции или
+ * при ошибке — null: табличек нет, остальной пульс не страдает.
+ */
+export async function councilLive(db: SupabaseClient, now = new Date()): Promise<{ id: number } | null> {
+  const { data, error } = await db
+    .from('ai_council_meetings')
+    .select('id, status, started_at, last_turn_at, lock_until')
+    .eq('status', 'running')
+    .order('id', { ascending: false })
+    .limit(1)
+  const m = (data as { id: number, status: string, started_at: string | null, last_turn_at: string | null, lock_until: string | null }[] | null)?.[0]
+  if (error || !m)
+    return null
+  return councilIsLive({ status: m.status, startedAt: m.started_at, lastTurnAt: m.last_turn_at, lockUntil: m.lock_until }, now) ? { id: m.id } : null
 }

@@ -12,6 +12,9 @@
  * говорящий привстаёт с облачком, вопрос — пунктир к тому, кого спросили,
  * три точки у того, кто пишет; итог — радуются, перенесён — грустят;
  * облачко не вылезает за экран на 390.
+ * Шаг 4 (21.12.2026) — пока совет идёт, участники уходят со своих мест на
+ * «Прокачать ИИ» и «Умном закупе» (стул с табличкой «На совете»), гуляющие —
+ * в пункт меню «Совет»; брошенный дольше 5 минут — все возвращаются.
  *
  * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя,
  * ключ Anthropic (заглушка 127.0.0.1:8788, настоящая модель не зовётся);
@@ -172,6 +175,34 @@ async function shotTable(page, name) {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, clip: box })
   await page.setViewportSize(vp)
 }
+/** Места команды и гуляющие роботы: кто ушёл на совет */
+function awayState(page, team = '') {
+  return page.evaluate((team) => {
+    const root = team ? document.querySelector(team) : document
+    if (!root)
+      return null
+    const seats = [...root.querySelectorAll('[data-testid=ak-team-main], [data-testid=ak-team-robot]')]
+    return {
+      away: seats.filter(e => e.hasAttribute('data-away')).map(e => e.dataset.robot ?? 'main'),
+      here: seats.filter(e => !e.hasAttribute('data-away')).map(e => e.dataset.robot ?? 'main'),
+      signs: [...root.querySelectorAll('[data-testid=ak-team-away]')].map(e => `${e.dataset.robot}:${e.getAttribute('href')}:${e.textContent.trim()}`),
+      thinks: seats.filter(e => e.hasAttribute('data-away')).map(e => e.querySelector('[data-testid=ak-team-think]')?.textContent.trim()),
+      labels: seats.filter(e => e.hasAttribute('data-away')).map(e => e.querySelector('[data-testid=ak-team-label]')?.textContent.trim()),
+      walkers: Object.fromEntries([...document.querySelectorAll('[data-testid=robots-bot]')].map(e => [e.dataset.robot, `${e.dataset.spot}:${e.dataset.mode}`])),
+    }
+  }, team)
+}
+async function waitFor(fn, test, timeout = 20000) {
+  const until = Date.now() + timeout
+  let v = null
+  while (Date.now() < until) {
+    v = await fn()
+    if (v && test(v))
+      return v
+    await new Promise(r => setTimeout(r, 250))
+  }
+  return v
+}
 async function waitTable(page, test, timeout = 30000) {
   const until = Date.now() + timeout
   let st = null
@@ -235,11 +266,17 @@ COMMIT;
 
   const browser = await chromium.launch()
   try {
-    const open = async (viewport, path = '/admin/council') => {
+    const open = async (viewport, path = '/admin/council', o = {}) => {
       const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 })
       await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
       // Роботы админки работы не делают: страж только смотрит
-      await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
+      if (o.teams) {
+        // Команды видны (сводки настоящие), но работа не идёт: её запросы отвечают отказом
+        await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent|ai-knowledge)\//, route => route.request().method() === 'GET' ? route.continue() : route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ message: 'проба: без работы' }) }))
+      }
+      else {
+        await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
+      }
       const page = await ctx.newPage()
       page.on('pageerror', e => errors.push(e.message))
       page.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(m.text()))
@@ -364,6 +401,8 @@ COMMIT;
     check(asked?.typing === 'seller' && asked.risen.join() === 'host' && asked.riseY.host < asked.riseY.main - 5, `Продавец пишет — три точки у него; Ведущий привстал (${JSON.stringify(asked?.riseY)})`)
     check(asked?.bubble?.inScene, 'облачко не выходит за стол')
     await shotTable(t, 'table-asked-1366')
+    const walking = await waitFor(() => awayState(t), st => ['main', 'counter', 'checker'].every(id => st.walkers[id] === 'council:inside'), 20000)
+    check(['main', 'counter', 'checker'].every(id => walking?.walkers[id] === 'council:inside') && !/council/.test(`${walking?.walkers.cleaner}${walking?.walkers.writer}`), `на совете гуляющие участники зашли в пункт «Совет», Чистильщик и Писатель — нет (${JSON.stringify(walking?.walkers)})`)
     const opened = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
     check(opened.join() === 'host:note,host:question,host:question', `Ведущий: слово и два вопроса, вопрос самому себе отброшен (${opened.join(', ')})`)
     // Вторая вкладка не шлёт вторую реплику, пока пишется первая
@@ -459,6 +498,46 @@ COMMIT;
     check(sad?.status === 'postponed' && Object.values(sad.moods).every(m => m === 'sad'), `совет перенесён — за столом грустят (${JSON.stringify(sad?.moods)})`)
     await shotTable(phone.page, 'table-sad-390')
     await phone.ctx.close()
+
+    // 8б) шаг 4: пока совет идёт — места участников пустые, табличка «На совете»
+    const live = `UPDATE public.ai_council_meetings SET status = 'running', started_at = now(), last_turn_at = now() WHERE id = ${fourth.json.id};`
+    psql(live)
+    const ak = await open({ width: 1366, height: 900 }, '/admin/ai-knowledge', { teams: true })
+    const akAway = await waitFor(() => awayState(ak.page), st => st.away.length === 3 && ['main', 'counter', 'checker'].every(id => st.walkers[id] === 'council:inside'), 30000)
+    check(akAway?.away.join() === 'main,counter,checker' && akAway.here.join() === 'cleaner,writer', `«Прокачать ИИ»: ушли Главный, Счётчик, Проверяющий; Чистильщик и Писатель на месте (${JSON.stringify(akAway && { away: akAway.away, here: akAway.here })})`)
+    check(akAway?.signs.length === 3 && akAway.signs.every(t => /:\/admin\/council:На совете$/.test(t)), `на пустых местах — табличка «На совете» со ссылкой на совет (${akAway?.signs.join(' | ')})`)
+    check(akAway?.thinks.every(t => t === 'Ушёл на совет') && akAway.labels.every(t => t === 'на совете'), 'в облаке — «Ушёл на совет», подпись — «на совете»')
+    check(['main', 'counter', 'checker'].every(id => akAway?.walkers[id] === 'council:inside'), `гуляющие участники — в пункте «Совет» (${JSON.stringify(akAway?.walkers)})`)
+    if (SHOTS) {
+      const team = ak.page.locator('[data-testid=ak-team-main]').locator('xpath=ancestor::section[1]')
+      await team.evaluate(e => e.scrollIntoView({ block: 'start' }))
+      await ak.page.evaluate(() => window.scrollBy(0, -90))
+      await ak.page.screenshot({ path: `${SHOTS}/away-ai-knowledge-1366.png` })
+    }
+    // Совет брошен дольше 5 минут — роботы возвращаются (пульс «Прокачать ИИ» — раз в 5 с)
+    psql(`UPDATE public.ai_council_meetings SET started_at = now() - interval '10 minutes', last_turn_at = now() - interval '6 minutes' WHERE id = ${fourth.json.id};`)
+    const back = await waitFor(() => awayState(ak.page), st => !st.away.length && !Object.values(st.walkers).some(w => w.startsWith('council')), 30000)
+    check(back && !back.away.length && !back.signs.length, `совет брошен — места снова заняты (${JSON.stringify(back && { away: back.away, here: back.here })})`)
+    check(back && !Object.values(back.walkers).some(w => w.startsWith('council')), `гуляющие вышли из «Совета» (${JSON.stringify(back?.walkers)})`)
+    await ak.ctx.close()
+    // «Умный закуп»: команда закупа — Главный и трое, все на совете
+    psql(live)
+    for (const vp of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {
+      const pu = await open(vp, '/admin/purchasing', { teams: true })
+      const buy = await waitFor(() => awayState(pu.page, '[data-testid=buy-team]'), st => st.away.length === 4, 30000)
+      check(buy?.away.join() === 'main,reader,assessor,describer' && buy.signs.length === 4, `«Умный закуп» ${vp.width}: на совете Главный, Читатель, Оценщик, Описатель (${JSON.stringify(buy && { away: buy.away, signs: buy.signs.length })})`)
+      const fits = await pu.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('[data-testid=ak-team-away]')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 0.5))
+      check(fits, `${vp.width}: табличка в экране, вбок не прокручивается`)
+      const gone = await waitFor(() => awayState(pu.page), st => st.walkers.main === 'council:inside', 30000)
+      check(gone?.walkers.main === 'council:inside', `${vp.width}: гуляющий Главный ушёл ${vp.width < 768 ? 'в «Меню»' : 'в пункт «Совет»'} (${gone?.walkers.main})`)
+      if (SHOTS) {
+        if (vp.width < 500)
+          await pu.page.setViewportSize({ width: vp.width, height: 1800 })
+        await pu.page.locator('[data-testid=buy-team]').screenshot({ path: `${SHOTS}/away-purchasing-${vp.width}.png` })
+      }
+      await pu.ctx.close()
+    }
+    psql(`UPDATE public.ai_council_meetings SET status = 'gathered', started_at = NULL, last_turn_at = NULL WHERE id = ${fourth.json.id};`)
 
     // 9) миграции нет (превью dev до APPLY): строка про миграцию, сбор — 409
     psql(`ALTER TABLE public.ai_council_meetings RENAME TO ai_council_meetings_probe_off; NOTIFY pgrst, 'reload schema';`)
