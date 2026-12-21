@@ -1,6 +1,6 @@
 import type { CouncilRaw } from '~/utils/council'
 import { describe, expect, it } from 'vitest'
-import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, COUNCIL_SEAT_SET, councilFactIndex, councilHistoryText, councilIsLive, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
+import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, COUNCIL_SEAT_SET, councilFactIndex, councilHistoryText, councilIsLive, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSiteUrl, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
 
 const now = new Date('2026-12-18T05:00:00Z')
 
@@ -238,5 +238,23 @@ describe('councilIsLive — роботы на совете', () => {
   })
   it('на совете — семеро, Чистильщик и Писатель остаются', () => {
     expect([...COUNCIL_SEAT_SET].sort()).toEqual(['assessor', 'checker', 'counter', 'describer', 'main', 'reader', 'seller'])
+  })
+})
+
+describe('councilSiteUrl — адрес сайта для расписания', () => {
+  it('имя сайта, с путём или без https — к https://имя', () => {
+    expect(councilSiteUrl('dev.uhti.kz')).toEqual({ ok: true, url: 'https://dev.uhti.kz' })
+    expect(councilSiteUrl(' https://Dev.Uhti.kz/admin/council?x=1 ')).toEqual({ ok: true, url: 'https://dev.uhti.kz' })
+    expect(councilSiteUrl('https://uhti.kz/')).toEqual({ ok: true, url: 'https://uhti.kz' })
+  })
+  it('пусто — выключить', () => {
+    expect(councilSiteUrl('   ')).toEqual({ ok: true, url: null })
+  })
+  it('http, не адрес, без точки, с логином — ошибка', () => {
+    expect(councilSiteUrl('http://dev.uhti.kz')).toEqual({ ok: false, error: 'Нужен адрес с https://' })
+    expect(councilSiteUrl('javascript:alert(1)').ok).toBe(false)
+    expect(councilSiteUrl('localhost').ok).toBe(false)
+    expect(councilSiteUrl('https://a:b@uhti.kz').ok).toBe(false)
+    expect(councilSiteUrl('uhti kz').ok).toBe(false)
   })
 })

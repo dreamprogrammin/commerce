@@ -16,7 +16,8 @@ definePageMeta({ layout: 'admin' })
  * (POST /api/admin/council/step). Ушёл со страницы или спрятал вкладку —
  * реплик никто не просит, совет на паузе; вернулся — продолжается. Шаг 3 —
  * стол с роботами (components/admin/CouncilTable.vue) над лентой. Дальше:
- * роботы уходят с мест (4), сбор в 10:00 и Telegram (5).
+ * роботы уходят с мест (4), сбор в 10:00 и Telegram (5) — карточка
+ * «Расписание» слева (адрес сайта, куда стучится расписание базы).
  */
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
@@ -54,6 +55,30 @@ async function gather() {
   }
   finally {
     gathering.value = false
+  }
+}
+
+// ---------- расписание (шаг 5) ----------
+
+const siteInput = ref('')
+watch(() => data.value?.schedule.siteUrl, (v) => {
+  siteInput.value = v ?? ''
+}, { immediate: true })
+const savingSite = ref(false)
+async function saveSite() {
+  if (savingSite.value)
+    return
+  savingSite.value = true
+  try {
+    const r = await adminFetch<{ url: string | null }>('/api/admin/council/site', { method: 'POST', body: { url: siteInput.value } })
+    toast.success(r.url ? `Совет будет собираться в 10:00 на ${r.url.replace('https://', '')}` : 'Сбор по расписанию выключен')
+    await refresh()
+  }
+  catch (e) {
+    toast.error(errorText(e, 'Не удалось сохранить адрес'))
+  }
+  finally {
+    savingSite.value = false
   }
 }
 
@@ -203,25 +228,49 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
         «Совет» появится после миграции 20261218120000_ai_council (CI «Миграции Supabase», APPLY).
       </div>
       <div v-else-if="data" class="flex flex-col gap-4 lg:flex-row lg:items-start">
-        <!-- Протоколы -->
-        <nav class="flex flex-col gap-1 p-3 lg:w-64 lg:shrink-0" :class="CARD" aria-label="Советы" data-testid="council-list">
-          <span class="px-2 pb-1 text-xs font-medium text-muted-foreground">Протоколы</span>
-          <p v-if="!data.meetings.length" class="px-2 py-1 text-sm text-muted-foreground" data-testid="council-list-empty">
-            Советов ещё не было
-          </p>
-          <NuxtLink
-            v-for="m in data.meetings"
-            :key="m.id"
-            :to="{ query: { id: m.id } }"
-            class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted"
-            :class="{ 'bg-muted font-medium': current?.meeting.id === m.id }"
-            data-testid="council-meeting"
-            :data-status="m.status"
-          >
-            <span class="min-w-0 truncate">{{ day(m.gatheredAt) }}</span>
-            <span :class="[CHIP, STATUS_TONE[m.status]]">{{ COUNCIL_STATUS_LABEL[m.status] }}</span>
-          </NuxtLink>
-        </nav>
+        <div class="flex flex-col gap-4 lg:w-64 lg:shrink-0">
+          <!-- Протоколы -->
+          <nav class="flex flex-col gap-1 p-3" :class="CARD" aria-label="Советы" data-testid="council-list">
+            <span class="px-2 pb-1 text-xs font-medium text-muted-foreground">Протоколы</span>
+            <p v-if="!data.meetings.length" class="px-2 py-1 text-sm text-muted-foreground" data-testid="council-list-empty">
+              Советов ещё не было
+            </p>
+            <NuxtLink
+              v-for="m in data.meetings"
+              :key="m.id"
+              :to="{ query: { id: m.id } }"
+              class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted"
+              :class="{ 'bg-muted font-medium': current?.meeting.id === m.id }"
+              data-testid="council-meeting"
+              :data-status="m.status"
+            >
+              <span class="min-w-0 truncate">{{ day(m.gatheredAt) }}</span>
+              <span :class="[CHIP, STATUS_TONE[m.status]]">{{ COUNCIL_STATUS_LABEL[m.status] }}</span>
+            </NuxtLink>
+          </nav>
+
+          <!-- Расписание (шаг 5): сбор в 10:00, ждёт до 20:00, сообщение в Telegram -->
+          <section class="flex flex-col gap-2 p-4" :class="CARD" data-testid="council-schedule">
+            <span class="text-xs font-medium text-muted-foreground">Расписание</span>
+            <p v-if="!data.schedule.installed" class="rounded-md bg-amber-50 p-2 text-sm text-amber-900" data-testid="council-schedule-not-installed">
+              Сбор в 10:00 появится после миграции 20261221120000_ai_council_schedule (CI «Миграции Supabase», APPLY).
+            </p>
+            <template v-else>
+              <p class="text-sm text-pretty" data-testid="council-schedule-state" :data-on="data.schedule.siteUrl ? '' : undefined">
+                {{ data.schedule.siteUrl
+                  ? 'Каждый день в 10:00 совет собирается сам и пишет вам в Telegram. Ждёт вас до 20:00.'
+                  : 'Выключено. Задайте адрес сайта — и совет будет собираться сам в 10:00.' }}
+              </p>
+              <form class="flex flex-col gap-2" @submit.prevent="saveSite()">
+                <label class="text-xs text-muted-foreground" for="council-site">Адрес сайта, где есть «Совет»</label>
+                <Input id="council-site" v-model="siteInput" placeholder="dev.uhti.kz" autocomplete="off" data-testid="council-site-input" />
+                <Button type="submit" size="sm" variant="outline" :disabled="savingSite || siteInput.trim() === (data.schedule.siteUrl ?? '')" data-testid="council-site-save">
+                  {{ savingSite ? 'Сохраняю…' : siteInput.trim() ? 'Сохранить' : 'Выключить' }}
+                </Button>
+              </form>
+            </template>
+          </section>
+        </div>
 
         <!-- Совет -->
         <div class="flex min-w-0 flex-1 flex-col gap-4">
