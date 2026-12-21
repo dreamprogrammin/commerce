@@ -107,6 +107,23 @@ async function readCost(db: SupabaseClient, key: string, now: Date): Promise<Cla
   }
 }
 
+const EXPIRES = 'anthropic_admin_key_expires'
+const REMINDED = 'anthropic_admin_key_reminded'
+
+/**
+ * Срок ключа (миграция 20261221160000 напоминает о нём в Telegram за неделю).
+ * Новая дата — новое напоминание: отметку «уже напомнили» сбрасываем.
+ */
+export async function setClaudeKeyExpiry(db: SupabaseClient, date: string | null): Promise<void> {
+  const { error } = date
+    ? await db.from('app_settings').upsert({ key: EXPIRES, value: date, updated_at: new Date().toISOString() })
+    : await db.from('app_settings').delete().eq('key', EXPIRES)
+  if (error)
+    throw createError({ statusCode: 500, message: error.message })
+  await db.from('app_settings').delete().eq('key', REMINDED)
+  forgetClaudeCost()
+}
+
 let cache: { at: number, panel: ClaudeCostPanel } | null = null
 
 export function forgetClaudeCost() {
@@ -124,7 +141,8 @@ export async function claudeCostPanel(db: SupabaseClient, now = new Date()): Pro
   const row = (status as { last4: string, updated_at: string }[] | null)?.[0]
   if (!row)
     return { installed: true, key: null, cost: null, error: null }
-  const keyInfo = { last4: row.last4, updatedAt: row.updated_at }
+  const { data: exp } = await db.from('app_settings').select('value').eq('key', EXPIRES).maybeSingle()
+  const keyInfo = { last4: row.last4, updatedAt: row.updated_at, expiresOn: exp?.value ?? null }
   const { data: key, error } = await db.rpc('anthropic_admin_key_get')
   if (error || typeof key !== 'string')
     return { installed: true, key: keyInfo, cost: null, error: 'Ключ не прочитался из хранилища' }

@@ -98,6 +98,8 @@ COMMIT;
 `)
 }
 const bodies = []
+// Токен администратора — для уборки через сайт: сервер держит ответ 10 минут, правка базы мимо сайта его не сбросит
+let adminToken = null
 async function api(path, token, body, method = body ? 'POST' : 'GET') {
   const res = await fetch(`${BASE}${path}`, {
     method,
@@ -113,6 +115,11 @@ async function api(path, token, body, method = body ? 'POST' : 'GET') {
   catch {}
   return { status: res.status, json, text }
 }
+const setting = k => psql(`SELECT value FROM app_settings WHERE key = '${k}'`)
+function dayPlus(n) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date())
+  return new Date(Date.parse(`${today}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+}
 const vaultCount = () => Number(psql(`SELECT count(*) FROM vault.secrets WHERE name = 'anthropic_admin_key'`))
 
 async function main() {
@@ -123,6 +130,7 @@ async function main() {
   await createUser(emails.buyer)
   makeAdmin(adminId)
   const admin = await tokenFor(emails.admin)
+  adminToken = admin
   const buyer = await tokenFor(emails.buyer)
 
   // 1. Доступ
@@ -145,12 +153,15 @@ async function main() {
   check(r.status === 400 && /не принял/.test(r.json?.message ?? ''), `чужой ключ администратора — 400 «не принял» (${r.json?.message})`)
   check(vaultCount() === 0, 'непринятый ключ в базу не попал')
 
-  // 4. Верный ключ
-  r = await api('/api/admin/claude-cost/key', admin, { key: GOOD })
+  // 4. Верный ключ (сначала — с неверным сроком: отказ до похода к Anthropic)
+  r = await api('/api/admin/claude-cost/key', admin, { key: GOOD, expiresOn: '2027-02-30' })
+  check(r.status === 400 && /Срок ключа/.test(r.json?.message ?? '') && vaultCount() === 0, `ключ с несуществующей датой — 400 (${r.json?.message})`)
+  r = await api('/api/admin/claude-cost/key', admin, { key: GOOD, expiresOn: dayPlus(365) })
   check(r.status === 200 && r.json.last4 === 'Gd7Q', 'верный ключ принят, наружу — 4 последних символа')
   const probe = stub.calls.at(-1)
   check(probe.key === GOOD && probe.beta === 'analytics-usage-cost-2026-08-24' && probe.version === '2026-10-21', 'проверка ключа: x-api-key, бета и версия API')
   check(vaultCount() === 1, 'ключ лёг в Vault')
+  check(r.json.expiresOn === dayPlus(365) && setting('anthropic_admin_key_expires') === dayPlus(365), 'срок ключа сохранён вместе с ключом')
 
   // 5. Расход
   const before = stub.calls.length
@@ -172,6 +183,17 @@ async function main() {
   await api('/api/admin/claude-cost', admin)
   check(stub.calls.length === before + 3, 'повторный заход — из кеша, к Anthropic не ходит')
   check(!bodies.some(b => b.includes(GOOD) || b.includes('PROBEclaudeCost')), 'ключ не возвращается ни в одном ответе')
+  check(r.json.key.expiresOn === dayPlus(365), 'в карточке — срок ключа')
+
+  // 5а. Срок отдельно
+  check((await api('/api/admin/claude-cost/expiry', buyer, { expiresOn: dayPlus(5) })).status === 403, 'покупатель срок не меняет')
+  r = await api('/api/admin/claude-cost/expiry', admin, { expiresOn: 'завтра' })
+  check(r.status === 400, 'срок — только дата')
+  psql(`INSERT INTO app_settings (key, value) VALUES ('anthropic_admin_key_reminded', '${dayPlus(365)}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
+  r = await api('/api/admin/claude-cost/expiry', admin, { expiresOn: dayPlus(5) })
+  check(r.status === 200 && setting('anthropic_admin_key_expires') === dayPlus(5), 'срок сменён')
+  check(setting('anthropic_admin_key_reminded') === '', 'новый срок — отметка «уже напомнили» сброшена')
+  check((await api('/api/admin/claude-cost', admin)).json.key.expiresOn === dayPlus(5), 'новый срок виден сразу, мимо кеша')
 
   // 6. Браузер
   const browser = await chromium.launch()
@@ -202,6 +224,39 @@ async function main() {
       check(labels.join() === 'Opus 5.5,Haiku 5.5', `${width}: модели по-человечески (${labels.join()})`)
       check(await card.locator('[data-testid=claude-cost-day]').count() === 2, `${width}: два столбика по дням`)
       check(sp(await card.locator('[data-testid=claude-cost-key-line]').textContent()).includes('••••Gd7Q'), `${width}: ключ — только хвост`)
+      const topup = card.locator('[data-testid=claude-cost-topup]')
+      check(await topup.getAttribute('href') === 'https://platform.claude.com/spending/billing' && await topup.getAttribute('target') === '_blank', `${width}: «Пополнить» ведёт в Billing в новой вкладке`)
+      if (width === 1366) {
+        // 5 дней — красным, с предупреждением
+        check(await card.locator('[data-testid=claude-cost-expiry-alert]').getAttribute('data-level') === 'urgent', '5 дней до срока — красное предупреждение')
+        const exp = sp(await card.locator('[data-testid=claude-cost-expiry]').textContent())
+        check(/действует до .*осталось 5 дней\)/.test(exp), `строка срока (${exp})`)
+        if (SHOTS)
+          await card.screenshot({ path: `${SHOTS}/claude-cost-urgent-1366.png` })
+        // Через «Срок»: 10 дней — жёлтым
+        await card.locator('[data-testid=claude-cost-expiry-edit]').click()
+        await card.locator('[data-testid=claude-cost-expiry-input]').fill(dayPlus(10))
+        await card.locator('[data-testid=claude-cost-expiry-save]').click()
+        await card.locator('[data-testid=claude-cost-expiry-alert][data-level=soon]').waitFor({ timeout: 15000 })
+        check(setting('anthropic_admin_key_expires') === dayPlus(10), '«Срок» в карточке сохраняет дату')
+        // Истёк
+        await card.locator('[data-testid=claude-cost-expiry-edit]').click()
+        await card.locator('[data-testid=claude-cost-expiry-input]').fill(dayPlus(-1))
+        await card.locator('[data-testid=claude-cost-expiry-save]').click()
+        await card.locator('[data-testid=claude-cost-expiry-alert][data-level=expired]').waitFor({ timeout: 15000 })
+        check(sp(await card.locator('[data-testid=claude-cost-expiry]').textContent()).includes('истёк'), 'вчерашний срок — «истёк»')
+        // Пусто — срок не указан, без предупреждения
+        await card.locator('[data-testid=claude-cost-expiry-edit]').click()
+        await card.locator('[data-testid=claude-cost-expiry-input]').fill('')
+        await card.locator('[data-testid=claude-cost-expiry-save]').click()
+        await card.locator('[data-testid=claude-cost-expiry][data-level=none]').waitFor({ timeout: 15000 })
+        check(await card.locator('[data-testid=claude-cost-expiry-alert]').count() === 0 && setting('anthropic_admin_key_expires') === '', 'пусто — «срок не указан», предупреждения нет')
+        // Год — для снимка и телефона
+        await card.locator('[data-testid=claude-cost-expiry-edit]').click()
+        await card.locator('[data-testid=claude-cost-expiry-input]').fill(dayPlus(365))
+        await card.locator('[data-testid=claude-cost-expiry-save]').click()
+        await card.locator('[data-testid=claude-cost-expiry][data-level=ok]').waitFor({ timeout: 15000 })
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
       check(overflow <= 0, `${width}: без горизонтальной прокрутки (${overflow})`)
       if (SHOTS)
@@ -213,6 +268,7 @@ async function main() {
         await card.locator('[data-testid=claude-cost-remove]').click()
         await card.locator('[data-testid=claude-cost-connect]').waitFor({ timeout: 15000 })
         check(vaultCount() === 0, '«Убрать» — ключа в базе нет')
+        check(setting('anthropic_admin_key_expires') === '', '«Убрать» — срок тоже убран')
         if (SHOTS)
           await card.screenshot({ path: `${SHOTS}/claude-cost-connect-390.png` })
         // Сбой Anthropic при сохранении — тост с ответом, ключ не сохраняется
@@ -223,9 +279,13 @@ async function main() {
         check(vaultCount() === 0, 'Anthropic упал — ключ не сохранён')
         stub.fail = 0
         await page.locator('[data-sonner-toast] button[aria-label]').first().click().catch(() => {})
+        await card.locator('[data-testid=claude-cost-expires]').fill(dayPlus(12))
         await card.locator('[data-testid=claude-cost-save]').click()
         await card.locator('[data-testid=claude-cost-models]').waitFor({ timeout: 15000 })
         check(vaultCount() === 1, 'из формы ключ сохраняется, карточка снова с расходом')
+        check(setting('anthropic_admin_key_expires') === dayPlus(12) && await card.locator('[data-testid=claude-cost-expiry-alert][data-level=soon]').count() === 1, 'срок из формы ключа сохранён, 12 дней — жёлтым')
+        if (SHOTS)
+          await card.screenshot({ path: `${SHOTS}/claude-cost-soon-390.png` })
       }
       await ctx.close()
     }
@@ -244,7 +304,9 @@ catch (e) {
   console.error(e)
 }
 finally {
-  psql(`DELETE FROM vault.secrets WHERE name = 'anthropic_admin_key'`)
+  if (adminToken)
+    await api('/api/admin/claude-cost/key', adminToken, null, 'DELETE').catch(() => {})
+  psql(`DELETE FROM vault.secrets WHERE name = 'anthropic_admin_key'; DELETE FROM app_settings WHERE key IN ('anthropic_admin_key_expires', 'anthropic_admin_key_reminded')`)
   for (const id of users)
     await fetch(`${SUPA}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: serviceHeaders })
   anthropic.close()

@@ -40,7 +40,8 @@ export interface ClaudeCost {
 export interface ClaudeCostPanel {
   /** Миграция 20261221140000 применена */
   installed: boolean
-  key: { last4: string, updatedAt: string } | null
+  /** expiresOn — до какого дня действует ключ (YYYY-MM-DD), вписывает владелец; null — не указан */
+  key: { last4: string, updatedAt: string, expiresOn: string | null } | null
   cost: ClaudeCost | null
   error: string | null
 }
@@ -107,4 +108,33 @@ export function claudeModelLabel(model: string): string {
 /** Ключ администратора по виду: sk-ant-admin…, без пробелов */
 export function looksLikeAdminKey(key: string): boolean {
   return key.length <= 300 && /^sk-ant-admin[\w-]{20,}$/.test(key)
+}
+
+/**
+ * Срок ключа администратора (21.12.2026, владелец: «я бы хотел видеть еще там
+ * истечение срока ключа»). У Anthropic его не узнать — дату вписывает
+ * владелец. Пусто — срок не указан; иначе только настоящая дата YYYY-MM-DD.
+ */
+export function keyExpiryInput(input: unknown): { ok: true, date: string | null } | { ok: false, error: string } {
+  const v = typeof input === 'string' ? input.trim() : input == null ? '' : null
+  if (v === '')
+    return { ok: true, date: null }
+  if (v === null || !/^\d{4}-\d{2}-\d{2}$/.test(v))
+    return { ok: false, error: 'Это не дата' }
+  const d = new Date(`${v}T00:00:00Z`)
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v)
+    return { ok: false, error: 'Такой даты нет' }
+  return { ok: true, date: v }
+}
+
+export type KeyExpiryLevel = 'ok' | 'soon' | 'urgent' | 'expired'
+
+/** Сколько дней до срока по Алматы и как подсветить: 14 дней — жёлтым, 7 — красным */
+export function keyExpiry(expiresOn: string | null, now: Date): { days: number, level: KeyExpiryLevel } | null {
+  if (!expiresOn || !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn))
+    return null
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(now)
+  const days = Math.round((Date.parse(`${expiresOn}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+  const level: KeyExpiryLevel = days < 0 ? 'expired' : days <= 7 ? 'urgent' : days <= 14 ? 'soon' : 'ok'
+  return { days, level }
 }
