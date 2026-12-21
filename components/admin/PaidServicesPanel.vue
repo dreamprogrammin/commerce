@@ -196,6 +196,7 @@ async function remove(s: PaidService) {
       </Card>
 
       <AdminVercelUsageCard :vercel="data.vercel" @changed="refresh()" />
+      <AdminClaudeCostCard />
     </div>
     <div v-else class="flex flex-col gap-4" aria-hidden="true">
       <Skeleton v-for="i in 2" :key="i" class="h-56 rounded-xl" />
