@@ -43,6 +43,7 @@ const groups: { title: string, items: NavItem[] }[] = [
       { to: '/admin/reports', label: 'Отчёты', icon: 'lucide:chart-column' },
       { to: '/admin/council', label: 'Совет', icon: 'lucide:users-round' },
       { to: '/admin/services', label: 'Платные сервисы', icon: 'lucide:wallet' },
+      { to: '/admin/passwords', label: 'Пароли', icon: 'lucide:key-round' },
     ],
   },
   {
