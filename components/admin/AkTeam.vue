@@ -186,7 +186,7 @@ onMounted(() => nextTick(measure))
         </div>
         <!-- pb-1 — зазор над планшетом: по нему провод уходит из-под ног Главного -->
         <div class="flex items-center gap-3 pb-1">
-          <div ref="mainBot" class="h-[112px] w-[104px] shrink-0" :title="main.job" :data-robot-home="roams('main') ? 'main' : undefined" :data-robot-mood="roams('main') ? main.mood : undefined">
+          <div ref="mainBot" class="h-[138px] w-[96px] shrink-0" :title="main.job" :data-robot-home="roams('main') ? 'main' : undefined" :data-robot-mood="roams('main') ? main.mood : undefined">
             <AdminCouncilAwaySeat v-if="away('main')" robot="main" />
             <AdminAkRobot v-else role="main" :mood="main.mood" :failed="main.failed" :look="look" :class="{ invisible: roams('main') }" />
           </div>
@@ -243,7 +243,7 @@ onMounted(() => nextTick(measure))
         >
           <div class="flex w-[88px] shrink-0 flex-col items-center gap-1 text-center xl:row-start-2 xl:w-auto">
             <!-- xl:mb-3 — «пол» под ногами: по нему провод идёт к дальним, не задевая имён -->
-            <div :ref="el => setBot(a.id, el)" class="h-[84px] w-[78px] xl:mb-3" :title="a.job" :data-robot-home="roams(a.id) ? a.id : undefined" :data-robot-mood="roams(a.id) ? a.mood : undefined">
+            <div :ref="el => setBot(a.id, el)" class="h-[104px] w-[72px] xl:mb-3" :title="a.job" :data-robot-home="roams(a.id) ? a.id : undefined" :data-robot-mood="roams(a.id) ? a.mood : undefined">
               <AdminCouncilAwaySeat v-if="away(a.id)" :robot="a.id" />
               <AdminAkRobot v-else :role="a.id" :mood="a.mood" :failed="a.failed" :class="{ invisible: roams(a.id) }" />
             </div>

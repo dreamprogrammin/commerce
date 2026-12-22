@@ -686,8 +686,10 @@ async function main() {
     // 6) сбой сегодня — красная лампа у того, чей шаг сбоил
     psql(`INSERT INTO public.ai_agent_log (task, status, summary) VALUES ('cleanup', 'failed', 'Проба стража: модель не ответила');`)
     check(await until(c => document.querySelector(c)?.dataset.failed === 'true', BOT('cleaner'), 12000), 'сбой чистки сегодня — у Чистильщика красная лампа')
-    check(await page.locator(`${BOT('cleaner')} [data-testid=ak-team-failed]`).count() === 1 && (await page.locator(`${BOT('cleaner')} [data-testid=ak-bulb]`).getAttribute('class')).includes('fill-red-500')
-      && await attr(BOT('writer'), 'data-failed') === 'false', 'подпись «сбой сегодня», лампа красная — только у него')
+    // Новый робот (22.12.2026): красная лампочка на ухе есть только при сбое — нет сбоя, нет и лампочки
+    check(await page.locator(`${BOT('cleaner')} [data-testid=ak-team-failed]`).count() === 1 && await page.locator(`${BOT('cleaner')} [data-testid=ak-bulb]`).count() === 1
+      && await page.locator(`${BOT('writer')} [data-testid=ak-bulb]`).count() === 0
+      && await attr(BOT('writer'), 'data-failed') === 'false', 'подпись «сбой сегодня», красная лампочка — только у него')
     psql(`DELETE FROM public.ai_agent_log WHERE summary = 'Проба стража: модель не ответила';`)
 
     // 7) ушли со страницы — пульс редкий (с 8.12.2026 обход живёт во всей админке: раз в минуту, а

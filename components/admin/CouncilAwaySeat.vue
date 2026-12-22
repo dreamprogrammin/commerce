@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /*
  * Пустое место агента, ушедшего на совет (21.12.2026, «Совет», шаг 4):
- * стул и табличка «На совете». Табличка — ссылка на совет. Размер — по месту
- * робота (viewBox тот же, что у AkRobot), чтобы раскладка команды не прыгала.
+ * стул и табличка «На совете». Табличка — ссылка на совет. Занимает место
+ * робота, стул стоит на полу (низ поля) — с 22.12 место выше: новый робот 160 × 230.
  */
 defineProps<{ robot: string }>()
 </script>
@@ -15,7 +15,7 @@ defineProps<{ robot: string }>()
     data-testid="ak-team-away"
     :data-robot="robot"
   >
-    <svg viewBox="0 0 140 150" class="h-full w-full" aria-hidden="true">
+    <svg viewBox="0 0 140 150" preserveAspectRatio="xMidYMax meet" class="h-full w-full" aria-hidden="true">
       <!-- Стул: спинка, сиденье, ножки -->
       <rect x="44" y="52" width="52" height="50" rx="10" class="fill-slate-200 stroke-slate-300" stroke-width="2" />
       <rect x="36" y="100" width="68" height="12" rx="5" class="fill-slate-300 stroke-slate-400" stroke-width="2" />
