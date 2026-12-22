@@ -195,7 +195,11 @@ const stage = reactive(useCouncilStage(() => (current.value && data.value?.talk
   : null)))
 /** Разговор показан до конца — можно открывать итог */
 const settled = computed(() => !stage.phase || ['ask', 'work', 'closed', 'postponed'].includes(stage.phase))
-const pill = computed(() => (stage.phase ? COUNCIL_PILL[stage.paused ? 'paused' : stage.phase] : null))
+/** Совета нет — ни разу не собирали или последний не состоялся: роботы ждут за столом */
+const never = computed(() => !!data.value?.installed && !current.value)
+watch(never, on => on && stage.sit(), { immediate: true })
+const phase = computed(() => (never.value ? 'idle' : stage.phase))
+const pill = computed(() => (phase.value ? COUNCIL_PILL[stage.paused ? 'paused' : phase.value] : null))
 
 /** Две колонки — от 860 px под страницу (сбоку меню админки), иначе одна, как на телефоне */
 const page = shallowRef<HTMLElement | null>(null)
@@ -318,7 +322,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
               К последнему совету
             </NuxtLink>
           </Button>
-          <Button v-if="current || !data?.installed" variant="outline" :disabled="gathering || pending || !data?.installed || !!open" data-testid="council-gather" @click="gather()">
+          <Button v-if="phase !== 'idle'" variant="outline" :disabled="gathering || pending || !data?.installed || !!open" data-testid="council-gather" @click="gather()">
             <Users class="h-4 w-4" />
             {{ gathering ? 'Собираю…' : open ? 'Совет уже собран' : 'Собрать совет' }}
           </Button>
@@ -332,24 +336,8 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
             «Совет» появится после миграции 20261218120000_ai_council (CI «Миграции Supabase», APPLY).
           </div>
           <template v-else-if="data && width">
-            <!-- Советов ещё не было -->
-            <section v-if="!current" class="flex flex-col items-center gap-3 px-5 py-8 text-center" :class="CARD" data-testid="council-empty">
-              <div class="h-[173px] w-[120px]">
-                <AdminCouncilRobot role="main" pose="wave" blink />
-              </div>
-              <h2 class="text-xl font-extrabold">
-                Совета ещё не было
-              </h2>
-              <p class="max-w-md text-[15px] text-pretty text-[#5F6B7C]">
-                Нажмите «Собрать совет» — роботы подготовят доклады за последние сутки. Это бесплатно: доклады — цифры из базы, без ИИ.
-              </p>
-              <Button size="lg" class="h-14 rounded-[14px] px-8 text-lg font-extrabold" :disabled="gathering || pending" data-testid="council-gather" @click="gather()">
-                {{ gathering ? 'Собираю…' : 'Собрать совет' }}
-              </Button>
-            </section>
-
             <!-- Сцена и что рядом: справа, на телефоне — под ней -->
-            <div v-if="current && stage.phase && pill" class="flex" :class="wide ? 'h-[max(720px,calc(100dvh-242px))] gap-4' : 'flex-col gap-2.5'">
+            <div v-if="phase && pill" class="flex" :class="wide ? 'h-[max(720px,calc(100dvh-242px))] gap-4' : 'flex-col gap-2.5'">
               <section
                 :class="cn('flex min-w-0 flex-col overflow-hidden', CARD, wide ? 'flex-[3]' : width < 620 && '-mx-4 rounded-none')"
                 aria-label="Сцена совета"
@@ -359,7 +347,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   class="flex shrink-0 text-[15px] font-semibold leading-5 text-[#3C4860]"
                   :class="wide ? 'h-[60px] items-center gap-3 px-4 pt-1.5' : 'flex-col items-start gap-1 px-3 pb-1 pt-2.5'"
                   data-testid="council-strip"
-                  :data-phase="stage.paused ? 'paused' : stage.phase"
+                  :data-phase="stage.paused ? 'paused' : phase"
                 >
                   <span
                     class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full pl-3 pr-3.5 font-extrabold tabular-nums"
@@ -367,15 +355,15 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                     :style="{ background: pill.bg, color: pill.ink }"
                     data-testid="council-pill"
                   >
-                    <span class="size-[9px] rounded-full" :class="{ 'council-ping': !['closed', 'postponed'].includes(stage.phase) }" :style="{ 'background': pill.dot, '--ping': `${pill.dot}88` }" />
+                    <span class="size-[9px] rounded-full" :class="{ 'council-ping': !['idle', 'closed', 'postponed'].includes(phase) }" :style="{ 'background': pill.dot, '--ping': `${pill.dot}88` }" />
                     {{ pill.text }}{{ stage.at ? ` · ${councilClock(stage.at)}` : '' }}
                   </span>
-                  <span class="min-w-0 text-pretty" :class="wide ? 'line-clamp-2' : 'line-clamp-1'" data-testid="council-strip-line">{{ stage.line }}</span>
+                  <span class="min-w-0 text-pretty" :class="wide ? 'line-clamp-2' : 'line-clamp-1'" data-testid="council-strip-line">{{ never ? 'Советов ещё не было' : stage.line }}</span>
                 </div>
                 <AdminCouncilTable
                   :wide="wide"
-                  :phase="stage.phase"
-                  :seated="stage.seated"
+                  :phase="phase"
+                  :seated="never ? COUNCIL_SEATS.length : stage.seated"
                   :shown="stage.shown"
                   :speaker="stage.speaker"
                   :step="stage.step"
@@ -389,8 +377,22 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
               </section>
 
               <div class="flex min-w-0 flex-col" :class="wide ? 'flex-[2] gap-4' : 'gap-2.5'">
+                <!-- Совета нет: собирает владелец -->
+                <section v-if="phase === 'idle'" class="flex shrink-0 flex-col gap-3.5 p-4 md:p-5" :class="CARD" data-testid="council-empty">
+                  <h2 class="text-xl font-extrabold leading-[26px] tracking-[-0.01em]">
+                    Соберём совет?
+                  </h2>
+                  <p class="text-[15px] font-medium leading-[21px] text-pretty text-[#3C4860]">
+                    Роботы подготовят доклады. Это бесплатно: доклады — цифры из базы, без ИИ. Разговор начнётся, когда вы нажмёте «Начать совет».
+                  </p>
+                  <Button class="h-[52px] rounded-[14px] text-[17px] font-extrabold md:h-14 md:text-[19px]" :disabled="gathering || pending" data-testid="council-gather" @click="gather()">
+                    <Users class="size-5" />
+                    {{ gathering ? 'Собираю…' : 'Собрать совет' }}
+                  </Button>
+                </section>
+
                 <!-- Собрались: разговор начинает владелец -->
-                <section v-if="stage.phase === 'gather'" class="flex shrink-0 flex-col gap-3.5 p-4 md:p-5" :class="CARD">
+                <section v-else-if="phase === 'gather'" class="flex shrink-0 flex-col gap-3.5 p-4 md:p-5" :class="CARD">
                   <h2 class="text-xl font-extrabold leading-[26px] tracking-[-0.01em]">
                     Доклады готовы
                   </h2>
@@ -416,7 +418,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
 
                 <!-- Главный говорит владельцу -->
                 <section
-                  v-else-if="stage.phase === 'ask'"
+                  v-else-if="phase === 'ask'"
                   :class="cn('relative flex flex-col p-4 md:p-5', CARD, wide && 'council-up max-h-[calc(100%-184px)] shadow-[0_0_0_2.5px_#2F80ED,0_18px_40px_rgba(31,72,150,.2)]')"
                   aria-label="Главный обращается к вам"
                 >
@@ -434,18 +436,18 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   :owner="ask.owner"
                   :today="today"
                   :busy="planning"
-                  :can-return="stage.phase === 'closed' && (refused || (dropped && !current.meeting.approvedAt))"
+                  :can-return="phase === 'closed' && (refused || (dropped && !current?.meeting.approvedAt))"
                   @back="answer([], false)"
                 />
 
                 <AdminCouncilTranscript
-                  :class="[CARD, wide ? 'min-h-[168px] flex-1' : { 'h-80': !settled && stage.phase !== 'gather' }]"
+                  :class="[CARD, wide ? 'min-h-[168px] flex-1' : { 'h-80': !settled && phase !== 'gather' }]"
                   :lines="stage.lines"
                   :current-id="stage.currentId"
                   :writing="stage.writing"
                   :free="!wide && settled"
                   :owner="ownerLine"
-                  :note="stage.phase === 'gather' ? 'Разговор начнётся, когда вы нажмёте «Начать совет»' : settled ? 'Разговора не было' : 'Разговор ещё не начался'"
+                  :note="phase === 'idle' ? 'Здесь будет разговор роботов' : phase === 'gather' ? 'Разговор начнётся, когда вы нажмёте «Начать совет»' : settled ? 'Разговора не было' : 'Разговор ещё не начался'"
                 />
               </div>
             </div>
@@ -470,7 +472,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   </div>
                 </div>
               </div>
-              <NuxtLink v-if="stage.phase !== 'ask' && !planShown && conclusions.some(c => c.kind !== 'postponed' && c.status === 'open')" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
+              <NuxtLink v-if="phase !== 'ask' && !planShown && conclusions.some(c => c.kind !== 'postponed' && c.status === 'open')" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
                 Отметить в «Умном закупе» →
               </NuxtLink>
             </section>
@@ -482,8 +484,8 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
               </ul>
             </section>
 
-            <!-- Сцены нет (совет не состоялся) — сведения о нём сразу под заголовком -->
-            <div class="grid items-start gap-4" :class="{ 'grid-cols-3': wide && current, 'grid-cols-2': wide && !current, 'order-first': current && !stage.phase }">
+            <!-- Сцены нет (старый несостоявшийся совет) — сведения о нём сразу под заголовком -->
+            <div class="grid items-start gap-4" :class="{ 'grid-cols-3': wide && current, 'grid-cols-2': wide && !current, 'order-first': current && !phase }">
               <section v-if="current" class="flex flex-col gap-2 p-4" :class="CARD" data-testid="council-head" :data-status="current.meeting.status">
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="text-base font-extrabold">

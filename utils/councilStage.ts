@@ -8,11 +8,12 @@ import { plural } from './restockOrder'
  * пилюле и строке рядом, какие идеи легли на стол. Когда какой кадр — считает
  * composables/admin/useCouncilStage.ts, раскладка — utils/councilScene.ts.
  *
- * gather — собрался и ждёт; talk — говорят; ideas — идеи стикерами; agree —
+ * idle — совета нет (ещё не собирали или последний не состоялся), роботы ждут
+ * за столом; gather — собрался и ждёт; talk — говорят; ideas — идеи стикерами; agree —
  * договорились; ask — Главный говорит владельцу; work — план одобрен, роботы за
  * своими столами; closed и postponed — всё.
  */
-export type CouncilPhase = 'gather' | 'talk' | 'ideas' | 'agree' | 'ask' | 'work' | 'closed' | 'postponed'
+export type CouncilPhase = 'idle' | 'gather' | 'talk' | 'ideas' | 'agree' | 'ask' | 'work' | 'closed' | 'postponed'
 
 /** Ведёт совет Главный: его слова ведущего в базе — host, за столом это один робот */
 export const councilSeatOf = (who: CouncilSpeaker): CouncilSeatId => (who === 'host' ? 'main' : who)
@@ -59,6 +60,7 @@ const BLUE = { text: 'Совет идёт', bg: '#E3EEFE', ink: '#1A5BBB', dot: 
 const GREY = { bg: '#E9EDF3', ink: '#4E5C74', dot: '#8B98AD' }
 const AMBER = { bg: '#FFF1D2', ink: '#7A4A00', dot: '#F2A100' }
 export const COUNCIL_PILL: Record<CouncilPhase | 'paused', { text: string, bg: string, ink: string, dot: string }> = {
+  idle: { text: 'Ждём совета', ...GREY },
   gather: { text: 'Совет собирается', ...AMBER },
   talk: BLUE,
   ideas: BLUE,
@@ -143,6 +145,8 @@ export function councilStageLine(s: {
   const actions = s.conclusions.filter(c => c.kind === 'action')
   const today = councilIsToday(s.meeting.gatheredAt, now) ? ' на сегодня' : ''
   switch (s.phase) {
+    case 'idle':
+      return `Совет ${DAY.format(new Date(s.meeting.gatheredAt))} не состоялся`
     case 'gather':
       return s.seated < COUNCIL_SEATS.length ? `За столом ${Math.max(1, s.seated)} из ${COUNCIL_SEATS.length}` : 'Все за столом'
     case 'talk':

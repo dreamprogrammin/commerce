@@ -129,7 +129,12 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
     // Входят и садятся один раз за открытие страницы
     const enter = status.value === 'gathered' && !entered
     seated.value = enter && !still() ? 0 : SEATS
-    entered ||= enter
+    // Ждали за столом — новый совет собирается, а они уже сидят
+    entered ||= enter || status.value === 'cancelled'
+  }
+  /** Роботы уже за столом: советов ещё не было, а сцена на экране */
+  const sit = () => {
+    entered = true
   }
 
   watch(() => [src.value?.meeting.id, status.value, plan.value.map(m => m.id).join(), ideas.value.length] as const, ([id], before) => {
@@ -140,8 +145,11 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
   onScopeDispose(() => clearTimeout(timer))
 
   const phase = computed<CouncilPhase | null>(() => {
-    if (!src.value || status.value === 'cancelled')
+    if (!src.value)
       return null
+    // Последний не состоялся — роботы ждут за столом; старый такой протокол — без сцены
+    if (status.value === 'cancelled')
+      return src.value.latest ? 'idle' : null
     if (status.value === 'gathered')
       return 'gather'
     if (!settled.value)
@@ -166,6 +174,7 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
   })
 
   return {
+    sit,
     phase,
     seated,
     ideas,
@@ -183,7 +192,7 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
     /** Время показанного момента */
     at: computed(() => {
       const m = src.value?.meeting
-      if (!m)
+      if (!m || phase.value === 'idle')
         return null
       if (phase.value === 'work')
         return m.approvedAt
