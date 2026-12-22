@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { afterHostTalk, COUNCIL_ASKABLE, COUNCIL_SPEAKER_NAME } from '~/utils/council'
 import { COUNCIL_ENTER_ORDER, COUNCIL_SCENE } from '~/utils/councilScene'
-import { councilAsked, councilClock, councilIdeas, councilIdeaSteps, councilSeatOf, councilStageLine, councilTopic } from '~/utils/councilStage'
+import { councilAsked, councilClock, councilIdeas, councilIdeaSteps, councilOwnerLine, councilSeatOf, councilStageLine, councilStations, councilTopic } from '~/utils/councilStage'
 
 const now = new Date('2026-12-22T08:00:00Z')
 const today = '2026-12-22T05:00:00Z'
 function concl(id: number, kind: any, refs: string[] = [], status: any = 'open') {
-  return { id, kind, status, text: `вывод ${id}`, refs: refs.map(speaker => ({ speaker: speaker as any, label: 'x' })) }
+  return { id, kind, status, text: `вывод ${id}`, title: null as string | null, decidedAt: null as string | null, refs: refs.map(speaker => ({ speaker: speaker as any, label: 'x' })) }
 }
 function line(phase: any, over: Record<string, any> = {}) {
   return councilStageLine({ phase, seated: 7, note: null, conclusions: [], meeting: { summary: null, gatheredAt: today }, ...over }, now)
@@ -42,6 +42,9 @@ describe('councilIdeas — выводы стикерами', () => {
       [1, null, [], false],
     ])
     expect(councilIdeaSteps(ideas)).toBe(4)
+  })
+  it('на стикере — заголовок, если модель его дала', () => {
+    expect(councilIdeas([{ ...concl(1, 'action'), title: 'Завести роботов' }, concl(2, 'action')]).map(i => i.text)).toEqual(['Завести роботов', 'вывод 2'])
   })
   it('на столе не больше пяти', () => {
     expect(councilIdeas(Array.from({ length: 8 }, (_, i) => concl(i, 'action')))).toHaveLength(5)
@@ -79,5 +82,36 @@ describe('councilClock — время показанного момента по
   it('сегодня — часы, раньше — с датой', () => {
     expect(councilClock('2026-12-22T05:03:00Z', now)).toBe('10:03')
     expect(councilClock('2026-12-18T05:03:00Z', now)).toBe('18 декабря, 10:03')
+  })
+})
+
+describe('план дня', () => {
+  const act = (id: number, status: any, decidedAt: string | null = null) => ({ ...concl(id, 'action', [], status), decidedAt })
+  const at = '2026-12-22T05:12:00Z'
+  it('строка «Вы» в стенограмме', () => {
+    expect(councilOwnerLine({ approvedAt: null }, [act(1, 'open')])).toBeNull()
+    expect(councilOwnerLine({ approvedAt: at }, [act(1, 'open'), act(2, 'open')])).toEqual({ at, text: 'Одобрили план' })
+    expect(councilOwnerLine({ approvedAt: at }, [act(1, 'open'), act(2, 'rejected', at)])).toEqual({ at, text: 'Одобрили план: 1 из 2' })
+    // «Не то» уже после одобрения — одобряли вместе с ним
+    expect(councilOwnerLine({ approvedAt: at }, [act(1, 'open'), act(2, 'rejected', '2026-12-22T06:00:00Z')])?.text).toBe('Одобрили план')
+    expect(councilOwnerLine({ approvedAt: null }, [act(1, 'rejected', at), act(2, 'rejected', '2026-12-22T05:11:00Z')])).toEqual({ at, text: 'Сегодня ничего не делаем' })
+    expect(councilOwnerLine({ approvedAt: null }, [concl(1, 'owner')])).toBeNull()
+  })
+  it('строка у пилюли считает без снятых', () => {
+    expect(line('work', { conclusions: [act(1, 'done'), act(2, 'open'), act(3, 'rejected')] })).toBe('Вы одобрили план. Готово 1 из 2')
+  })
+  it('рабочие столы — настоящее дело робота', () => {
+    const s = councilStations([
+      { id: 'counter', mood: 'count', label: 'считает', failed: false },
+      { id: 'checker', mood: 'happy', label: 'радуется', failed: false },
+      { id: 'reader', mood: 'wait', label: 'ждёт канал', failed: true },
+      { id: 'assessor', mood: 'sleep', label: 'спит', failed: false },
+    ])
+    expect(s.counter).toEqual({ text: 'Считает', state: 'busy', failed: false })
+    expect(s.checker.state).toBe('ok')
+    expect(s.reader).toEqual({ text: 'Ждёт канал', state: 'idle', failed: true })
+    expect(s.assessor.text).toBe('Ждёт задач')
+    expect(s.describer.text).toBe('Ждёт задач')
+    expect(s.seller).toEqual({ text: 'Следит за корзинами', state: 'idle', failed: false })
   })
 })

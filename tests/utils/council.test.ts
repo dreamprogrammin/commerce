@@ -1,6 +1,6 @@
 import type { CouncilRaw } from '~/utils/council'
 import { describe, expect, it } from 'vitest'
-import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, COUNCIL_SEAT_SET, councilFactIndex, councilHistoryText, councilIsLive, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSiteUrl, councilSummary, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
+import { afterHostTalk, COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_MEETING_CAP_USD, COUNCIL_SEAT_SET, COUNCIL_TITLE_MAX, councilFactIndex, councilHistoryText, councilIsLive, councilPeriod, councilReports, councilReportsText, councilSceneDwell, councilScenePlan, councilSiteUrl, councilSummary, councilTitle, councilVerdict, nextCouncilTurn, realRefs } from '~/utils/council'
 
 const now = new Date('2026-12-18T05:00:00Z')
 
@@ -129,18 +129,27 @@ describe('совет, шаг 2: итог только на фактах', () => 
   it('вывод без настоящего факта отброшен', () => {
     const v = councilVerdict({
       conclusions: [
-        { text: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }, { speaker: 'counter', label: 'Выдумка' }] },
+        { title: 'Докупить кукол', text: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }, { speaker: 'counter', label: 'Выдумка' }] },
         { text: 'Снизить цены', refs: [{ speaker: 'main', label: 'Брошенных корзин' }] },
         { text: 'Без ссылок', refs: [] },
       ],
       postponed: [{ topic: 'Сезон', why: 'нет данных о сезоне' }],
       owner: [{ topic: 'Цены', question: 'Снижать?' }],
     }, index)
-    expect(v.actions).toEqual([{ text: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }] }])
+    expect(v.actions).toEqual([{ text: 'Докупить кукол', title: 'Докупить кукол', refs: [{ speaker: 'counter', label: 'Растёт спрос' }] }])
     expect(v.dropped).toBe(2)
     expect(v.postponed).toEqual([{ text: 'Сезон', why: 'нет данных о сезоне' }])
     expect(v.owner).toEqual([{ text: 'Цены', why: 'Снижать?' }])
     expect(councilSummary(v, false)).toBe('Выводов: 1, перенесено тем: 1, вам решить: 1.')
+  })
+  it('заголовок стикера — по целым словам и не длиннее места', () => {
+    expect(councilTitle(' Завести  роботов. ')).toBe('Завести роботов')
+    expect(councilTitle('Напомнить покупателям о корзинах')).toBe('Напомнить покупателям')
+    expect(councilTitle('Переписать описание для раздела')).toBe('Переписать описание')
+    expect(councilTitle('Перепроверитьвсёвсёвсёвсёвсё')).toBeNull()
+    expect(councilTitle(undefined)).toBeNull()
+    for (const t of ['Ответить на вопрос о батарейках', 'Докупить куклы, мячи и пазлы'])
+      expect(councilTitle(t)!.length).toBeLessThanOrEqual(COUNCIL_TITLE_MAX)
   })
   it('ни одного вывода на фактах — совет перенесён с причиной', () => {
     const v = councilVerdict({ conclusions: [{ text: 'x', refs: [] }], postponed: [{ topic: 'Сезон', why: 'нет данных о сезоне' }] }, index)

@@ -7,7 +7,7 @@ import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
 import { useCouncilStage } from '@/composables/admin/useCouncilStage'
 import { cn } from '@/lib/utils'
 import { COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_SEATS, COUNCIL_SPEAKER_NAME, COUNCIL_STATUS_LABEL } from '@/utils/council'
-import { COUNCIL_PILL, councilClock, councilIsToday } from '@/utils/councilStage'
+import { COUNCIL_PILL, councilClock, councilIsToday, councilOwnerLine, councilPlanOf, councilStations } from '@/utils/councilStage'
 
 definePageMeta({ layout: 'admin' })
 
@@ -194,7 +194,7 @@ const stage = reactive(useCouncilStage(() => (current.value && data.value?.talk
   ? { ...current.value, latest: latest.value, next: writer.value, typing: looping.value }
   : null)))
 /** Разговор показан до конца — можно открывать итог */
-const settled = computed(() => !stage.phase || ['ask', 'closed', 'postponed'].includes(stage.phase))
+const settled = computed(() => !stage.phase || ['ask', 'work', 'closed', 'postponed'].includes(stage.phase))
 const pill = computed(() => (stage.phase ? COUNCIL_PILL[stage.paused ? 'paused' : stage.phase] : null))
 
 /** Две колонки — от 860 px под страницу (сбоку меню админки), иначе одна, как на телефоне */
@@ -228,7 +228,57 @@ onBeforeUnmount(() => {
 
 const conclusions = computed(() => current.value?.conclusions ?? [])
 const waits = (kind: CouncilConclusion['kind']) => conclusions.value.filter(c => c.kind === kind && c.status === 'open')
-const ask = computed(() => ({ actions: waits('action'), owner: waits('owner'), today: !!current.value && councilIsToday(current.value.meeting.gatheredAt) }))
+/** Ответ на план уходит на сервер */
+const planning = ref(false)
+const today = computed(() => !!current.value && councilIsToday(current.value.meeting.gatheredAt))
+/** Можно одобрить прямо здесь; до миграции плана — отмечают в «Умном закупе», как раньше */
+const canPlan = computed(() => !!data.value?.plan)
+const ask = computed(() => ({
+  // Снятые раньше в «Умном закупе» — в списке, но без галочки: их можно вернуть
+  actions: canPlan.value ? conclusions.value.filter(c => c.kind === 'action' && c.status !== 'done') : waits('action'),
+  owner: waits('owner'),
+  today: today.value,
+  plan: canPlan.value,
+  busy: planning.value,
+}))
+
+// ---------- план: «Одобрить», «Изменить», «Не делать» ----------
+
+const planEdit = ref(false)
+/** Снятые дела: сначала — те, что уже отклонены */
+const planOff = ref<number[]>([])
+watch(() => [current.value?.meeting.id, conclusions.value.map(c => `${c.id}${c.status}`).join()], () => {
+  planOff.value = conclusions.value.filter(c => c.kind === 'action' && c.status === 'rejected').map(c => c.id)
+  planEdit.value = false
+}, { immediate: true })
+
+async function answer(reject: number[], approve: boolean) {
+  if (planning.value || !current.value)
+    return
+  planning.value = true
+  try {
+    await adminFetch('/api/admin/council/plan', { method: 'POST', body: { id: current.value.meeting.id, reject, approve } })
+  }
+  catch (e) {
+    toast.error(errorText(e, 'План не сохранился'))
+  }
+  finally {
+    // И после отказа: план могли поменять в другой вкладке
+    await refresh()
+    planning.value = false
+  }
+}
+const planItems = computed(() => councilPlanOf(conclusions.value))
+/** Владелец что-то снял; refused — снял всё */
+const dropped = computed(() => canPlan.value && conclusions.value.some(c => c.kind === 'action' && c.status === 'rejected'))
+const refused = computed(() => dropped.value && !planItems.value.length)
+/** Карточка плана вместо обращения Главного — у свежего совета, на который ответили здесь */
+const planShown = computed(() => latest.value && (stage.phase === 'work' || (stage.phase === 'closed' && (dropped.value || !!current.value?.meeting.approvedAt))))
+/** Роботы за своими столами: план одобрен и что-то в нём осталось */
+const atWork = computed(() => (planShown.value && !refused.value && current.value?.meeting.approvedAt
+  ? { stations: councilStations([...work.view.value.agents, ...(work.buy.view.value?.agents ?? [])]), plan: planItems.value.map(c => c.status === 'done') }
+  : null))
+const ownerLine = computed(() => (current.value && settled.value ? councilOwnerLine(current.value.meeting, conclusions.value) : null))
 const KIND_TITLE: Record<CouncilConclusion['kind'], string> = { action: 'Что сделать', postponed: 'Перенесено: не хватило данных', owner: 'Решите вы' }
 const conclusionGroups = computed(() => (['action', 'owner', 'postponed'] as const)
   .map(kind => ({ kind, title: KIND_TITLE[kind], items: conclusions.value.filter(c => c.kind === kind) }))
@@ -333,6 +383,8 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   :actions="conclusions.filter(c => c.kind === 'action').length"
                   :writing="stage.writing"
                   :away="sheet"
+                  :refused="refused"
+                  :work="atWork"
                 />
               </section>
 
@@ -371,8 +423,20 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   <svg v-if="wide" class="absolute -left-6 top-32" width="26" height="44" viewBox="0 0 26 44" aria-hidden="true">
                     <path d="M26 2 L2.5 22 L26 42" fill="#fff" stroke="#2F80ED" stroke-width="2.5" stroke-linejoin="round" />
                   </svg>
-                  <AdminCouncilAsk v-bind="ask" />
+                  <AdminCouncilAsk v-bind="ask" v-model:off="planOff" v-model:edit="planEdit" @approve="answer(planOff, true)" @refuse="answer(ask.actions.map(c => c.id), false)" />
                 </section>
+
+                <!-- Ответ владельца: план в деле или «ничего не меняем» -->
+                <AdminCouncilPlan
+                  v-else-if="planShown"
+                  class="shrink-0 p-4 md:p-[18px]" :class="[CARD, { 'max-h-[calc(100%-184px)]': wide }]"
+                  :items="planItems"
+                  :owner="ask.owner"
+                  :today="today"
+                  :busy="planning"
+                  :can-return="stage.phase === 'closed' && (refused || (dropped && !current.meeting.approvedAt))"
+                  @back="answer([], false)"
+                />
 
                 <AdminCouncilTranscript
                   :class="[CARD, wide ? 'min-h-[168px] flex-1' : { 'h-80': !settled && stage.phase !== 'gather' }]"
@@ -380,6 +444,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   :current-id="stage.currentId"
                   :writing="stage.writing"
                   :free="!wide && settled"
+                  :owner="ownerLine"
                   :note="stage.phase === 'gather' ? 'Разговор начнётся, когда вы нажмёте «Начать совет»' : settled ? 'Разговора не было' : 'Разговор ещё не начался'"
                 />
               </div>
@@ -405,7 +470,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   </div>
                 </div>
               </div>
-              <NuxtLink v-if="stage.phase !== 'ask' && (ask.actions.length || ask.owner.length)" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
+              <NuxtLink v-if="stage.phase !== 'ask' && !planShown && conclusions.some(c => c.kind !== 'postponed' && c.status === 'open')" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
                 Отметить в «Умном закупе» →
               </NuxtLink>
             </section>
@@ -503,7 +568,7 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                 <div class="pointer-events-none absolute bottom-full left-1/2 -mb-2.5 h-[198px] w-[138px] -translate-x-1/2 [clip-path:inset(-20px_-60px_10px)]" aria-hidden="true">
                   <AdminCouncilRobot role="main" mood="talk" pose="open" move="rock" :look="{ x: 0, y: 0.3 }" />
                 </div>
-                <AdminCouncilAsk v-bind="ask" class="px-4 pb-4 pt-1.5" />
+                <AdminCouncilAsk v-bind="ask" v-model:off="planOff" v-model:edit="planEdit" class="px-4 pb-4 pt-1.5" @approve="answer(planOff, true)" @refuse="answer(ask.actions.map(c => c.id), false)" />
               </DrawerContent>
             </Drawer>
           </template>

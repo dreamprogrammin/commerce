@@ -42,6 +42,8 @@ export interface CouncilMeeting {
   queue: { to: Exclude<CouncilSpeaker, 'host'>, question: string }[]
   concluding: boolean
   lastTurnAt: string | null
+  /** «Одобрить»: владелец принял план */
+  approvedAt: string | null
 }
 
 export interface CouncilMessage {
@@ -61,15 +63,20 @@ export interface CouncilConclusion {
   createdAt: string
   kind: 'action' | 'postponed' | 'owner'
   text: string
+  /** 2–3 слова на стикер; у выводов до 24.12 и слишком длинных — пусто */
+  title: string | null
   why: string | null
   refs: { speaker: Exclude<CouncilSpeaker, 'host'>, label: string }[]
   status: 'open' | 'done' | 'rejected'
+  decidedAt: string | null
 }
 
 export interface CouncilPage {
   installed: boolean
   /** Миграция шага 2 (20261218140000) применена */
   talk: boolean
+  /** Миграция плана (20261224120000) применена — «Одобрить» прямо на «Совете» */
+  plan: boolean
   meetings: CouncilMeeting[]
   current: { meeting: CouncilMeeting, messages: CouncilMessage[], conclusions: CouncilConclusion[] } | null
   /** Бюджет совета за месяц по Алматы */
@@ -342,8 +349,27 @@ export function realRefs(refs: { speaker?: string, label?: string }[] | null | u
   return out
 }
 
+/** Столько знаков помещается на стикере и в плане на столе */
+export const COUNCIL_TITLE_MAX = 24
+
+/** Заголовок стикера: длиннее места — по целым словам, без повисшего «и», «на», «для» в конце */
+export function councilTitle(raw: unknown): string | null {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim().replace(/[.…]+$/, '')
+  if (text.length <= COUNCIL_TITLE_MAX)
+    return text || null
+  const words: string[] = []
+  for (const w of text.split(' ')) {
+    if ([...words, w].join(' ').length > COUNCIL_TITLE_MAX)
+      break
+    words.push(w)
+  }
+  while (words.length && /^(?:.{1,2}|для|под|над|при|без|или|про)$/i.test(words.at(-1)!))
+    words.pop()
+  return words.join(' ').replace(/[,;:—–-]+$/, '').trim() || null
+}
+
 export interface CouncilVerdict {
-  actions: { text: string, refs: CouncilRef[] }[]
+  actions: { text: string, title: string | null, refs: CouncilRef[] }[]
   postponed: { text: string, why: string }[]
   owner: { text: string, why: string }[]
   /** Выводы без опоры на факты — отброшены */
@@ -351,7 +377,7 @@ export interface CouncilVerdict {
 }
 
 /** Итог Главного: вывод без ссылки на настоящий факт не проходит */
-export function councilVerdict(reply: { conclusions?: { text?: string, refs?: { speaker?: string, label?: string }[] }[], postponed?: { topic?: string, why?: string }[], owner?: { topic?: string, question?: string }[] }, index: Map<string, CouncilFact>): CouncilVerdict {
+export function councilVerdict(reply: { conclusions?: { text?: string, title?: string, refs?: { speaker?: string, label?: string }[] }[], postponed?: { topic?: string, why?: string }[], owner?: { topic?: string, question?: string }[] }, index: Map<string, CouncilFact>): CouncilVerdict {
   const clean = (t: unknown, max = 1000) => String(t ?? '').trim().slice(0, max)
   const actions: CouncilVerdict['actions'] = []
   let dropped = 0
@@ -359,7 +385,7 @@ export function councilVerdict(reply: { conclusions?: { text?: string, refs?: { 
     const text = clean(c.text)
     const refs = realRefs(c.refs, index)
     if (text && refs.length)
-      actions.push({ text, refs })
+      actions.push({ text, title: councilTitle(c.title), refs })
     else if (text)
       dropped++
   }
@@ -425,8 +451,9 @@ export const COUNCIL_CONCLUDE_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['text', 'refs'],
+        required: ['title', 'text', 'refs'],
         properties: {
+          title: { type: 'string' },
           text: { type: 'string' },
           refs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['speaker', 'label'], properties: { speaker: { type: 'string', enum: SPEAKER_ENUM }, label: { type: 'string' } } } },
         },
@@ -449,6 +476,7 @@ export function councilHostSystem(turn: 'open' | 'review' | 'conclude'): string 
   if (turn === 'conclude') {
     base.push(
       'Сейчас — итог. conclusions — действия; у каждого refs — факты докладов, на которых он стоит: speaker и label ТОЧНО как в докладе. Действие без опоры на факт не пиши — его не примут.',
+      `title — то же действие для стикера: 2–3 слова, не длиннее ${COUNCIL_TITLE_MAX} знаков с пробелами, начинай с глагола, без точки: «Завести конструкторы», «Ответить покупателям».`,
       'postponed — темы, по которым фактов не хватило: topic и why (чего не хватает).',
       'owner — темы, которые уже переносили на прошлом совете (список ниже): второй раз не переноси, отдай владельцу — topic и question.',
       'Выводы, которые владелец отклонил («Не то»), не повторяй. say — одна-две фразы итога вслух.',

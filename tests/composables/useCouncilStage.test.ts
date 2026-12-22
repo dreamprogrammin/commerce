@@ -10,14 +10,14 @@ function msg(id: number, speaker: any, kind: any, addressee: any = null) {
   return { id, speaker, kind, addressee, body: `реплика ${id}`, facts: [], refs: [], at: AT }
 }
 function concl(id: number, kind: any, votes: string[] = [], status: any = 'open') {
-  return { id, kind, status, text: `вывод ${id}`, why: null, meetingId: 1, createdAt: AT, refs: votes.map(speaker => ({ speaker: speaker as any, label: 'x' })) }
+  return { id, kind, status, text: `вывод ${id}`, title: null, why: null, decidedAt: status === 'open' ? null : `2026-12-22T05:${String(id).padStart(2, '0')}:00Z`, meetingId: 1, createdAt: AT, refs: votes.map(speaker => ({ speaker: speaker as any, label: 'x' })) }
 }
 /** Реплика держится столько, следующая — после */
 const DWELL = councilSceneDwell('реплика 1')
 
 function council(status: any, over: Partial<CouncilStageSource> = {}, id = 1): CouncilStageSource {
   return {
-    meeting: { id, status, gatheredAt: AT, startedAt: AT, finishedAt: null, summary: null } as any,
+    meeting: { id, status, gatheredAt: AT, startedAt: AT, finishedAt: null, summary: null, approvedAt: null } as any,
     messages: [],
     conclusions: [],
     latest: true,
@@ -142,6 +142,20 @@ describe('useCouncilStage — ход сцены', () => {
     expect(phaseOf({ conclusions: [concl(1, 'action')], latest: false })).toBe('closed')
     expect(phaseOf({}, 'postponed')).toBe('postponed')
     expect(phaseOf({}, 'cancelled')).toBeNull()
+  })
+
+  it('план одобрен — «Работаем», пока есть дела; решены все — закрыт временем последнего', async () => {
+    const messages = [msg(1, 'host', 'conclusion')]
+    const approved = council('done', { messages, conclusions: [concl(1, 'action', [], 'done'), concl(2, 'action'), concl(3, 'owner')] })
+    approved.meeting.approvedAt = '2026-12-22T05:12:00Z'
+    const { stage, set } = play(approved)
+    expect([stage.phase, stage.at]).toEqual(['work', '2026-12-22T05:12:00Z'])
+    // Вопрос владельцу закрытый план не держит
+    await set({ ...approved, conclusions: [concl(1, 'action', [], 'done'), concl(2, 'action', [], 'rejected'), concl(3, 'owner')] })
+    expect([stage.phase, stage.at]).toEqual(['closed', '2026-12-22T05:02:00Z'])
+    // Прошлый совет — всегда закрыт
+    await set({ ...approved, latest: false })
+    expect(stage.phase).toBe('closed')
   })
 
   it('перенесён без итога (кончился бюджет) — без идей, сразу последний кадр после реплики', async () => {

@@ -15,6 +15,9 @@
  * Главный говорит владельцу: справа карточкой, на телефоне нижним листом —
  * один раз. Закрыт — все радуются, перенесён — задумались. Гуляющих роботов
  * и кнопки «Спрятать роботов» на этой странице нет.
+ * План (22.12.2026, миграция 20261224120000): «Изменить» снимает пункты,
+ * «Одобрить» — роботы за своими столами и план с отметками, «Не делать» —
+ * «Сегодня ничего не меняем» и «Вернуть план»; до миграции — прежняя кнопка.
  * Шаг 4 (21.12.2026) — пока совет идёт, участники уходят со своих мест на
  * «Прокачать ИИ» и «Умном закупе» (стул с табличкой «На совете»), гуляющие —
  * в пункт меню «Совет»; брошенный дольше 5 минут — все возвращаются.
@@ -22,7 +25,8 @@
  * сайт с секретом из Vault, сайт собирает совет, база пишет владельцу через
  * send-user-telegram (здесь — заглушка 0.0.0.0:8795, настоящий Telegram не
  * зовётся), в 20:00 несостоявшийся — «не состоялся», брошенный — «перенесён».
- * База видит WSL только по адресу eth0 — его страж и подставляет.
+ * База видит WSL только по адресу eth0, а Mac — по host.docker.internal:
+ * страж подставляет сам. Нет владельца с Telegram — заводит пробного.
  *
  * Пробные — админ, запись журнала агента, корзина гостя, вопрос покупателя,
  * ключ Anthropic (заглушка 127.0.0.1:8788, настоящая модель не зовётся);
@@ -77,7 +81,7 @@ const REPLY = {
   conclude: {
     say: 'Итог: одно действие, одна тема на потом, один вопрос вам.',
     conclusions: [
-      { text: 'Проба: напомнить покупателям о брошенных корзинах', refs: [{ speaker: 'seller', label: 'Брошенных корзин' }] },
+      { title: 'Напомнить о корзинах', text: 'Проба: напомнить покупателям о брошенных корзинах', refs: [{ speaker: 'seller', label: 'Брошенных корзин' }] },
       { text: 'Проба: выдуманный вывод без фактов', refs: [{ speaker: 'main', label: 'Нет такого факта' }] },
     ],
     postponed: [{ topic: 'Проба: сезон', why: 'нет данных о сезоне' }],
@@ -257,6 +261,15 @@ function settingsBack() {
   settingsSaved = null
 }
 
+let tempOwner = null
+let planOff = false
+function planBack() {
+  if (planOff) {
+    psql(`ALTER TABLE public.ai_council_meetings RENAME COLUMN approved_at_probe_off TO approved_at; NOTIFY pgrst, 'reload schema';`)
+    planOff = false
+  }
+}
+
 function tablesBack() {
   if (renamed) {
     psql(`ALTER TABLE public.ai_council_meetings_probe_off RENAME TO ai_council_meetings; NOTIFY pgrst, 'reload schema';`)
@@ -269,6 +282,8 @@ async function main() {
     throw new Error('На локальной базе нет ai_council_meetings — примените миграцию 20261218120000')
   if (psql(`SELECT to_regclass('public.ai_council_conclusions') IS NOT NULL;`) !== 't')
     throw new Error('На локальной базе нет ai_council_conclusions — примените миграцию 20261218140000')
+  if (psql(`SELECT to_regprocedure('public.council_plan(bigint,bigint[],boolean,uuid)') IS NOT NULL;`) !== 't')
+    throw new Error('На локальной базе нет council_plan — примените миграцию 20261224120000')
   if (psql(`SELECT count(*) FROM public.ai_council_meetings;`) !== '0')
     throw new Error('На локальной базе уже есть советы — страж их не трогает')
   if (psql(`SELECT (SELECT count(*) FROM public.ai_usage_daily) + (SELECT count(*) FROM vault.secrets WHERE name LIKE 'ai\\_key\\_%');`) !== '0')
@@ -490,10 +505,10 @@ COMMIT;
     check(phases.join() === 'talk,ideas,agree,ask' && !early, `кадры по порядку, итог — только в конце: ${phases.join(' → ')}`)
     check(['seller:answer', 'host:question', 'assessor:answer', 'host:note'].every(k => seen.has(k)), `облачки по очереди, ни одно не проскочило: ${[...seen].join(', ')}`)
     check(ideas?.ideas[0].votes === 1 && !ideas.ideas[0].weak && ideas.ideas[1].votes === 0 && ideas.ideas[1].weak && ideas.moods.seller === 'happy' && ideas.moods.reader === 'calm' && ideas.line === 'Предлагаем идеи и голосуем', `идеи: «за» — тот, чей факт, перенесённая бледнеет (${JSON.stringify(ideas?.ideas)})`)
-    check(plan?.ideas.length === 1 && plan.ideas[0].row && plan.ideas[0].text.startsWith('1') && plan.talks.join() === 'main' && plan.line === 'Договорились: 1 дело на сегодня', `вывод: «Договорились», на столе — план (${JSON.stringify(plan?.ideas)}, «${plan?.line}»)`)
+    check(plan?.ideas.length === 1 && plan.ideas[0].row && plan.ideas[0].text === '1Напомнить о корзинах' && plan.talks.join() === 'main' && plan.line === 'Договорились: 1 дело на сегодня', `вывод: «Договорились», на столе — план (${JSON.stringify(plan?.ideas)}, «${plan?.line}»)`)
     check(/^Совет ждёт вас · \d\d:\d\d$/.test(asks?.pill) && asks.line === 'Нужно ваше решение: 1 дело на сегодня' && asks.talks.join() === 'main' && !asks.bubble && !asks.typing, `Главный говорит владельцу: «${asks?.pill}», «${asks?.line}»`)
     check(sp(await t.locator('[data-testid=council-ask-item]').textContent()) === '1Проба: напомнить покупателям о брошенных корзинах' && sp(await t.locator('[data-testid=council-ask-owner]').textContent()).includes('Пополнить счёт DataForSEO?'), 'в карточке — дело целиком и вопрос владельцу')
-    check(await t.locator('[data-testid=council-to-purchasing]').count() === 1, 'главная кнопка одна — «Отметить в «Умном закупе»»')
+    check(await t.locator('[data-testid=council-approve]').count() === 1 && await t.locator('[data-testid=council-edit]').isEnabled() && await t.locator('[data-testid=council-refuse]').isEnabled(), 'в карточке — «Одобрить», «Изменить» и «Не делать»')
     await t.locator('[data-testid=council-conclusions]').waitFor({ timeout: 15000 })
     await t.locator('[data-testid=council-head][data-status=done]').waitFor({ timeout: 15000 })
     await shotTable(t, 'table-ask-1366')
@@ -523,7 +538,7 @@ COMMIT;
       const r = e.getBoundingClientRect()
       // Первый svg листа — крестик «Закрыть»; Главный — в блоке без озвучки
       const bot = e.querySelector('[aria-hidden=true] svg').getBoundingClientRect()
-      const link = e.querySelector('[data-testid=council-to-purchasing]').getBoundingClientRect()
+      const link = e.querySelector('[data-testid=council-approve]').getBoundingClientRect()
       return { bottom: Math.round(innerHeight - r.bottom), width: r.width, botAbove: bot.bottom <= r.top + 14 && bot.top >= 0, link: link.bottom <= innerHeight && link.height >= 46, items: e.querySelectorAll('[data-testid=council-ask-item]').length }
     })
     check(up.bottom === 0 && up.width <= 390 && up.botAbove && up.link && up.items === 1, `390: лист снизу, Главный стоит на его крае, кнопка в экране (${JSON.stringify(up)})`)
@@ -536,6 +551,110 @@ COMMIT;
     await waitTable(phone.page, st => st.phase === 'ask')
     await new Promise(r => setTimeout(r, 1500))
     check(await sheet.count() === 0, 'второй раз лист сам не открывается')
+
+    // 5в) план: ещё два дела — «Изменить», «Одобрить», «Работаем», «Не делать», «Вернуть план»
+    const plan3 = async body => fetch(`${BASE}/api/admin/council/plan`, { method: 'POST', headers: { 'Authorization': `Bearer ${talkPage.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: todayId, reject: [], approve: true, ...body }) }).then(r => r.status)
+    const extra = psql(`INSERT INTO public.ai_council_conclusions (meeting_id, kind, text) VALUES (${todayId}, 'action', 'Проба: ответить на вопрос о батарейках у конструктора'), (${todayId}, 'action', 'Проба: пересмотреть цены на куклы') RETURNING id;`).split('\n').map(Number)
+    const firstId = Number(psql(`SELECT id FROM public.ai_council_conclusions WHERE meeting_id = ${todayId} AND kind = 'action' ORDER BY id LIMIT 1;`))
+    const ownerId = Number(psql(`SELECT id FROM public.ai_council_conclusions WHERE meeting_id = ${todayId} AND kind = 'owner';`))
+    const dbPlan = () => psql(`SELECT (SELECT (approved_at IS NOT NULL) || '|' || coalesce(approved_by = :'a', false) FROM public.ai_council_meetings WHERE id = ${todayId}) || '|' || string_agg(status, ',' ORDER BY id) FROM public.ai_council_conclusions WHERE meeting_id = ${todayId} AND kind = 'action';`, { a: adminId })
+    check((await fetch(`${BASE}/api/admin/council/plan`, { method: 'POST' })).status === 401, 'план без входа — 401')
+    const bad = [await plan3({ reject: 'все' }), await plan3({ approve: 'да' }), await plan3({ reject: [ownerId] }), await plan3({ reject: [firstId, ...extra] }), await plan3({ id: 999999999 })]
+    check(bad.join() === '400,400,400,400,404' && dbPlan() === 'false|false|open,open,open', `негодный план не принят: ${bad.join(', ')}; в базе ничего не изменилось`)
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    await waitTable(t, st => st.phase === 'ask')
+    const item = t.locator('[data-testid=council-ask-item]')
+    await t.locator('[data-testid=council-edit]').click()
+    check(await t.locator('[data-testid=council-ask-item] input').count() === 3 && sp(await t.locator('[data-testid=council-edit]').textContent()) === 'Готово', '«Изменить» — у трёх дел галочки')
+    for (const i of [0, 1, 2])
+      await item.nth(i).locator('input').click()
+    check(await t.locator('[data-testid=council-approve]').isDisabled(), 'сняты все — «Одобрить» выключена')
+    await item.nth(0).locator('input').click()
+    await item.nth(1).locator('input').click()
+    if (SHOTS)
+      await t.screenshot({ path: `${SHOTS}/plan-edit-1366.png` })
+    await t.locator('[data-testid=council-edit]').click()
+    check(await item.count() === 2 && dbPlan() === 'false|false|open,open,open', '«Готово» — в карточке два дела, на сервер ещё ничего не ушло')
+    await t.locator('[data-testid=council-approve]').click()
+    const going = await waitTable(t, st => st.phase === 'work')
+    check(/^Работаем · \d\d:\d\d$/.test(going?.pill) && going.line === 'Вы одобрили план. Готово 0 из 2', `одобрено — «${going?.pill}», «${going?.line}»`)
+    check(dbPlan() === 'true|true|open,open,rejected', `в базе: кто и когда одобрил, снятое — «не то» (${dbPlan()})`)
+    const stations = () => t.locator('[data-testid=council-station]').evaluateAll(els => els.map(e => ({ id: e.dataset.robot, state: e.dataset.state, task: e.querySelector('[data-testid=council-station-task]').textContent.trim() })))
+    const at6 = await waitFor(stations, v => v.length === 6)
+    check(at6?.length === 6 && at6.every(s => s.task) && at6.find(s => s.id === 'seller')?.task === 'Следит за корзинами', `шестеро за своими столами: ${at6?.map(s => `${s.id} — ${s.task}`).join('; ')}`)
+    check(await t.locator('[data-testid=council-sheet] [data-done], [data-testid=council-plan-item][data-status=done]').count() === 0 && sp(await t.locator('[data-testid=council-plan-count]').textContent()) === '0 из 2', 'план рядом и листок на столе — без отметок')
+    const said = sp(await t.locator('[data-testid=council-owner-line]').textContent())
+    check(/\d\d:\d\d ?Одобрили план: 2 из 3$/.test(said), `последней строкой стенограммы — «${said}»`)
+    check(await t.locator('[data-testid=council-to-purchasing]').count() === 1, 'ссылка «Отметить в «Умном закупе»» одна — под планом')
+    await new Promise(r => setTimeout(r, 1500))
+    const solid = () => t.evaluate(() => [...document.querySelectorAll('[data-testid=council-station] > span, [data-testid=council-sheet], [data-testid=council-seat] > svg')].map(e => getComputedStyle(e).opacity).join())
+    const opaque = await solid()
+    check(opaque.split(',').length === 13 && opaque.split(',').every(o => o === '1'), `столы, таблички и листок появились целиком (${opaque})`)
+    if (SHOTS) {
+      await t.evaluate(() => window.scrollTo(0, 76))
+      await t.screenshot({ path: `${SHOTS}/plan-work-1366.png` })
+    }
+    // Настоящие сводки агентов: подписи под столами — из обхода, а не выдуманы
+    const real = await open({ width: 1366, height: 900 }, '/admin/council', { teams: true })
+    await waitTable(real.page, st => st.phase === 'work')
+    await new Promise(r => setTimeout(r, 4000))
+    await shotTable(real.page, 'table-work-real-1366')
+    await real.ctx.close()
+    await phone.page.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    const workPhone = await waitTable(phone.page, st => st.phase === 'work')
+    await new Promise(r => setTimeout(r, 1500))
+    const cut = await phone.page.evaluate(() => {
+      const s = document.querySelector('[data-testid=council-table]').getBoundingClientRect()
+      return [...document.querySelectorAll('[data-testid=council-station] > span')].filter((e) => {
+        const r = e.getBoundingClientRect()
+        return r.left < s.left - 0.5 || r.right > s.right + 0.5 || r.bottom > s.bottom + 0.5
+      }).length
+    })
+    check(workPhone?.pageWidth <= 390 && cut === 0 && await sheet.count() === 0, `390: таблички столов внутри сцены, листа нет (вылезло ${cut}, ширина ${workPhone?.pageWidth})`)
+    if (SHOTS)
+      await phone.page.screenshot({ path: `${SHOTS}/plan-work-390.png`, fullPage: true })
+    // Сделано одно — работаем; сделано всё — закрыт, за своими столами
+    psql(`UPDATE public.ai_council_conclusions SET status = 'done', decided_at = now() WHERE id = ${firstId};`)
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    const half = await waitTable(t, st => st.phase === 'work')
+    check(half?.line === 'Вы одобрили план. Готово 1 из 2' && await t.locator('[data-testid=council-sheet] [data-done]').count() === 1 && await t.locator('[data-testid=council-plan-item][data-status=done]').count() === 1, `сделано одно — «${half?.line}», отметка в плане и на листке`)
+    psql(`UPDATE public.ai_council_conclusions SET status = 'done', decided_at = now() WHERE id = ${extra[0]};`)
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    const all = await waitTable(t, st => st.phase === 'closed')
+    check(all?.pill.startsWith('Совет закрыт · ') && all.line === 'Готово 2 из 2' && Object.values(all.moods).every(m => m === 'happy') && await t.locator('[data-testid=council-station]').count() === 6, `сделано всё — «${all?.pill}», «${all?.line}», рады за своими столами`)
+    if (SHOTS) {
+      await new Promise(r => setTimeout(r, 1500))
+      await t.evaluate(() => window.scrollTo(0, 76))
+      await t.screenshot({ path: `${SHOTS}/plan-closed-1366.png` })
+    }
+    // «Не делать» и «Вернуть план»
+    psql(`UPDATE public.ai_council_meetings SET approved_at = NULL, approved_by = NULL WHERE id = ${todayId}; UPDATE public.ai_council_conclusions SET status = 'open', decided_at = NULL WHERE meeting_id = ${todayId} AND kind = 'action';`)
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    await t.locator('[data-testid=council-refuse]').click()
+    const no = await waitTable(t, st => st.phase === 'closed')
+    check(no?.line === 'Сегодня ничего не меняем' && Object.values(no.moods).every(m => m === 'calm') && await t.locator('[data-testid=council-station]').count() === 0 && dbPlan() === 'false|false|rejected,rejected,rejected', `«Не делать» — «${no?.line}», спокойно за круглым столом (${dbPlan()})`)
+    check(sp(await t.locator('[data-testid=council-owner-line]').textContent()).endsWith('Сегодня ничего не делаем') && await t.locator('[data-testid=council-plan][data-empty]').count() === 1, 'в стенограмме — «Сегодня ничего не делаем», карточка — с «Вернуть план»')
+    if (SHOTS) {
+      await new Promise(r => setTimeout(r, 1500))
+      await t.evaluate(() => window.scrollTo(0, 76))
+      await t.screenshot({ path: `${SHOTS}/plan-refused-1366.png` })
+    }
+    await t.locator('[data-testid=council-plan-back]').click()
+    const again3 = await waitTable(t, st => st.phase === 'ask')
+    check(again3?.phase === 'ask' && await item.count() === 3 && dbPlan() === 'false|false|open,open,open', `«Вернуть план» — снова спрашивает, дел три (${dbPlan()})`)
+    // До миграции плана (превью собирается раньше APPLY) — прежняя кнопка
+    psql(`ALTER TABLE public.ai_council_meetings RENAME COLUMN approved_at TO approved_at_probe_off; NOTIFY pgrst, 'reload schema';`)
+    planOff = true
+    await new Promise(r => setTimeout(r, 1500))
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    await waitTable(t, st => st.phase === 'ask')
+    check(await t.locator('[data-testid=council-approve]').count() === 0 && await t.locator('[data-testid=council-ask] [data-testid=council-to-purchasing]').count() === 1, 'без миграции плана — прежняя «Отметить в «Умном закупе»»')
+    planBack()
+    await new Promise(r => setTimeout(r, 1500))
+    psql(`DELETE FROM public.ai_council_conclusions WHERE id IN (${extra.join()});`)
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    await t.locator('[data-testid=council-approve]').click()
+    await waitTable(t, st => st.phase === 'work')
 
     // 6) «Умный закуп» → «Что сделать сейчас»: действие и вопрос владельцу, перенесённое — нет
     await t.locator('[data-testid=council-to-purchasing]').click()
@@ -554,7 +673,7 @@ COMMIT;
     check((await api(talkPage.token, '/api/admin/council/conclusions/999999999', 'POST')).status === 400, 'ответ без «Сделано»/«Не то» — 400')
     await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
     const shut = await waitTable(t, st => st.phase === 'closed')
-    check(shut?.phase === 'closed' && Object.values(shut.moods).every(m => m === 'happy') && shut.pill.startsWith('Совет закрыт · ') && shut.line === 'Сегодня ничего не меняем', `всё решено — «${shut?.pill}», «${shut?.line}», за столом рады`)
+    check(shut?.phase === 'closed' && Object.values(shut.moods).every(m => m === 'calm') && shut.pill.startsWith('Совет закрыт · ') && shut.line === 'Сегодня ничего не меняем', `всё решено — «${shut?.pill}», «${shut?.line}», от единственного дела отказались — за столом спокойно`)
     await shotTable(t, 'table-closed-1366')
     await talkPage.ctx.close()
 
@@ -651,10 +770,12 @@ COMMIT;
     tablesBack()
 
     // 10) шаг 5: расписание
-    const eth0 = execFileSync('sh', ['-c', 'ip -4 addr show eth0 | grep -oP \'inet \\K[\\d.]+\''], { encoding: 'utf8' }).trim()
+    const eth0 = process.platform === 'darwin' ? 'host.docker.internal' : execFileSync('sh', ['-c', 'ip -4 addr show eth0 | grep -oP \'inet \\K[\\d.]+\''], { encoding: 'utf8' }).trim()
     settingsSaved = Object.fromEntries(psql(`SELECT key || '|' || value FROM public.app_settings WHERE key IN ('functions_url', 'council_site_url');`).split('\n').filter(Boolean).map(l => l.split('|')))
     psql(`DELETE FROM public.app_settings WHERE key = 'council_site_url';`)
     await new Promise(r => tgStub.listen(8795, '0.0.0.0', r))
+    if (psql(`SELECT count(*) FROM public.staff WHERE role = 'owner' AND status = 'approved' AND telegram_user_id IS NOT NULL;`) === '0')
+      tempOwner = psql(`INSERT INTO public.staff (telegram_user_id, full_name, role, status, approved_at) VALUES (:'tg', 'Страж «Совет»', 'owner', 'approved', now()) RETURNING id;`, { tg: String(9_000_000_000 + (STAMP % 1_000_000)) })
     const sch = await open({ width: 1366, height: 900 })
     await sch.page.locator('[data-testid=council-schedule-state]').waitFor({ timeout: 30000 })
     check(sp(await sch.page.locator('[data-testid=council-schedule-state]').textContent()).startsWith('Выключено') && await sch.page.locator('[data-testid=council-site-save]').isDisabled(), 'расписание: адреса нет — «Выключено», сохранять нечего')
@@ -732,8 +853,11 @@ catch (e) {
 }
 finally {
   tablesBack()
+  planBack()
   settingsBack()
   tgStub.close()
+  if (tempOwner)
+    psql(`DELETE FROM public.staff WHERE id = :'i';`, { i: tempOwner })
   if (started) {
     psql(`DELETE FROM public.ai_council_meetings; DELETE FROM public.ai_usage_daily; DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';`)
     if (ids.log.length)
