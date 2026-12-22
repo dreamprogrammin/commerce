@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { CouncilMessage, CouncilSeatId, CouncilSpeaker } from '@/utils/council'
-import type { CouncilIdea, CouncilPhase } from '@/utils/councilStage'
-import { useElementSize } from '@vueuse/core'
+import type { CouncilIdea, CouncilPhase, CouncilStation } from '@/utils/councilStage'
+import { useElementSize, useMediaQuery } from '@vueuse/core'
 import { ThumbsUp } from 'lucide-vue-next'
 import { COUNCIL_SEATS, COUNCIL_SPEAKER_NAME } from '@/utils/council'
 import { COUNCIL_ENTER_ORDER, COUNCIL_ROBOT_RATIO, COUNCIL_SCENE, COUNCIL_SEAT_TEAM, COUNCIL_STICKER, COUNCIL_TEAM } from '@/utils/councilScene'
@@ -32,6 +32,10 @@ const props = defineProps<{
   writing: CouncilSpeaker | null
   /** На телефоне Главный встал перед владельцем, у нижнего листа, — за столом его нет */
   away?: boolean
+  /** Владелец снял все дела */
+  refused?: boolean
+  /** План в деле: роботы за своими столами, на столе — листок с отметками. null — за круглым столом */
+  work?: { stations: Record<Exclude<CouncilSeatId, 'main'>, CouncilStation>, plan: boolean[] } | null
 }>()
 
 const scene = computed(() => COUNCIL_SCENE[props.wide ? 'desk' : 'phone'])
@@ -44,13 +48,29 @@ const px = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).m
 
 // ---------- кто где ----------
 
+const calm = useMediaQuery('(prefers-reduced-motion: reduce)')
+/** Одобрили на глазах — роботы ещё идут к своим столам */
+const leaving = ref(false)
+let leavingTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => !!props.work, (on) => {
+  clearTimeout(leavingTimer)
+  leaving.value = on && !calm.value
+  if (leaving.value)
+    leavingTimer = setTimeout(() => (leaving.value = false), 1200)
+}, { flush: 'sync' })
+onBeforeUnmount(() => clearTimeout(leavingTimer))
+/** Чем занят за своим столом; у Главного стола нет */
+const stationOf = (id: CouncilSeatId) => (props.work && !leaving.value && id !== 'main' ? props.work.stations[id] : null)
+
 const turnOf = (id: CouncilSeatId) => COUNCIL_ENTER_ORDER.indexOf(id)
 /** Главный ждёт у стола с самого начала, остальные подходят по одному */
 const sits = (id: CouncilSeatId) => props.phase !== 'gather' || id === 'main' || turnOf(id) < props.seated
 const walker = computed(() => (props.phase === 'gather' && props.seated > 0 ? COUNCIL_ENTER_ORDER[props.seated] ?? null : null))
-const placeOf = (id: CouncilSeatId) => (sits(id) || id === walker.value ? scene.value.seat[id] : scene.value.enter[id] ?? scene.value.seat[id])
+const placeOf = (id: CouncilSeatId) => (props.work ? scene.value.work[id] : sits(id) || id === walker.value ? scene.value.seat[id] : scene.value.enter[id] ?? scene.value.seat[id])
 function sizeOf(id: CouncilSeatId) {
-  const { seat, main, ask } = scene.value.robot
+  const { seat, main, ask, mainWork, work } = scene.value.robot
+  if (props.work)
+    return seat * (id === 'main' ? mainWork : work)
   return seat * (id !== 'main' ? 1 : props.phase === 'ask' ? ask : main)
 }
 function headOf(id: CouncilSeatId): [number, number] {
@@ -66,7 +86,14 @@ const votesOf = (i: CouncilIdea) => (props.phase === 'ideas' ? i.votes.slice(0, 
 /** Руку поднимают те, чьи факты стоят под выводами */
 const hands = computed(() => new Set(props.phase === 'ideas' ? props.ideas.flatMap(votesOf) : props.phase === 'agree' ? ['reader', 'checker'] : []))
 
-function moodOf(id: CouncilSeatId): 'talk' | 'happy' | 'think' | 'calm' {
+function moodOf(id: CouncilSeatId): 'talk' | 'happy' | 'think' | 'calm' | 'work' {
+  if (props.phase === 'work') {
+    const s = stationOf(id)
+    return id === 'main' || s?.state === 'ok' ? 'happy' : s?.state === 'busy' ? 'work' : 'calm'
+  }
+  // От всего отказались — закрылись спокойно, без праздника
+  if (props.phase === 'closed' && props.refused)
+    return 'calm'
   if (id === props.speaker)
     return 'talk'
   if (props.phase === 'ideas')
@@ -84,6 +111,12 @@ function poseOf(id: CouncilSeatId): 'point' | 'open' | 'wave' | 'vote' | 'rest' 
 }
 function lookOf(id: CouncilSeatId) {
   const { width: w, height: h, table } = scene.value
+  if (props.work) {
+    // Главный — на листок с планом, занятый — в ноутбук, остальные прямо
+    if (id === 'main')
+      return { x: 0, y: (table.y + 60 - headOf(id)[1]) / (h * 0.42) }
+    return stationOf(id)?.state === 'busy' ? { x: 0, y: 0.95 } : null
+  }
   if (props.phase === 'ask')
     return { x: 0, y: 0.3 }
   if (props.phase === 'closed' || props.phase === 'postponed')
@@ -100,6 +133,7 @@ const bots = computed(() => COUNCIL_SEATS.map(({ id }) => {
   const size = sizeOf(id)
   const tall = size * COUNCIL_ROBOT_RATIO
   const talks = id === props.speaker
+  const station = stationOf(id)
   // За говорящим — мягкий свет; Главный, когда говорит владельцу, крупнее, и круг у него свой
   const halo = size * (props.phase === 'ask' ? 0.8 : 0.92)
   return {
@@ -107,19 +141,21 @@ const bots = computed(() => COUNCIL_SEATS.map(({ id }) => {
     talks,
     // Проверяющий и Оценщик сидят у самого края стола — поверх соседей
     style: { ...at(x, y), zIndex: Math.round(y) * 2 + 1 + (id === 'assessor' || id === 'checker' ? 150 : 0), opacity: props.away && id === 'main' ? 0 : 1 },
-    box: px({ left: -size / 2, top: -tall * 0.98, width: size, height: tall }),
+    box: px({ left: -size / 2, top: -tall * 0.98 - (station ? scene.value.robot.workLift : 0), width: size, height: tall }),
     halo: talks && !props.away ? px({ left: -halo, top: -tall * 0.55 - halo, width: halo * 2, height: halo * 2 }) : null,
     mood: moodOf(id),
     pose: poseOf(id),
-    move: id === walker.value ? 'hop' as const : talks ? 'rock' as const : null,
+    station,
+    team: COUNCIL_TEAM[COUNCIL_SEAT_TEAM[id]],
+    move: id === walker.value || (leaving.value && id !== 'main') ? 'hop' as const : talks ? 'rock' as const : null,
     look: lookOf(id),
   }
 }))
 
 const stands = computed(() => COUNCIL_SEATS.map(({ id }) => {
-  const [x, y] = scene.value.seat[id]
+  const [x, y] = id === 'main' ? placeOf(id) : scene.value.seat[id]
   const k = (id === 'main' ? 1.1 : 1) * scene.value.robot.seat / 118
-  return { id, team: COUNCIL_TEAM[COUNCIL_SEAT_TEAM[id]], style: { ...at(x, y), zIndex: Math.round(y) * 2 }, box: px({ left: -60 * k, top: -16 * k, width: 120 * k, height: 56 * k }) }
+  return { id, team: COUNCIL_TEAM[COUNCIL_SEAT_TEAM[id]], style: { ...at(x, y), zIndex: Math.round(y) * 2, opacity: props.work && id !== 'main' ? 0 : 1 }, box: px({ left: -60 * k, top: -16 * k, width: 120 * k, height: 56 * k }) }
 }))
 
 /** Табличка: имя, у пустого места — «Ещё идёт», у того, кто пишет, — точки */
@@ -129,7 +165,7 @@ const tags = computed(() => COUNCIL_SEATS.map(({ id, name }) => {
   const writes = !!props.writing && councilSeatOf(props.writing) === id
   // У края табличка не вылезает за сцену
   const half = text.length * font * 0.315 + 11 + (writes ? font * 0.8 : 0)
-  const [x, y] = seat[id]
+  const [x, y] = props.work ? placeOf(id) : seat[id]
   return {
     id,
     text,
@@ -165,6 +201,23 @@ const cards = computed(() => props.ideas.map((idea, i) => {
     style: { ...at(x - w / 2, y - h / 2, ` rotate(${deg}deg) scale(${shown ? 1 : 0.7})`), width: `${w}px`, height: `${h}px`, zIndex: 1110 - i },
   }
 }))
+/** Таблички под рабочими столами: имя, настоящее дело и полоска */
+const stations = computed(() => bots.value.flatMap(({ id, station }) => {
+  if (!station)
+    return []
+  const [x, y] = placeOf(id)
+  const w = scene.value.station.width
+  return [{ id, ...station, name: COUNCIL_SPEAKER_NAME[id], style: at(x, y + (props.wide ? 31 : 11)), box: { ...px({ left: -w / 2, width: w }), fontSize: `${scene.value.station.font - (props.wide ? 0 : 0.5)}px` } }]
+}))
+/** Листок с планом: до трёх дел — как в макете, больше — строки мельче */
+const sheet = computed(() => {
+  if (!props.work)
+    return null
+  const { x, y, width: w } = scene.value.sheet
+  const rows = props.work.plan.slice(0, 8)
+  const k = Math.min(1, 3 / rows.length)
+  return { box: px({ left: x - w / 2, top: y - w * 0.42, width: w, height: w * 0.852 }), rows: rows.map((done, i) => ({ done, at: `translate(14 ${13 + i * 23 * k}) scale(${k})`, w: [52, 44, 48][i % 3]! })) }
+})
 const agreed = computed(() => props.phase === 'agree' && props.step > 0)
 const more = computed(() => (props.phase === 'agree' ? Math.max(0, props.actions - COUNCIL_PLAN_ROWS) : 0))
 const moreAt = computed(() => {
@@ -213,7 +266,8 @@ const table = computed(() => {
   const { x, y, rx, ry, edge } = scene.value.table
   const [w, h] = [rx + 24, ry + 14]
   return {
-    style: { ...at(x, y), zIndex: y * 2 },
+    // Пока работают, стол меньше — место рабочим столам
+    style: { ...at(x, y + (props.work ? (props.wide ? 8 : -2) : 0), props.work ? ` scale(${scene.value.table.workScale})` : ' scale(1)'), zIndex: y * 2 },
     box: px({ left: -w, top: -h, width: w * 2, height: h * 2 + edge + 16 }),
     view: `${-w} ${-h} ${w * 2} ${h * 2 + edge + 16}`,
     rx,
@@ -259,12 +313,12 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
       </svg>
 
       <!-- стена магазина: полка, плакат; коробка с игрушками в углу -->
-      <AdminCouncilDecor v-if="wide" thing="shelf" class="absolute left-0 top-0" :style="hung([532, 60, 156])" />
-      <AdminCouncilDecor thing="poster" class="absolute left-0 top-0" :style="hung(scene.poster.at)" />
-      <AdminCouncilDecor thing="toybox" class="absolute left-0 top-0" :style="hung(scene.toybox)" />
+      <AdminCouncilDecor v-if="wide" thing="shelf" class="council-move absolute left-0 top-0" :class="{ 'opacity-0': work }" :style="hung([532, 60, 156])" />
+      <AdminCouncilDecor thing="poster" class="council-move absolute left-0 top-0" :style="hung(work ? scene.poster.work : scene.poster.at)" />
+      <AdminCouncilDecor thing="toybox" class="council-move absolute left-0 top-0" :class="{ 'opacity-0': work }" :style="hung(scene.toybox)" />
 
       <!-- стол и кружки -->
-      <div class="absolute left-0 top-0" :style="table.style">
+      <div class="council-move absolute left-0 top-0 origin-top-left" :style="table.style">
         <svg :viewBox="table.view" class="absolute overflow-visible" :style="table.box">
           <ellipse cx="0" :cy="table.shade.y" :rx="table.shade.rx" :ry="table.shade.ry" fill="#2B4A86" opacity=".1" />
           <path :d="table.side" fill="#DDB079" />
@@ -302,7 +356,7 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
       </div>
 
       <!-- подставки цвета команды -->
-      <div v-for="s in stands" :key="s.id" class="absolute left-0 top-0" :style="s.style">
+      <div v-for="s in stands" :key="s.id" class="council-move absolute left-0 top-0" :style="s.style">
         <svg viewBox="-60 -16 120 56" class="absolute overflow-visible" :style="s.box">
           <ellipse cx="0" cy="25" rx="57" ry="13" fill="#2B4A86" opacity=".12" />
           <path d="M-50 0 L-50 20 A50 14 0 0 0 50 20 L50 0 Z" :fill="s.team.color" />
@@ -325,12 +379,13 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
       >
         <span v-if="b.halo" class="council-in absolute rounded-full bg-[radial-gradient(circle,rgba(255,211,107,.8)_0%,rgba(255,218,128,.42)_46%,rgba(255,224,146,0)_70%)]" :style="b.halo" />
         <div class="council-move absolute" :style="b.box">
-          <AdminCouncilRobot :role="b.id" :mood="b.mood" :pose="b.pose" :move="b.move" :look="b.look" :blink="!b.talks" :detail="wide ? 'full' : 'mini'" />
+          <AdminCouncilRobot :role="b.id" :mood="b.mood" :pose="b.pose" :move="b.move" :look="b.look" :blink="!b.talks" :detail="wide ? 'full' : 'mini'" :free="!!b.station" :failed="b.station?.failed" />
         </div>
+        <AdminCouncilDesk v-if="b.station" :who="b.id" :color="b.team.color" :top="b.team.top" class="council-in absolute" :class="wide ? '-left-[72px] -top-11 h-[74px] w-36' : '-left-[33px] -top-[22px] h-[34px] w-[66px]'" />
       </div>
 
       <!-- таблички с именами -->
-      <div v-for="t in tags" :key="t.id" class="council-move absolute left-0 top-0 z-[1500]" :style="t.style">
+      <div v-for="t in tags.filter(x => !stationOf(x.id))" :key="t.id" class="council-move absolute left-0 top-0 z-[1500]" :style="t.style">
         <span
           class="absolute flex -translate-x-1/2 -translate-y-1/2 items-center whitespace-nowrap rounded-full font-extrabold"
           :class="[
@@ -345,6 +400,32 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
           </span>
         </span>
       </div>
+
+      <!-- рабочие места: имя, дело, полоска -->
+      <div v-for="s in stations" :key="s.id" class="absolute left-0 top-0 z-[1500]" :style="s.style" data-testid="council-station" :data-robot="s.id" :data-state="s.state">
+        <span
+          class="council-in absolute top-0 box-border flex flex-col bg-white shadow-[0_3px_10px_rgba(28,39,64,.13)]"
+          :class="wide ? 'rounded-xl px-3 pb-[9px] pt-1.5 leading-[18px]' : 'rounded-[9px] px-2 pb-1.5 pt-[3px] leading-[14px]'"
+          :style="s.box"
+        >
+          <b class="font-extrabold">{{ s.name }}</b>
+          <span class="truncate font-semibold" :class="s.state === 'ok' ? 'text-[#0B6B35]' : 'text-[#4E5C74]'" data-testid="council-station-task">{{ s.text }}</span>
+          <span class="relative block overflow-hidden rounded" :class="[wide ? 'mt-[5px] h-1' : 'mt-[3px] h-[3px]', s.state === 'idle' ? 'bg-[#EDF0F5]' : 'bg-[#DCE8FB]']">
+            <i v-if="s.state !== 'idle'" class="absolute inset-y-0 left-0 rounded" :class="s.state === 'ok' ? 'w-full bg-[#27AE60]' : 'council-slide w-[38%] bg-[#2F80ED]'" />
+          </span>
+        </span>
+      </div>
+
+      <!-- листок с планом на столе -->
+      <svg v-if="sheet" viewBox="0 0 108 92" class="council-in absolute z-[1300] overflow-visible" :style="sheet.box" data-testid="council-sheet">
+        <rect x="3" y="5" width="102" height="86" rx="12" fill="#C89A62" opacity=".28" />
+        <rect x="3" y="1" width="102" height="86" rx="12" fill="#fff" />
+        <g v-for="(r, i) in sheet.rows" :key="i" :transform="r.at" :data-done="r.done ? '' : undefined">
+          <rect width="17" height="17" rx="5.5" :fill="r.done ? '#1E8E4E' : '#fff'" :stroke="r.done ? '#1E8E4E' : '#B4C0D3'" stroke-width="2" />
+          <path v-if="r.done" d="M4.4 8.8l3 3 5.4-6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="26" y="5.5" :width="r.w" height="6" rx="3" :fill="r.done ? '#A9DDBE' : '#D5DDE9'" />
+        </g>
+      </svg>
 
       <!-- идеи: сначала стикеры, потом пункты плана -->
       <div
@@ -471,6 +552,14 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
   opacity: 0;
   transform: translateY(-4px);
 }
+.council-slide {
+  animation: council-slide 1.5s ease-in-out infinite alternate;
+}
+@keyframes council-slide {
+  to {
+    left: 62%;
+  }
+}
 .council-dot {
   animation: council-dot 0.9s ease-in-out infinite;
 }
@@ -493,6 +582,7 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
   }
   .council-in,
   .council-bubble-enter-active,
+  .council-slide,
   .council-dot {
     animation: none;
   }

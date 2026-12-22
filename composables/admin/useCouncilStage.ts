@@ -148,7 +148,13 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
       return finale.value?.phase ?? 'talk'
     if (status.value === 'postponed')
       return 'postponed'
-    return src.value.latest && src.value.conclusions.some(c => c.kind !== 'postponed' && c.status === 'open') ? 'ask' : 'closed'
+    if (!src.value.latest)
+      return 'closed'
+    const actions = src.value.conclusions.filter(c => c.kind === 'action')
+    if (actions.some(c => c.status === 'open'))
+      return src.value.meeting.approvedAt ? 'work' : 'ask'
+    // Дела решены — вопрос владельцу ждёт его в «Умном закупе», а не держит совет открытым
+    return !actions.length && src.value.conclusions.some(c => c.kind === 'owner' && c.status === 'open') ? 'ask' : 'closed'
   })
 
   /** Идеи ещё ложатся на стол — слово Главного с итогом впереди */
@@ -179,6 +185,12 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
       const m = src.value?.meeting
       if (!m)
         return null
+      if (phase.value === 'work')
+        return m.approvedAt
+      // Закрыт — когда владелец решил последнее дело
+      const decided = src.value!.conclusions.filter(c => c.kind === 'action')
+      if (phase.value === 'closed' && decided.length && decided.every(c => c.status !== 'open' && c.decidedAt))
+        return decided.map(c => c.decidedAt!).sort().at(-1)!
       return (phase.value === 'gather' ? null : settled.value ? m.finishedAt : shown.value?.at ?? m.startedAt) ?? m.gatheredAt
     }),
     /** Строка рядом с пилюлей */

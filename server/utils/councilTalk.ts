@@ -20,7 +20,7 @@ import {
   realRefs,
 } from '~/utils/council'
 import { claudeFor } from './contentWriter'
-import { councilNotInstalled, councilSpent } from './council'
+import { councilNotInstalled, councilPlanReady, councilSpent, toConclusion } from './council'
 import { writerBudget } from './usageMeters'
 
 /**
@@ -212,10 +212,12 @@ export async function stepCouncil(db: SupabaseClient, id: number, now = new Date
     const v = councilVerdict(r.data, index)
     await save([{ speaker: 'host', kind: 'conclusion', body: String(r.data.say ?? '').trim().slice(0, 4000) || 'Подводим итог.', model: r.spec, cost_usd: r.usd }])
     // Поля у всех строк одни и те же: пачкой PostgREST ставит недостающим NULL, а не DEFAULT
+    // title — только когда колонка есть: превью собирается раньше, чем применят миграцию
+    const titled = councilPlanReady(m)
     const rows = [
-      ...v.actions.map(a => ({ meeting_id: id, kind: 'action', text: a.text, why: null, refs: a.refs })),
-      ...v.postponed.map(p => ({ meeting_id: id, kind: 'postponed', text: p.text, why: p.why || null, refs: [] })),
-      ...v.owner.map(p => ({ meeting_id: id, kind: 'owner', text: p.text, why: p.why || null, refs: [] })),
+      ...v.actions.map(a => ({ meeting_id: id, kind: 'action', text: a.text, why: null, refs: a.refs, ...(titled && { title: a.title }) })),
+      ...v.postponed.map(p => ({ meeting_id: id, kind: 'postponed', text: p.text, why: p.why || null, refs: [], ...(titled && { title: null }) })),
+      ...v.owner.map(p => ({ meeting_id: id, kind: 'owner', text: p.text, why: p.why || null, refs: [], ...(titled && { title: null }) })),
     ]
     if (rows.length) {
       const c = await db.from('ai_council_conclusions').insert(rows)
@@ -249,7 +251,7 @@ export async function openConclusions(db: SupabaseClient): Promise<{ installed: 
     fail(r.error)
   return {
     installed: true,
-    items: (r.data ?? []).map(x => ({ id: Number(x.id), meetingId: Number(x.meeting_id), createdAt: x.created_at, kind: x.kind, text: x.text, why: x.why, refs: x.refs ?? [], status: x.status })),
+    items: (r.data ?? []).map(toConclusion),
   }
 }
 
@@ -262,4 +264,24 @@ export async function decideConclusion(db: SupabaseClient, id: number, status: '
     fail(r.error)
   if (!r.data?.length)
     throw createError({ statusCode: 404, message: 'Вывод не найден или уже отмечен' })
+}
+
+const PLAN_REFUSAL: Record<string, [number, string]> = {
+  missing: [404, 'Совет не найден'],
+  closed: [409, 'Этот совет уже закрыт — обновите страницу'],
+  foreign: [400, 'В плане чужой пункт — обновите страницу'],
+  empty: [400, 'Одобрять нечего: сняты все пункты'],
+}
+
+/** План дня целиком: «Одобрить», «Не делать», «Вернуть план» — одной функцией базы, всё или ничего */
+export async function planCouncil(db: SupabaseClient, id: number, reject: number[], approve: boolean, adminId: string | null): Promise<void> {
+  const r = await db.rpc('council_plan', { p_id: id, p_reject: reject, p_approve: approve, p_admin: adminId })
+  if (['PGRST202', '42883'].includes(r.error?.code ?? ''))
+    throw createError({ statusCode: 409, message: 'Сначала миграция 20261224120000_ai_council_plan (CI «Миграции Supabase», APPLY)' })
+  if (r.error)
+    fail(r.error)
+  if (r.data !== 'ok') {
+    const [statusCode, message] = PLAN_REFUSAL[r.data as string] ?? [500, 'План не сохранился']
+    throw createError({ statusCode, message })
+  }
 }

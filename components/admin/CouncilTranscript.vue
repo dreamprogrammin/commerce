@@ -18,6 +18,8 @@ defineProps<{
   note: string
   /** Без своей прокрутки: на телефоне законченный совет читают целиком */
   free?: boolean
+  /** Что ответил владелец — последней строкой */
+  owner?: { at: string, text: string } | null
 }>()
 </script>
 
@@ -26,7 +28,7 @@ defineProps<{
     <h2 class="px-3.5 pb-1 pt-3 text-base font-extrabold leading-[22px] md:px-[18px] md:pt-[18px]">
       Стенограмма
     </h2>
-    <p v-if="!lines.length && !writing" class="px-3.5 pb-[18px] pt-1 text-[15px] leading-[21px] text-[#5F6B7C] md:px-[18px] md:pb-5" data-testid="council-talk-empty">
+    <p v-if="!lines.length && !writing && !owner" class="px-3.5 pb-[18px] pt-1 text-[15px] leading-[21px] text-[#5F6B7C] md:px-[18px] md:pb-5" data-testid="council-talk-empty">
       {{ note }}
     </p>
     <div v-else class="flex flex-col-reverse" :class="{ 'min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0,#000_14px)]': !free }">
@@ -54,6 +56,16 @@ defineProps<{
             <span class="text-[15px] font-medium leading-[21px] text-pretty [overflow-wrap:anywhere] md:text-base md:leading-[22px]" data-testid="council-line-body">{{ m.body }}</span>
             <!-- На какие цифры своего доклада опирается -->
             <span v-if="m.refs.length" class="text-xs leading-4 text-[#5F6B7C]" data-testid="council-line-refs">{{ m.refs.map(r => r.label).join(' · ') }}</span>
+          </span>
+        </li>
+        <li v-if="owner" class="flex gap-3 rounded-xl p-2 md:p-2.5" data-testid="council-owner-line">
+          <span class="flex h-[38px] w-[42px] shrink-0 items-center justify-center rounded-xl bg-[#1C2740] text-sm font-extrabold text-white" aria-hidden="true">Вы</span>
+          <span class="flex min-w-0 flex-1 flex-col gap-px">
+            <span class="flex items-baseline gap-2">
+              <b class="min-w-0 flex-1 text-[15px] font-extrabold leading-5">Вы</b>
+              <time :datetime="owner.at" class="text-[13px] font-semibold leading-[19px] tabular-nums text-[#5F6B7C]">{{ councilClock(owner.at, new Date(owner.at)) }}</time>
+            </span>
+            <span class="text-[15px] font-medium leading-[21px] md:text-base md:leading-[22px]">{{ owner.text }}</span>
           </span>
         </li>
         <li v-if="writing" class="px-2 py-1.5 text-sm font-semibold text-[#5F6B7C] md:px-2.5" data-testid="council-typing" :data-speaker="writing">

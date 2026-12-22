@@ -35,6 +35,7 @@ function toMeeting(r: any): CouncilMeeting {
     queue: Array.isArray(r.queue) ? r.queue : [],
     concluding: r.concluding === true,
     lastTurnAt: r.last_turn_at ?? null,
+    approvedAt: r.approved_at ?? null,
   }
 }
 
@@ -51,18 +52,23 @@ function toMessage(r: any): CouncilMessage {
   }
 }
 
-function toConclusion(r: any): CouncilConclusion {
+export function toConclusion(r: any): CouncilConclusion {
   return {
     id: Number(r.id),
     meetingId: Number(r.meeting_id),
     createdAt: r.created_at,
     kind: r.kind,
     text: r.text,
+    title: r.title ?? null,
     why: r.why,
     refs: Array.isArray(r.refs) ? r.refs : [],
     status: r.status,
+    decidedAt: r.decided_at ?? null,
   }
 }
+
+/** Миграция плана применена: у совета есть approved_at */
+export const councilPlanReady = (row: object | null | undefined): boolean => !!row && 'approved_at' in row
 
 /** День по Алматы, YYYY-MM-DD */
 const almatyDay = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Almaty' }).format(d)
@@ -276,16 +282,17 @@ export async function councilPage(db: SupabaseClient, id: number | null, now = n
   ])
   const budget = { spentUsd: 0, budgetUsd: COUNCIL_BUDGET_USD }
   if (councilNotInstalled(list.error))
-    return { installed: false, talk: false, meetings: [], current: null, budget, schedule }
+    return { installed: false, talk: false, plan: false, meetings: [], current: null, budget, schedule }
   if (list.error)
     fail(list.error)
   const meetings = (list.data ?? []).map(toMeeting)
+  const plan = councilPlanReady(list.data?.[0])
   budget.spentUsd = meetings.filter(m => m.gatheredAt >= new Date(monthStart(now)).toISOString()).reduce((s, m) => s + m.costUsd, 0)
   const pick = id != null ? meetings.find(m => m.id === id) : meetings.find(m => OPEN.includes(m.status)) ?? meetings[0]
   if (!pick) {
     if (id != null)
       throw createError({ statusCode: 404, message: 'Совет не найден' })
-    return { installed: true, talk, meetings, current: null, budget, schedule }
+    return { installed: true, talk, plan, meetings, current: null, budget, schedule }
   }
   const [msgs, concl] = await Promise.all([
     db.from('ai_council_messages').select('*').eq('meeting_id', pick.id).order('id'),
@@ -295,7 +302,7 @@ export async function councilPage(db: SupabaseClient, id: number | null, now = n
     fail(msgs.error)
   if (concl.error)
     fail(concl.error)
-  return { installed: true, talk, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget, schedule }
+  return { installed: true, talk, plan, meetings, current: { meeting: pick, messages: (msgs.data ?? []).map(toMessage), conclusions: (concl.data ?? []).map(toConclusion) }, budget, schedule }
 }
 
 /**
