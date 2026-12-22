@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { CouncilPage } from '@/utils/council'
 import {
   AlertTriangle,
   BarChart3,
@@ -77,8 +78,9 @@ provide(AGENT_WORK, useAgentWork())
 // Роботы ходят по админке поверх страниц. Кнопка в шапке прячет картинку, работа идёт.
 // «Уменьшить движение» — не ходят вовсе, стоят в «Команде агентов»; кнопки тогда нет
 const { hidden: robotsHidden, still: robotsStill, active: robotsActive } = useAdminRobots()
-/** На «Совете» все роботы за столом: ни гуляющих, ни кнопки, которая их прячет */
+/** На «Совете» все роботы за столом: ни гуляющих, ни кнопки, которая их прячет. Имя страницы — в этой строке, чтобы сцена вошла в экран */
 const onCouncil = computed(() => route.path === '/admin/council')
+const { data: council } = useNuxtData<CouncilPage>('admin-council')
 function goBack(event: MouseEvent) {
   const target = back.value
   // Ctrl/⌘/Shift и средняя кнопка — ссылку откроет сам браузер
@@ -170,6 +172,15 @@ function goBack(event: MouseEvent) {
             <span class="hidden md:max-lg:inline">Назад</span>
           </a>
         </Button>
+        <div v-else-if="onCouncil" class="min-w-0">
+          <h1 class="truncate text-xl font-extrabold tracking-[-0.02em] text-[#1C2740] md:max-lg:text-lg lg:text-[26px] lg:font-bold lg:leading-7">
+            Совет агентов
+          </h1>
+          <!-- Время — только когда расписание включено -->
+          <p class="hidden h-5 truncate text-sm leading-5 text-[#5F6B7C] lg:block">
+            {{ !council ? '' : council.schedule.siteUrl ? 'Каждый день в 10:00 роботы обсуждают магазин и предлагают, что сделать' : 'Роботы обсуждают магазин и предлагают, что сделать' }}
+          </p>
+        </div>
         <h1 v-else class="text-lg md:text-xl font-semibold truncate">
           Панель администратора
         </h1>

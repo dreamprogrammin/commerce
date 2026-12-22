@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { CouncilConclusion } from '@/utils/council'
 import { Check } from 'lucide-vue-next'
+import { COUNCIL_SPEAKER_NAME } from '@/utils/council'
+import { COUNCIL_BUTTON } from '@/utils/councilScene'
 
 /*
  * План дня на «Совете» после ответа владельца (22.12.2026). Одобрен — дела с
@@ -20,6 +22,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ back: [] }>()
 const done = computed(() => props.items.filter(c => c.status === 'done').length)
+/** Чей факт под выводом первый — тот и предложил, как на стикере */
+const by = (c: CouncilConclusion) => (c.refs[0] ? `Предложил ${COUNCIL_SPEAKER_NAME[c.refs[0].speaker]}` : '')
 </script>
 
 <template>
@@ -33,11 +37,13 @@ const done = computed(() => props.items.filter(c => c.status === 'done').length)
       </div>
       <ol class="-mr-2 flex min-h-0 flex-col gap-3 overflow-y-auto pr-2">
         <li v-for="c in items" :key="c.id" class="flex items-start gap-3" data-testid="council-plan-item" :data-status="c.status">
-          <span class="mt-px flex size-6 shrink-0 items-center justify-center rounded-full" :class="c.status === 'done' ? 'bg-[#1E8E4E] text-white' : 'border-[3px] border-[#D9E7FC]'">
-            <Check v-if="c.status === 'done'" class="size-3.5" :stroke-width="3.6" />
+          <span class="flex size-7 shrink-0 items-center justify-center rounded-full" :class="{ 'bg-[#1E8E4E] text-white': c.status === 'done' }">
+            <Check v-if="c.status === 'done'" class="size-4" :stroke-width="3.6" />
+            <i v-else class="size-[26px] rounded-full border-4 border-[#D9E7FC]" />
           </span>
-          <span class="min-w-0 pt-0.5 text-[15px] font-bold leading-5 text-pretty [overflow-wrap:anywhere]">
-            {{ c.text }}<span v-if="c.status === 'done'" class="block text-sm font-semibold leading-[19px] text-[#0B6B35]">Готово</span>
+          <span class="flex min-w-0 flex-col gap-0.5 text-[15px] font-bold leading-5 text-pretty [overflow-wrap:anywhere]">
+            {{ c.text }}
+            <span v-if="c.status === 'done' || by(c)" class="text-sm font-semibold leading-[19px]" :class="c.status === 'done' ? 'text-[#0B6B35]' : 'text-[#5F6B7C]'">{{ c.status === 'done' ? 'Готово' : by(c) }}</span>
           </span>
         </li>
       </ol>
@@ -53,7 +59,7 @@ const done = computed(() => props.items.filter(c => c.status === 'done').length)
         {{ c.why || c.text }}
       </p>
     </div>
-    <Button v-if="canReturn" variant="outline" class="h-[46px] rounded-xl text-base font-bold" :disabled="busy" data-testid="council-plan-back" @click="emit('back')">
+    <Button v-if="canReturn" variant="outline" :class="COUNCIL_BUTTON.second" :disabled="busy" data-testid="council-plan-back" @click="emit('back')">
       Вернуть план
     </Button>
     <NuxtLink v-if="owner.length || done < items.length" to="/admin/purchasing" class="text-sm font-semibold text-primary hover:underline" data-testid="council-to-purchasing">
