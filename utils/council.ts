@@ -5,7 +5,11 @@ import { plural } from './restockOrder'
  * собираются каждый день, делятся данными, и видно, как они приходят к
  * выводу. Доклад — факты из таблиц самого агента за период, без ИИ: выдумать
  * тут нечего. Сервер (server/utils/council.ts) собирает сырые цифры, здесь —
- * из них текст и факты. На факты в шаге 2 ссылаются выводы Ведущего.
+ * из них текст и факты. На факты в шаге 2 ссылаются выводы Главного.
+ *
+ * Ведёт совет Главный (22.12.2026, новый дизайн сцены; до этого — отдельный
+ * Ведущий): за столом семеро. В базе его слова как ведущего — `host`, доклад —
+ * `main`; на странице это один робот (councilSeatOf в utils/councilStage.ts).
  */
 
 export type CouncilSpeaker = 'main' | 'counter' | 'checker' | 'assessor' | 'describer' | 'reader' | 'seller' | 'host'
@@ -74,20 +78,20 @@ export interface CouncilPage {
   schedule: { installed: boolean, siteUrl: string | null }
 }
 
-/** Кто за столом — по порядку докладов */
-export const COUNCIL_SEATS: { id: Exclude<CouncilSpeaker, 'host'>, name: string, team: string, about: string }[] = [
-  { id: 'main', name: 'Главный', team: 'SEO', about: 'что видит Google' },
-  { id: 'counter', name: 'Счётчик спроса', team: 'SEO', about: 'что ищут' },
-  { id: 'checker', name: 'Проверяющий', team: 'SEO', about: 'поднялись ли страницы' },
-  { id: 'reader', name: 'Читатель', team: 'Закуп', about: 'что предлагают поставщики' },
-  { id: 'assessor', name: 'Оценщик', team: 'Закуп', about: 'ищут ли новинки' },
-  { id: 'describer', name: 'Описатель', team: 'Закуп', about: 'что заведено на сайт' },
-  { id: 'seller', name: 'Продавец', team: 'Магазин', about: 'заказы, корзины, вопросы' },
+/** Кто за столом — по порядку докладов. about — для модели, job — чем занят, строка на карточке */
+export const COUNCIL_SEATS: { id: Exclude<CouncilSpeaker, 'host'>, name: string, team: string, about: string, job: string }[] = [
+  { id: 'main', name: 'Главный', team: 'SEO', about: 'что видит Google', job: 'Ведёт совет и смотрит, что видит Google' },
+  { id: 'counter', name: 'Счётчик спроса', team: 'SEO', about: 'что ищут', job: 'Считает, что ищут покупатели' },
+  { id: 'checker', name: 'Проверяющий', team: 'SEO', about: 'поднялись ли страницы', job: 'Следит, поднялись ли мы в поиске' },
+  { id: 'reader', name: 'Читатель', team: 'Закуп', about: 'что предлагают поставщики', job: 'Читает, что предлагают поставщики' },
+  { id: 'assessor', name: 'Оценщик', team: 'Закуп', about: 'ищут ли новинки', job: 'Оценивает, ищут ли новинки' },
+  { id: 'describer', name: 'Описатель', team: 'Закуп', about: 'что заведено на сайт', job: 'Пишет описания товаров на сайте' },
+  { id: 'seller', name: 'Продавец', team: 'Магазин', about: 'заказы, корзины, вопросы', job: 'Следит за заказами и вопросами' },
 ]
 
 export const COUNCIL_SPEAKER_NAME: Record<CouncilSpeaker, string> = {
   ...Object.fromEntries(COUNCIL_SEATS.map(s => [s.id, s.name])) as Record<Exclude<CouncilSpeaker, 'host'>, string>,
-  host: 'Ведущий',
+  host: 'Главный',
 }
 
 export const COUNCIL_STATUS_LABEL: Record<CouncilStatus, string> = {
@@ -247,17 +251,19 @@ export function councilReports(raw: CouncilRaw): CouncilReport[] {
   return out
 }
 
-// ---------- шаг 2: Ведущий и живые реплики (18.12.2026) ----------
+// ---------- шаг 2: Главный ведёт, живые реплики (18.12.2026) ----------
 
 export type CouncilSeatId = Exclude<CouncilSpeaker, 'host'>
 export const COUNCIL_SEAT_IDS = COUNCIL_SEATS.map(s => s.id)
+/** Кого спрашивает Главный: всех, кроме себя — свой доклад у него и так перед глазами */
+export const COUNCIL_ASKABLE: CouncilSeatId[] = COUNCIL_SEAT_IDS.filter(id => id !== 'main')
 
 /** Договорено с владельцем: не больше 3 кругов и 15 реплик, около 120 ₸ на совет, $10 в месяц */
 export const COUNCIL_MAX_ROUNDS = 3
 export const COUNCIL_MAX_TURNS = 15
 export const COUNCIL_MEETING_CAP_USD = 0.26
 export const COUNCIL_BUDGET_USD = 10
-/** Вопросов Ведущего за круг */
+/** Вопросов Главного за круг */
 export const COUNCIL_QUESTIONS_PER_ROUND = 3
 
 export interface CouncilQuestion { to: CouncilSeatId, question: string }
@@ -278,7 +284,7 @@ export type CouncilTurn
     | { kind: 'conclude', forced: boolean }
 
 /**
- * Чья реплика следующая. Итог Ведущий подводит сам, когда спрашивать нечего,
+ * Чья реплика следующая. Итог Главный подводит сам, когда спрашивать нечего,
  * после третьего круга, на последней реплике из 15 и когда совет подошёл к
  * своему потолку денег — тогда итог «вынужденный».
  */
@@ -296,13 +302,13 @@ export function nextCouncilTurn(s: CouncilState): CouncilTurn {
   return { kind: 'review' }
 }
 
-/** Вопросы Ведущего → очередь следующего круга; спрашивать нечего — подводим итог */
+/** Вопросы Главного → очередь следующего круга; спрашивать нечего — подводим итог */
 export function afterHostTalk(s: CouncilState, questions: { to: string, question: string }[]): Pick<CouncilState, 'round' | 'queue' | 'concluding'> {
   const seen = new Set<string>()
   const queue: CouncilQuestion[] = []
   for (const q of questions) {
     const text = String(q.question ?? '').trim().slice(0, 600)
-    if (!COUNCIL_SEAT_IDS.includes(q.to as CouncilSeatId) || !text || seen.has(`${q.to}|${text}`))
+    if (!COUNCIL_ASKABLE.includes(q.to as CouncilSeatId) || !text || seen.has(`${q.to}|${text}`))
       continue
     seen.add(`${q.to}|${text}`)
     queue.push({ to: q.to as CouncilSeatId, question: text })
@@ -344,7 +350,7 @@ export interface CouncilVerdict {
   dropped: number
 }
 
-/** Итог Ведущего: вывод без ссылки на настоящий факт не проходит */
+/** Итог Главного: вывод без ссылки на настоящий факт не проходит */
 export function councilVerdict(reply: { conclusions?: { text?: string, refs?: { speaker?: string, label?: string }[] }[], postponed?: { topic?: string, why?: string }[], owner?: { topic?: string, question?: string }[] }, index: Map<string, CouncilFact>): CouncilVerdict {
   const clean = (t: unknown, max = 1000) => String(t ?? '').trim().slice(0, max)
   const actions: CouncilVerdict['actions'] = []
@@ -383,6 +389,7 @@ export function councilSummary(v: CouncilVerdict, forced: boolean): string {
 // ---------- тексты для модели ----------
 
 const SPEAKER_ENUM = [...COUNCIL_SEAT_IDS]
+const ASK_ENUM = [...COUNCIL_ASKABLE]
 
 export const COUNCIL_HOST_SCHEMA = {
   type: 'object',
@@ -392,7 +399,7 @@ export const COUNCIL_HOST_SCHEMA = {
     say: { type: 'string' },
     questions: {
       type: 'array',
-      items: { type: 'object', additionalProperties: false, required: ['to', 'question'], properties: { to: { type: 'string', enum: SPEAKER_ENUM }, question: { type: 'string' } } },
+      items: { type: 'object', additionalProperties: false, required: ['to', 'question'], properties: { to: { type: 'string', enum: ASK_ENUM }, question: { type: 'string' } } },
     },
   },
 } as const
@@ -434,8 +441,8 @@ const SHOP = 'интернет-магазин детских игрушек «У
 
 export function councilHostSystem(turn: 'open' | 'review' | 'conclude'): string {
   const base = [
-    `Ты — Ведущий ежедневного совета агентов. Магазин — ${SHOP}. За столом владелец смотрит и читает каждую реплику.`,
-    `Агенты: ${COUNCIL_SEATS.map(s => `${s.id} — ${s.name} (${s.about})`).join('; ')}.`,
+    `Ты — Главный: ведёшь ежедневный совет агентов и сам сидишь за столом. Магазин — ${SHOP}. Владелец смотрит и читает каждую реплику.`,
+    `Доклад [main] — твой собственный: ${COUNCIL_SEATS[0]!.about}. Остальные агенты: ${COUNCIL_SEATS.filter(s => s.id !== 'main').map(s => `${s.id} — ${s.name} (${s.about})`).join('; ')}.`,
     'Пиши по-русски, коротко и по делу, без воды и без похвалы агентам. Цифры — только из докладов, ничего не выдумывай.',
     'Цель совета — 1–5 конкретных действий для владельца на сегодня: что докупить, что завести на сайт, какую страницу или текст поправить, на что ответить. Ищи связи между докладами: спрос растёт, а товара нет; товар лежит в корзинах, а не покупают; вопрос без ответа; агент сломался.',
   ]
@@ -452,7 +459,7 @@ export function councilHostSystem(turn: 'open' | 'review' | 'conclude'): string 
       turn === 'open'
         ? 'Сейчас — открытие: say — одна-две фразы, с чего начнём; questions — до 3 вопросов конкретным агентам по их докладам, там, где факт неясен или связан с фактом другого агента.'
         : 'Сейчас — между кругами: say — что поняли из ответов; questions — до 3 новых вопросов, только если ответ реально изменит вывод. Если всё ясно — questions пустой, перейдём к итогу.',
-      'Агент знает только свой доклад: не спрашивай его о чужих данных.',
+      'Агент знает только свой доклад: не спрашивай его о чужих данных. Себя не спрашивай: о своих цифрах говори в say.',
     )
   }
   return base.join('\n')
@@ -461,13 +468,13 @@ export function councilHostSystem(turn: 'open' | 'review' | 'conclude'): string 
 export function councilAgentSystem(seat: CouncilSeatId): string {
   const s = COUNCIL_SEATS.find(x => x.id === seat)!
   return [
-    `Ты — ${s.name}, агент команды «${s.team}» магазина детских игрушек «Ухтышка» (${s.about}). Ты на ежедневном совете, отвечаешь Ведущему; владелец читает.`,
+    `Ты — ${s.name}, агент команды «${s.team}» магазина детских игрушек «Ухтышка» (${s.about}). Ты на ежедневном совете, отвечаешь Главному; владелец читает.`,
     'Отвечай только по своему докладу ниже, 1–3 предложения, по-русски, без воды. Чего в докладе нет — так и скажи: «этого я не знаю», и что нужно, чтобы узнать. Цифры не выдумывай.',
     'refs — подписи фактов из своего доклада, на которые опираешься, точно как в докладе.',
   ].join('\n')
 }
 
-/** Доклады — для Ведущего все, для агента — только его */
+/** Доклады — для Главного все, для агента — только его */
 export function councilReportsText(reports: { speaker: CouncilSpeaker, body: string, facts: CouncilFact[] }[], only?: CouncilSeatId): string {
   return reports
     .filter(r => r.speaker !== 'host' && (!only || r.speaker === only))
@@ -510,48 +517,32 @@ export function councilHistoryText(h: CouncilHistory): string {
 
 // ---------- Стол с роботами (шаг 3, 21.12.2026) ----------
 
-/** Что показывает стол: реплика в облачке у говорящего */
-export interface CouncilSceneItem {
-  /** id сообщения */
-  id: number
-  speaker: CouncilSpeaker
-  kind: CouncilMessage['kind']
-  body: string
-  addressee: CouncilSeatId | null
-}
-
 /**
- * Порядок показа реплик за столом. Ведущий пишет заметку и все вопросы круга
- * разом, а агенты отвечают по одному — поэтому вопрос ставится прямо перед
- * ответом того, кого спросили: «Ведущий → Счётчик», «Счётчик», «Ведущий →
- * Проверяющий», «Проверяющий». Вопрос, ответа на который ещё нет, идёт
- * последним — только тому, кто пишет сейчас (next); остальные ждут своей
- * очереди. Доклады за стол не идут — они карточками ниже.
+ * Порядок реплик за столом — он же порядок стенограммы. Главный пишет заметку и
+ * все вопросы круга разом, а агенты отвечают по одному — поэтому вопрос ставится
+ * прямо перед ответом того, кого спросили: «Главный → Счётчик», «Счётчик»,
+ * «Главный → Проверяющий», «Проверяющий». Вопрос, ответа на который ещё нет,
+ * идёт последним — только тому, кто пишет сейчас (next); остальные ждут своей
+ * очереди. Вопрос, на который ответа уже не будет (итог подведён по лимиту), —
+ * перед следующим словом Главного, а у закрытого совета (next — null) — в конце:
+ * из стенограммы ничего не пропадает. Доклады за стол не идут — они карточками.
  */
-export function councilScenePlan(
-  messages: Pick<CouncilMessage, 'id' | 'speaker' | 'kind' | 'body' | 'addressee'>[],
-  next: CouncilSpeaker | null,
-): CouncilSceneItem[] {
-  const item = (m: (typeof messages)[number]): CouncilSceneItem => ({ id: m.id, speaker: m.speaker, kind: m.kind, body: m.body, addressee: m.addressee })
-  const asked = new Map<CouncilSeatId, (typeof messages)[number][]>()
-  const out: CouncilSceneItem[] = []
+export function councilScenePlan<T extends Pick<CouncilMessage, 'id' | 'speaker' | 'kind' | 'addressee'>>(messages: T[], next: CouncilSpeaker | null): T[] {
+  const asked: T[] = []
+  const out: T[] = []
+  const questionTo = (who: CouncilSpeaker) => {
+    const i = asked.findIndex(q => q.addressee === who)
+    return i < 0 ? [] : asked.splice(i, 1)
+  }
   for (const m of [...messages].sort((a, b) => a.id - b.id)) {
     if (m.kind === 'report')
       continue
-    if (m.kind === 'question' && m.addressee) {
-      asked.set(m.addressee, [...(asked.get(m.addressee) ?? []), m])
-      continue
-    }
-    if (m.kind === 'answer' && m.speaker !== 'host') {
-      const q = asked.get(m.speaker)?.shift()
-      if (q)
-        out.push(item(q))
-    }
-    out.push(item(m))
+    if (m.kind === 'question' && m.addressee)
+      asked.push(m)
+    else
+      out.push(...(m.speaker === 'host' ? asked.splice(0) : questionTo(m.speaker)), m)
   }
-  const waiting = next && next !== 'host' ? asked.get(next)?.[0] : undefined
-  if (waiting)
-    out.push(item(waiting))
+  out.push(...(next === null ? asked : questionTo(next)))
   return out
 }
 

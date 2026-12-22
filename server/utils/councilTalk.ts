@@ -24,7 +24,7 @@ import { councilNotInstalled, councilSpent } from './council'
 import { writerBudget } from './usageMeters'
 
 /**
- * «Совет», шаг 2 (18.12.2026): Ведущий и живые реплики. Каждую реплику
+ * «Совет», шаг 2 (18.12.2026): Главный ведёт, живые реплики. Каждую реплику
  * просит страница (POST /api/admin/council/step) — пока владелец на ней.
  * Ушёл — реплик никто не просит: совет на паузе; вернулся — следующая.
  * Одна реплика — один вызов модели от имени своего агента со своим докладом.
@@ -183,7 +183,7 @@ export async function stepCouncil(db: SupabaseClient, id: number, now = new Date
     }
 
     if (turn.kind === 'answer') {
-      const user = [`Твой доклад:\n${councilReportsText(reports, turn.to)}`, talk && `Разговор на совете:\n${talk}`, `Вопрос Ведущего тебе: ${turn.question}`].filter(Boolean).join('\n\n')
+      const user = [`Твой доклад:\n${councilReportsText(reports, turn.to)}`, talk && `Разговор на совете:\n${talk}`, `Вопрос Главного тебе: ${turn.question}`].filter(Boolean).join('\n\n')
       const r = await ask<{ say: string, refs: { label: string }[] }>(db, councilAgentSystem(turn.to), user, COUNCIL_ANSWER_SCHEMA)
       spentNow += r.usd
       await save([{ speaker: turn.to, kind: 'answer', body: String(r.data.say ?? '').trim().slice(0, 4000) || 'Нечего добавить.', refs: realRefs(r.data.refs, index, turn.to), model: r.spec, cost_usd: r.usd }])

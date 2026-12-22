@@ -1,293 +1,475 @@
 <script setup lang="ts">
-import type { TeamMood } from '@/utils/aiAgentTeam'
-import type { CouncilMessage, CouncilSceneItem, CouncilSpeaker, CouncilStatus } from '@/utils/council'
-import { gsap } from 'gsap'
-import { COUNCIL_SEATS, COUNCIL_SPEAKER_NAME, councilSceneDwell, councilScenePlan } from '@/utils/council'
+import type { CouncilMessage, CouncilSeatId, CouncilSpeaker } from '@/utils/council'
+import type { CouncilIdea, CouncilPhase } from '@/utils/councilStage'
+import { useElementSize } from '@vueuse/core'
+import { ThumbsUp } from 'lucide-vue-next'
+import { COUNCIL_SEATS, COUNCIL_SPEAKER_NAME } from '@/utils/council'
+import { COUNCIL_ENTER_ORDER, COUNCIL_ROBOT_RATIO, COUNCIL_SCENE, COUNCIL_SEAT_TEAM, COUNCIL_STICKER, COUNCIL_TEAM } from '@/utils/councilScene'
+import { COUNCIL_PLAN_ROWS, councilAsked, councilSeatOf } from '@/utils/councilStage'
 
 /*
- * Стол «Совета» (21.12.2026), шаг 3 из 5. Владелец: «я должен видеть, как
- * они совещаются». Ведущий во главе, агенты за столом в порядке докладов.
- * Кто говорит — привстаёт, над ним облачко с началом реплики (полный текст —
- * в ленте «Обсуждение» ниже); вопрос Ведущего — пунктир по столу к тому, кого
- * спросили; кто пишет сейчас — три точки у головы. Остальные смотрят на
- * говорящего. Итог: состоялся — радуются, перенесён — грустят.
+ * Круглый стол «Совета» — макет CouncilBoard.dc.html (Claude Design, 22.12.2026),
+ * вместо ряда мест из шага 3. Семеро в форме «Ухтышки» и место владельца. Ведёт
+ * Главный, говорит всегда один: его реплика — в облачке, целиком — в стенограмме.
  *
- * Сцена только показывает то, что уже пришло, — запросов к модели не шлёт.
- * Реплики приходят быстрее, чем их успеваешь прочесть (Ведущий пишет все
- * вопросы круга разом), поэтому облачко держится councilSceneDwell и
- * следующие идут очередью. Открыл страницу посреди совета — сразу последняя
- * реплика, без повтора всего разговора.
+ * Компонент только рисует кадр: какой он и кто говорит, решает useCouncilStage.
+ * Числа раскладки — utils/councilScene.ts, в условных пикселях; сцена целиком
+ * масштабируется под своё место. Движение — CSS, при «уменьшить движение» — нет.
  */
 const props = defineProps<{
-  meetingId: number
-  status: CouncilStatus
-  messages: CouncilMessage[]
-  /** Кто пишет следующую реплику */
-  next: CouncilSpeaker
-  /** Реплика пишется прямо сейчас */
-  typing: boolean
+  /** Раскладка: компьютер или телефон */
+  wide: boolean
+  phase: CouncilPhase
+  seated: number
+  /** Реплика в облачке */
+  shown: CouncilMessage | null
+  speaker: CouncilSeatId | null
+  /** Шаг кадра идей и вывода */
+  step: number
+  ideas: CouncilIdea[]
+  /** Сколько всего дел: на столе — три, остальные «ещё N» */
+  actions: number
+  writing: CouncilSpeaker | null
+  /** На телефоне Главный встал перед владельцем, у нижнего листа, — за столом его нет */
+  away?: boolean
 }>()
 
-const SEATS: CouncilSpeaker[] = ['host', ...COUNCIL_SEATS.map(s => s.id)]
+const scene = computed(() => COUNCIL_SCENE[props.wide ? 'desk' : 'phone'])
+const box = shallowRef<HTMLElement | null>(null)
+const { width, height } = useElementSize(box)
+const scale = computed(() => (props.wide ? Math.min(width.value / scene.value.width, height.value / scene.value.height) : width.value / scene.value.width))
 
-// ---------- раскладка: восемь мест в ряд за длинным столом ----------
+const at = (x: number, y: number, more = '') => ({ transform: `translate(${x}px, ${y}px)${more}` })
+const px = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `${v}px`]))
 
-const scene = shallowRef<HTMLElement | null>(null)
-const width = ref(0)
-let ro: ResizeObserver | null = null
-onMounted(() => {
-  ro = new ResizeObserver(() => {
-    width.value = scene.value?.clientWidth ?? 0
-  })
-  if (scene.value)
-    ro.observe(scene.value)
-  width.value = scene.value?.clientWidth ?? 0
-})
+// ---------- кто где ----------
 
-const BUBBLE_H = 112
-const DOTS_H = 26
-const slotW = computed(() => width.value / SEATS.length)
-const R = computed(() => Math.max(36, Math.min(92, slotW.value * 0.92)))
-const RH = computed(() => R.value * 150 / 140)
-const rowTop = BUBBLE_H + DOTS_H
-const tableTop = computed(() => rowTop + RH.value * 0.6)
-const tableH = computed(() => Math.max(22, R.value * 0.42))
-const names = computed(() => slotW.value >= 72)
-const height = computed(() => tableTop.value + tableH.value + (names.value ? 26 : 10))
-const rise = computed(() => Math.round(R.value * 0.2))
-const cx = (s: CouncilSpeaker) => slotW.value * (SEATS.indexOf(s) + 0.5)
-const table = computed(() => {
-  const left = Math.max(0, cx('host') - R.value * 0.4)
-  const right = Math.min(width.value, cx(SEATS.at(-1)!) + R.value * 0.5)
-  return { left, width: right - left }
-})
-
-// ---------- очередь реплик ----------
-
-const finished = computed(() => props.status === 'done' || props.status === 'postponed')
-const plan = computed(() => councilScenePlan(props.messages, props.status === 'running' ? props.next : null))
-const shownId = ref<number | null>(null)
-let shownAt = 0
-let timer: ReturnType<typeof setTimeout> | null = null
-
-const shownIndex = computed(() => plan.value.findIndex(i => i.id === shownId.value))
-const shown = computed<CouncilSceneItem | null>(() => plan.value[shownIndex.value] ?? null)
-const caughtUp = computed(() => !plan.value.length || shownIndex.value === plan.value.length - 1)
-
-function show(id: number | null) {
-  shownId.value = id
-  shownAt = Date.now()
+const turnOf = (id: CouncilSeatId) => COUNCIL_ENTER_ORDER.indexOf(id)
+/** Главный ждёт у стола с самого начала, остальные подходят по одному */
+const sits = (id: CouncilSeatId) => props.phase !== 'gather' || id === 'main' || turnOf(id) < props.seated
+const walker = computed(() => (props.phase === 'gather' && props.seated > 0 ? COUNCIL_ENTER_ORDER[props.seated] ?? null : null))
+const placeOf = (id: CouncilSeatId) => (sits(id) || id === walker.value ? scene.value.seat[id] : scene.value.enter[id] ?? scene.value.seat[id])
+function sizeOf(id: CouncilSeatId) {
+  const { seat, main, ask } = scene.value.robot
+  return seat * (id !== 'main' ? 1 : props.phase === 'ask' ? ask : main)
 }
-function schedule() {
-  if (timer)
-    clearTimeout(timer)
-  timer = null
-  const items = plan.value
-  if (!items.length)
-    return
-  const i = shownIndex.value
-  // Совет начался при открытой странице — с первой реплики
-  if (shownId.value === null) {
-    show(items[0]!.id)
-    return
-  }
-  // Показанная реплика пропала из плана (вопрос, на который уже не ответят) — к последней
-  if (i < 0) {
-    show(items.at(-1)!.id)
-    return
-  }
-  if (i >= items.length - 1)
-    return
-  const wait = Math.max(0, councilSceneDwell(items[i]!.body) - (Date.now() - shownAt))
-  timer = setTimeout(() => {
-    show(items[i + 1]!.id)
-    schedule()
-  }, wait)
+function headOf(id: CouncilSeatId): [number, number] {
+  const [x, y] = placeOf(id)
+  return [x, y - sizeOf(id) * 0.89]
 }
-
-// Другой совет или первый показ — сразу последняя реплика, без повтора
-watch(() => props.meetingId, () => {
-  show(plan.value.at(-1)?.id ?? null)
-}, { immediate: true })
-watch(() => plan.value.map(i => i.id).join(','), schedule, { immediate: true })
-watch(shownId, schedule)
-onBeforeUnmount(() => {
-  if (timer)
-    clearTimeout(timer)
-  ro?.disconnect()
-})
 
 // ---------- кто что делает ----------
 
-const ASLEEP: CouncilStatus[] = ['gathered', 'cancelled']
-const speaker = computed<CouncilSpeaker | null>(() => (ASLEEP.includes(props.status) ? null : shown.value?.speaker ?? null))
+const ideaStep = computed(() => Math.max(0, props.step - props.ideas.length))
+/** Сколько «за» уже видно у идеи */
+const votesOf = (i: CouncilIdea) => (props.phase === 'ideas' ? i.votes.slice(0, ideaStep.value) : i.votes)
+/** Руку поднимают те, чьи факты стоят под выводами */
+const hands = computed(() => new Set(props.phase === 'ideas' ? props.ideas.flatMap(votesOf) : props.phase === 'agree' ? ['reader', 'checker'] : []))
 
-function moodOf(s: CouncilSpeaker): TeamMood {
-  if (props.status === 'gathered')
-    return s === 'host' ? 'wait' : 'sleep'
-  if (props.status === 'cancelled')
-    return 'sleep'
-  if (finished.value && caughtUp.value)
-    return props.status === 'done' ? 'happy' : 'sad'
-  if (!speaker.value)
-    return 'ready'
-  return s === speaker.value ? 'talk' : 'listen'
+function moodOf(id: CouncilSeatId): 'talk' | 'happy' | 'think' | 'calm' {
+  if (id === props.speaker)
+    return 'talk'
+  if (props.phase === 'ideas')
+    return hands.value.has(id) ? 'happy' : 'calm'
+  if (props.phase === 'postponed')
+    return 'think'
+  return props.phase === 'agree' || props.phase === 'closed' ? 'happy' : 'calm'
 }
-function lookOf(s: CouncilSpeaker) {
-  if (!speaker.value || s === speaker.value || !width.value)
+function poseOf(id: CouncilSeatId): 'point' | 'open' | 'wave' | 'vote' | 'rest' {
+  if (id === props.speaker)
+    return props.phase === 'ask' && props.wide ? 'point' : 'open'
+  if (id === 'main' && props.phase === 'gather')
+    return 'wave'
+  return hands.value.has(id) ? 'vote' : 'rest'
+}
+function lookOf(id: CouncilSeatId) {
+  const { width: w, height: h, table } = scene.value
+  if (props.phase === 'ask')
+    return { x: 0, y: 0.3 }
+  if (props.phase === 'closed' || props.phase === 'postponed')
     return null
-  return { x: Math.max(-1, Math.min(1, (cx(speaker.value) - cx(s)) / (width.value / 3))), y: 0 }
+  // На того, кто говорит или подходит; сам говорящий — на стол
+  const to = props.speaker ?? walker.value
+  const [hx, hy] = headOf(id)
+  const [x, y] = to && to !== id ? headOf(to) : [table.x, table.y + (props.phase === 'talk' && to ? 40 : 0)]
+  return { x: (x - hx) / (w * 0.42), y: (y - hy) / (h * 0.42) }
 }
-const writing = computed<CouncilSpeaker | null>(() => (props.typing && props.status === 'running' && caughtUp.value ? props.next : null))
 
-/** Облачко: реплика, а до начала — приглашение Ведущего */
+const bots = computed(() => COUNCIL_SEATS.map(({ id }) => {
+  const [x, y] = placeOf(id)
+  const size = sizeOf(id)
+  const tall = size * COUNCIL_ROBOT_RATIO
+  const talks = id === props.speaker
+  // За говорящим — мягкий свет; Главный, когда говорит владельцу, крупнее, и круг у него свой
+  const halo = size * (props.phase === 'ask' ? 0.8 : 0.92)
+  return {
+    id,
+    talks,
+    // Проверяющий и Оценщик сидят у самого края стола — поверх соседей
+    style: { ...at(x, y), zIndex: Math.round(y) * 2 + 1 + (id === 'assessor' || id === 'checker' ? 150 : 0), opacity: props.away && id === 'main' ? 0 : 1 },
+    box: px({ left: -size / 2, top: -tall * 0.98, width: size, height: tall }),
+    halo: talks && !props.away ? px({ left: -halo, top: -tall * 0.55 - halo, width: halo * 2, height: halo * 2 }) : null,
+    mood: moodOf(id),
+    pose: poseOf(id),
+    move: id === walker.value ? 'hop' as const : talks ? 'rock' as const : null,
+    look: lookOf(id),
+  }
+}))
+
+const stands = computed(() => COUNCIL_SEATS.map(({ id }) => {
+  const [x, y] = scene.value.seat[id]
+  const k = (id === 'main' ? 1.1 : 1) * scene.value.robot.seat / 118
+  return { id, team: COUNCIL_TEAM[COUNCIL_SEAT_TEAM[id]], style: { ...at(x, y), zIndex: Math.round(y) * 2 }, box: px({ left: -60 * k, top: -16 * k, width: 120 * k, height: 56 * k }) }
+}))
+
+/** Табличка: имя, у пустого места — «Ещё идёт», у того, кто пишет, — точки */
+const tags = computed(() => COUNCIL_SEATS.map(({ id, name }) => {
+  const { seat, name: { offset, font }, width: w } = scene.value
+  const text = sits(id) ? name : 'Ещё идёт'
+  const writes = !!props.writing && councilSeatOf(props.writing) === id
+  // У края табличка не вылезает за сцену
+  const half = text.length * font * 0.315 + 11 + (writes ? font * 0.8 : 0)
+  const [x, y] = seat[id]
+  return {
+    id,
+    text,
+    writes,
+    late: !sits(id),
+    talks: id === props.speaker,
+    style: { ...at(Math.max(half + 4, Math.min(w - half - 4, x)), y + offset), opacity: props.away && id === 'main' ? 0 : 1 },
+  }
+}))
+
+// ---------- идеи и план ----------
+
+/** Стикер и пункт плана — один элемент: он едет с места идеи на место пункта */
+const cards = computed(() => props.ideas.map((idea, i) => {
+  const { sticker, plan } = scene.value
+  // После «Договорились» пункт гаснет на своём месте, а не едет обратно к стикерам
+  const row = !['talk', 'ideas'].includes(props.phase) && idea.good && i < COUNCIL_PLAN_ROWS
+  const shown = props.phase === 'ideas' ? props.step > i : row && props.phase === 'agree'
+  const [x, y, deg] = row ? [...plan.at[i]!, 0] : sticker.at[i]!
+  const { width: w, height: h } = row ? plan : sticker
+  const votes = votesOf(idea).length
+  return {
+    id: idea.id,
+    n: i + 1,
+    text: idea.text,
+    by: idea.by ?? 'main' as const,
+    row,
+    shown,
+    votes,
+    // Не прошла: бледнеет, когда «за» посчитаны, и гаснет
+    weak: !idea.good && (props.phase !== 'ideas' || ideaStep.value >= Math.max(0, ...props.ideas.map(v => v.votes.length))),
+    paper: row ? '#fff' : COUNCIL_STICKER[idea.by ?? 'main'],
+    style: { ...at(x - w / 2, y - h / 2, ` rotate(${deg}deg) scale(${shown ? 1 : 0.7})`), width: `${w}px`, height: `${h}px`, zIndex: 1110 - i },
+  }
+}))
+const agreed = computed(() => props.phase === 'agree' && props.step > 0)
+const more = computed(() => (props.phase === 'agree' ? Math.max(0, props.actions - COUNCIL_PLAN_ROWS) : 0))
+const moreAt = computed(() => {
+  const { at: rows, height: h } = scene.value.plan
+  const [x, y] = rows[COUNCIL_PLAN_ROWS - 1]!
+  // На телефоне кружки ближе друг к другу — строка встаёт над ними, а не между
+  return at(x, y + h / 2 + (props.wide ? 18 : 2))
+})
+
+// ---------- облачко ----------
+
 const bubble = computed(() => {
-  if (props.status === 'gathered')
-    return { key: 'invite', speaker: 'host' as CouncilSpeaker, kind: 'note' as const, to: null, text: 'Доклады у всех готовы. Начнём, когда вы нажмёте «Начать совет».' }
-  if (!shown.value || props.status === 'cancelled')
+  const m = props.shown
+  if (!m || !props.speaker)
     return null
-  const s = shown.value
-  return { key: String(s.id), speaker: s.speaker, kind: s.kind, to: s.kind === 'question' ? s.addressee : null, text: s.body }
-})
-const BW = computed(() => Math.min(360, width.value - 8))
-const bubbleLeft = computed(() => (bubble.value ? Math.max(4, Math.min(width.value - BW.value - 4, cx(bubble.value.speaker) - BW.value / 2)) : 0))
-const tailLeft = computed(() => (bubble.value ? Math.max(14, Math.min(BW.value - 14, cx(bubble.value.speaker) - bubbleLeft.value)) : 0))
-const bubbleName = computed(() => {
-  const b = bubble.value
-  if (!b)
-    return ''
-  if (b.to)
-    return `${COUNCIL_SPEAKER_NAME[b.speaker]} → ${COUNCIL_SPEAKER_NAME[b.to]}`
-  return b.kind === 'conclusion' ? `${COUNCIL_SPEAKER_NAME[b.speaker]} · итог` : COUNCIL_SPEAKER_NAME[b.speaker]
-})
-
-/** Вопрос — пунктир по столу от Ведущего к тому, кого спросили */
-const ask = computed(() => {
-  const to = bubble.value?.to
-  if (!to || !width.value)
-    return null
-  const x0 = cx('host')
-  const x1 = cx(to)
-  const y = tableTop.value + tableH.value * 0.35
-  return { to, d: `M ${x0.toFixed(1)} ${y.toFixed(1)} Q ${((x0 + x1) / 2).toFixed(1)} ${(y + tableH.value * 0.45).toFixed(1)} ${x1.toFixed(1)} ${y.toFixed(1)}` }
-})
-
-// ---------- движение (GSAP) ----------
-
-const seatEls = new Map<CouncilSpeaker, HTMLElement>()
-function seatRef(s: CouncilSpeaker) {
-  return (el: unknown) => {
-    if (el instanceof HTMLElement)
-      seatEls.set(s, el)
-    else
-      seatEls.delete(s)
+  const { left, width: w, top, bottom, middle, tail: [x0, y0, x1, y1] } = scene.value.bubble[props.speaker]
+  // Хвостик вбок или вверх-вниз; заходит под облачко, чтобы шва не было видно
+  const half = props.wide ? 13 : 9
+  const over = props.wide ? 8 : 6
+  const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]
+  const x = x0 + (x1 < x0 ? over : -over)
+  const y = y0 + (y1 < y0 ? over : -over)
+  return {
+    id: m.id,
+    kind: m.kind,
+    speaker: m.speaker,
+    text: m.body,
+    // Вопрос — кому: «Главный → Продавец»
+    name: councilAsked(m) ? `${COUNCIL_SPEAKER_NAME[m.speaker]} → ${councilAsked(m)}` : '',
+    tail: middle !== undefined
+      ? `M${x} ${y0 - half} Q${mx} ${my - 3} ${x1} ${y1} Q${mx} ${my + 6} ${x} ${y0 + half} Z`
+      : `M${x0 - half} ${y} Q${mx - 3} ${my} ${x1} ${y1} Q${mx + 7} ${my} ${x0 + half} ${y} Z`,
+    box: {
+      left: `${left}px`,
+      width: `${w}px`,
+      ...(bottom !== undefined ? { bottom: `${scene.value.height - bottom}px` } : { top: `${top ?? middle}px` }),
+      ...(middle !== undefined && { transform: 'translateY(-50%)' }),
+    },
   }
-}
-const bubbleEl = ref<HTMLElement | null>(null)
-const askEl = ref<SVGPathElement | null>(null)
-const still = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-/** Говорящий привстаёт, прежний садится */
-watch([speaker, rise], ([now, r], [before]) => {
-  for (const [s, el] of seatEls) {
-    const y = s === now ? -r : 0
-    if (still() || (s !== now && s !== before))
-      gsap.set(el, { y })
-    else
-      gsap.to(el, { y, duration: s === now ? 0.45 : 0.3, ease: s === now ? 'back.out(2.2)' : 'power2.inOut', overwrite: true })
-  }
-}, { flush: 'post', immediate: true })
-
-/** Новое облачко выскакивает из-под хвостика */
-watch(() => bubble.value?.key, async (key, before) => {
-  await nextTick()
-  if (!key || !bubbleEl.value || key === before || still())
-    return
-  gsap.fromTo(bubbleEl.value, { autoAlpha: 0, scale: 0.7, y: 10 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.35, ease: 'back.out(1.7)', transformOrigin: `${tailLeft.value}px 100%`, overwrite: true })
-  if (askEl.value)
-    gsap.fromTo(askEl.value, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.4, delay: 0.15 })
 })
+
+// ---------- стол и обстановка ----------
+
+const rug = computed(() => ({ ...scene.value.rug, dx: props.wide ? 16 : 10, dy: props.wide ? 13 : 10 }))
+const table = computed(() => {
+  const { x, y, rx, ry, edge } = scene.value.table
+  const [w, h] = [rx + 24, ry + 14]
+  return {
+    style: { ...at(x, y), zIndex: y * 2 },
+    box: px({ left: -w, top: -h, width: w * 2, height: h * 2 + edge + 16 }),
+    view: `${-w} ${-h} ${w * 2} ${h * 2 + edge + 16}`,
+    rx,
+    ry,
+    side: `M${-rx} 0 L${-rx} ${edge} A${rx} ${ry} 0 0 0 ${rx} ${edge} L${rx} 0 Z`,
+    shade: props.wide ? { y: edge + 12, rx: rx + 10, ry: ry + 4 } : { y: edge + 5, rx: rx + 4, ry: ry + 4 },
+    top: props.wide ? { rx: rx - 13, ry: ry - 10 } : { rx: rx - 7, ry: ry - 7 },
+    shine: props.wide ? 'M-172 -48 A184 130 0 0 1 -92 -111' : 'M-84 -48 A97 97 0 0 1 -50 -83',
+  }
+})
+const mugs = computed(() => scene.value.mugs.at.map(([x, y]) => ({
+  at: `translate(${x} ${y}) scale(${scene.value.mugs.scale})`,
+  ear: x < 0 ? 'M-11 -17 H-14.5 A5.5 5.5 0 0 0 -14.5 -6 H-11' : 'M11 -17 H14.5 A5.5 5.5 0 0 1 14.5 -6 H11',
+})))
+const hung = ([x, y, w]: [number, number, number]) => ({ ...at(x - w / 2, y), width: `${w}px` })
+/** «Ваше место» — спинка стула: владелец сидит за ней */
+const owner = computed(() => {
+  const { x, y, width: w } = scene.value.owner
+  return { style: { ...at(x, y), opacity: props.away ? 0 : 1 }, hot: props.phase === 'ask', w }
+})
+/** Рукописная «У» на кружках — та же, что в CouncilRobot.vue */
+const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 29.7 62.2 39.6 56.1 48C52.6 53 49.6 55 46.3 55.1C42.6 55.2 41.2 52.4 41.2 48.3C41.2 41.5 44.8 33 46.4 25.3C48.2 16 43.6 9.9 36.3 9.9C26.8 9.9 19.2 18.6 19.2 26.3C19.2 31.6 22.4 34.3 28.1 33.7C27.3 32 27 30.2 27 28C27 21.4 30 14.9 34.9 14.9C37.7 14.9 38.7 17.4 38.7 20.4C38.7 27.5 33 39.2 33 49C33 57 36.4 61.3 43.6 61.3C49.5 61.3 54.6 58.6 58.7 53.4C58 61.8 54.8 74.1 49.7 80.4C47 83.7 43.9 85.3 40.7 85.3C36.6 85.3 34.4 82.9 34.4 79C34.4 76.5 35.1 74.3 35.8 72.7C31.2 73 27.3 76.2 27.3 81C27.3 87 32.6 90.3 39.6 90.3C46.5 90.3 51.6 87.3 54.9 84C64.6 74.2 68 49.2 71.9 35.2C73.1 31 74.4 26.7 76.1 22.7C77.4 19.8 78.8 16.6 80.3 13.8Z'
 </script>
 
 <template>
-  <div ref="scene" class="relative w-full select-none" :style="{ height: `${height}px` }" aria-hidden="true" data-testid="council-table" :data-status="status">
-    <template v-if="width">
-      <!-- Роботы: за столом видно до груди, говорящий привстаёт -->
-      <div
-        v-for="s in SEATS"
-        :key="s"
-        :ref="seatRef(s)"
-        class="absolute"
-        :style="{ left: `${cx(s) - R / 2}px`, top: `${rowTop}px`, width: `${R}px`, height: `${RH}px` }"
-        data-testid="council-seat"
-        :data-speaker="s"
-        :data-mood="moodOf(s)"
-        :data-risen="s === speaker ? '' : undefined"
-      >
-        <AdminAkRobot :role="s" :mood="moodOf(s)" :look="lookOf(s)" />
-      </div>
-
-      <!-- Стол: столешница чуть в перспективе и кромка -->
-      <div class="absolute z-10" :style="{ left: `${table.left}px`, top: `${tableTop}px`, width: `${table.width}px`, height: `${tableH}px` }">
-        <div class="absolute inset-x-0 top-0 h-[70%] bg-amber-100 [clip-path:polygon(1.5%_0,98.5%_0,100%_100%,0_100%)]" />
-        <div class="absolute inset-x-0 bottom-0 h-[30%] rounded-b-md bg-amber-300" />
-      </div>
-
-      <!-- Вопрос Ведущего — пунктир к тому, кого спросили -->
-      <svg v-if="ask" class="pointer-events-none absolute inset-0 z-20 overflow-visible" :width="width" :height="height">
-        <path ref="askEl" :d="ask.d" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 6" class="council-ask stroke-yellow-600" data-testid="council-ask" :data-to="ask.to" />
+  <div
+    ref="box"
+    class="relative select-none overflow-hidden text-[#1C2740]"
+    :class="wide ? 'min-h-0 flex-1' : 'aspect-[390/376]'"
+    aria-hidden="true"
+    data-testid="council-table"
+    :data-phase="phase"
+  >
+    <div
+      v-if="scale > 0"
+      class="absolute left-1/2 top-0 origin-top"
+      :style="{ width: `${scene.width}px`, height: `${scene.height}px`, marginLeft: `${-scene.width / 2}px`, transform: `scale(${scale})` }"
+    >
+      <!-- пол и коврик -->
+      <svg :viewBox="`0 0 ${scene.width} ${scene.height}`" class="absolute inset-0 size-full overflow-visible">
+        <ellipse :cx="rug.x" :cy="rug.y" :rx="rug.rx" :ry="rug.ry" fill="#EFF5FE" />
+        <ellipse :cx="rug.x" :cy="rug.y" :rx="rug.rx - rug.dx" :ry="rug.ry - rug.dy" fill="none" stroke="#DCE8FB" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round" />
       </svg>
 
-      <!-- Имена под столом -->
-      <template v-if="names">
-        <span
-          v-for="s in SEATS"
-          :key="s"
-          class="absolute z-10 truncate text-center text-[11px] leading-4"
-          :class="s === speaker ? 'font-semibold text-foreground' : 'text-muted-foreground'"
-          :style="{ left: `${cx(s) - slotW / 2 + 2}px`, width: `${slotW - 4}px`, top: `${tableTop + tableH + 6}px` }"
-        >{{ COUNCIL_SPEAKER_NAME[s] }}</span>
-      </template>
+      <!-- стена магазина: полка, плакат; коробка с игрушками в углу -->
+      <AdminCouncilDecor v-if="wide" thing="shelf" class="absolute left-0 top-0" :style="hung([532, 60, 156])" />
+      <AdminCouncilDecor thing="poster" class="absolute left-0 top-0" :style="hung(scene.poster.at)" />
+      <AdminCouncilDecor thing="toybox" class="absolute left-0 top-0" :style="hung(scene.toybox)" />
 
-      <!-- Пишет сейчас -->
-      <span
-        v-if="writing"
-        class="absolute z-30 flex h-5 items-center gap-[3px] rounded-full bg-background px-1.5 shadow ring-1 ring-black/5 transition-[top] duration-300"
-        :style="{ left: `${cx(writing) + R * 0.22}px`, top: `${rowTop - 24 - (writing === speaker ? rise : 0)}px` }"
-        data-testid="council-seat-typing"
-        :data-speaker="writing"
-      >
-        <i v-for="d in 3" :key="d" class="council-dot size-1.5 rounded-full bg-muted-foreground" :style="{ animationDelay: `${(d - 1) * 0.16}s` }" />
-      </span>
-
-      <!-- Облачко реплики -->
-      <div
-        v-if="bubble"
-        ref="bubbleEl"
-        class="absolute z-40 rounded-2xl bg-background px-3 py-2 shadow-md ring-1 ring-black/5"
-        :style="{ left: `${bubbleLeft}px`, width: `${BW}px`, bottom: `${height - BUBBLE_H + 10}px` }"
-        data-testid="council-bubble"
-        :data-speaker="bubble.speaker"
-        :data-kind="bubble.kind"
-      >
-        <span class="block truncate text-xs font-semibold" :class="bubble.kind === 'conclusion' ? 'text-green-700' : 'text-muted-foreground'" data-testid="council-bubble-name">{{ bubbleName }}</span>
-        <p class="line-clamp-3 text-sm leading-5 text-pretty" data-testid="council-bubble-text">
-          {{ bubble.text }}
-        </p>
-        <span class="absolute -bottom-[6px] size-3 -translate-x-1/2 rotate-45 bg-background shadow-[2px_2px_2px_-1px_rgb(0_0_0/0.08)]" :style="{ left: `${tailLeft}px` }" />
+      <!-- стол и кружки -->
+      <div class="absolute left-0 top-0" :style="table.style">
+        <svg :viewBox="table.view" class="absolute overflow-visible" :style="table.box">
+          <ellipse cx="0" :cy="table.shade.y" :rx="table.shade.rx" :ry="table.shade.ry" fill="#2B4A86" opacity=".1" />
+          <path :d="table.side" fill="#DDB079" />
+          <ellipse cx="0" cy="0" :rx="table.rx" :ry="table.ry" fill="#F6DDB6" />
+          <ellipse cx="0" cy="0" :rx="table.top.rx" :ry="table.top.ry" fill="#FCEBD0" />
+          <path :d="table.shine" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".75" />
+          <g v-for="(m, i) in mugs" :key="i" :transform="m.at">
+            <ellipse cx="2" cy="1.5" rx="16" ry="4" fill="#B98A50" opacity=".3" />
+            <path :d="m.ear" fill="none" stroke="#1F66C7" stroke-width="4" />
+            <path d="M-12 -21 H12 V-5 A6 6 0 0 1 6 1 H-6 A6 6 0 0 1 -12 -5 Z" fill="#2F80ED" />
+            <ellipse cx="0" cy="-21" rx="12" ry="3.6" fill="#1F66C7" />
+            <path transform="translate(-8.4 -17.6) scale(.168)" :d="U" fill="#fff" />
+          </g>
+        </svg>
       </div>
-    </template>
+
+      <!-- место владельца: спинка стула, зритель сидит за ней -->
+      <div class="council-move absolute left-0 top-0 z-[1450]" :style="owner.style" data-testid="council-owner" :data-hot="owner.hot ? '' : undefined">
+        <span class="absolute rounded-lg" :class="[wide ? 'top-[17px] h-[15px]' : 'top-[9px] h-2', owner.hot ? 'bg-[#8DB9F6]' : 'bg-[#DCE8FA]']" :style="px({ left: -owner.w * 0.43, width: owner.w * 0.86 })" />
+        <span
+          v-for="leg in [-1, 1]"
+          :key="leg"
+          class="absolute rounded"
+          :class="[wide ? 'top-5 h-6 w-2' : 'top-2.5 h-[13px] w-[5px]', owner.hot ? 'bg-[#2F80ED]' : 'bg-[#C7DAF6]']"
+          :style="{ left: `${leg * owner.w * 0.32 - (leg > 0 ? (wide ? 8 : 5) : 0)}px` }"
+        />
+        <span
+          class="absolute box-border flex items-center justify-center whitespace-nowrap border-solid font-extrabold text-[#1A5BBB]"
+          :class="[
+            wide ? '-top-7 h-[54px] rounded-[17px] border-[3px] text-[15px]' : '-top-[15px] h-[30px] rounded-[10px] border-2 text-xs',
+            owner.hot ? 'border-[#2F80ED] bg-[#EAF2FE] shadow-[0_0_0_7px_rgba(47,128,237,.18)]' : 'border-[#C7DAF6] bg-white shadow-[0_4px_10px_rgba(28,39,64,.1)]',
+          ]"
+          :style="px({ left: -owner.w / 2, width: owner.w })"
+        >Ваше место</span>
+      </div>
+
+      <!-- подставки цвета команды -->
+      <div v-for="s in stands" :key="s.id" class="absolute left-0 top-0" :style="s.style">
+        <svg viewBox="-60 -16 120 56" class="absolute overflow-visible" :style="s.box">
+          <ellipse cx="0" cy="25" rx="57" ry="13" fill="#2B4A86" opacity=".12" />
+          <path d="M-50 0 L-50 20 A50 14 0 0 0 50 20 L50 0 Z" :fill="s.team.color" />
+          <ellipse cx="0" cy="0" rx="50" ry="14" :fill="s.team.top" />
+        </svg>
+      </div>
+
+      <!-- роботы -->
+      <div
+        v-for="b in bots"
+        :key="b.id"
+        class="council-move absolute left-0 top-0"
+        :style="b.style"
+        data-testid="council-seat"
+        :data-speaker="b.id"
+        :data-mood="b.mood"
+        :data-pose="b.pose"
+        :data-talks="b.talks ? '' : undefined"
+        :data-late="sits(b.id) ? undefined : ''"
+      >
+        <span v-if="b.halo" class="council-in absolute rounded-full bg-[radial-gradient(circle,rgba(255,211,107,.8)_0%,rgba(255,218,128,.42)_46%,rgba(255,224,146,0)_70%)]" :style="b.halo" />
+        <div class="council-move absolute" :style="b.box">
+          <AdminCouncilRobot :role="b.id" :mood="b.mood" :pose="b.pose" :move="b.move" :look="b.look" :blink="!b.talks" :detail="wide ? 'full' : 'mini'" />
+        </div>
+      </div>
+
+      <!-- таблички с именами -->
+      <div v-for="t in tags" :key="t.id" class="council-move absolute left-0 top-0 z-[1500]" :style="t.style">
+        <span
+          class="absolute flex -translate-x-1/2 -translate-y-1/2 items-center whitespace-nowrap rounded-full font-extrabold"
+          :class="[
+            wide ? 'gap-1.5 px-2.5 py-[3px] text-[13px] leading-[18px]' : 'gap-1 px-[7px] py-0.5 text-[11px] leading-[15px]',
+            t.talks ? 'bg-[#1C2740] text-white' : t.late ? 'bg-[#F1F4F8] text-[#5F6B7C]' : 'bg-white',
+            t.late ? 'shadow-[inset_0_0_0_1.5px_#D3DAE6]' : 'shadow-[0_2px_6px_rgba(28,39,64,.16)]',
+          ]"
+        >
+          {{ t.text }}
+          <span v-if="t.writes" class="flex gap-0.5" data-testid="council-seat-typing" :data-speaker="t.id">
+            <i v-for="d in 3" :key="d" class="council-dot size-1 rounded-full bg-current" :style="{ animationDelay: `${(d - 1) * 0.16}s` }" />
+          </span>
+        </span>
+      </div>
+
+      <!-- идеи: сначала стикеры, потом пункты плана -->
+      <div
+        v-for="c in cards"
+        :key="c.id"
+        class="council-move pointer-events-none absolute left-0 top-0"
+        :class="[!c.shown ? 'opacity-0' : c.weak ? 'opacity-50 grayscale-[.75]' : '']"
+        :style="c.style"
+        data-testid="council-idea"
+        :data-shown="c.shown ? '' : undefined"
+        :data-row="c.row ? '' : undefined"
+        :data-weak="c.weak ? '' : undefined"
+        :data-votes="c.votes"
+      >
+        <div
+          class="absolute inset-0 box-border flex items-center"
+          :class="[
+            wide ? 'gap-2.5' : 'gap-2',
+            c.row ? (wide ? 'rounded-xl px-3' : 'rounded-[10px] px-[9px]') : (wide ? 'rounded-[14px] pb-3 pl-4 pr-2.5 pt-1' : 'rounded-[9px] pb-[7px] pl-3 pr-1.5 pt-0.5'),
+            { 'shadow-[0_5px_12px_rgba(118,79,28,.2)]': !c.weak },
+          ]"
+          :style="{ background: c.paper }"
+        >
+          <span v-if="c.row" class="flex shrink-0 items-center justify-center rounded-full bg-[#1A66D2] font-extrabold text-white" :class="wide ? 'size-[26px] text-[15px]' : 'size-5 text-xs'">{{ c.n }}</span>
+          <span
+            class="min-w-0 [overflow-wrap:anywhere]"
+            :class="c.row ? 'truncate font-extrabold leading-tight' : wide ? 'line-clamp-3 font-bold leading-[18.5px]' : 'line-clamp-2 font-bold leading-[14.5px]'"
+            :style="{ fontSize: `${c.row ? scene.plan.font : scene.sticker.font}px` }"
+          >{{ c.text }}</span>
+        </div>
+        <template v-if="!c.row && c.shown">
+          <span class="absolute rounded-full bg-white shadow-[0_2px_6px_rgba(28,39,64,.18)]" :class="wide ? '-left-[13px] -top-[15px] size-9 px-[3.5px] py-[5px]' : '-left-2 -top-[9px] size-[22px] px-0.5 py-[3px]'">
+            <AdminCouncilRobot :role="c.by" head />
+          </span>
+          <span
+            v-if="c.votes"
+            class="absolute flex items-center rounded-full bg-[#1A66D2] font-extrabold text-white shadow-[0_2px_6px_rgba(28,39,64,.2)]"
+            :class="wide ? '-bottom-2.5 -right-[7px] h-6 gap-1 pl-[7px] pr-[9px] text-[13px]' : '-bottom-[7px] -right-[5px] h-[18px] gap-[3px] pl-[5px] pr-1.5 text-[11.5px]'"
+          >
+            <ThumbsUp :class="wide ? 'size-3.5' : 'size-[11px]'" :stroke-width="2.6" />за {{ c.votes }}
+          </span>
+        </template>
+      </div>
+      <span
+        v-if="more"
+        class="council-in absolute left-0 top-0 z-[1110] font-extrabold text-[#8A5A1F]"
+        :class="wide ? 'text-[15px]' : 'text-xs'"
+        :style="moreAt"
+      ><span class="absolute -translate-x-1/2 whitespace-nowrap">и ещё {{ more }}</span></span>
+
+      <div
+        v-if="agreed"
+        class="council-in absolute z-[1200] flex w-[300px] items-center justify-center font-black leading-[1.35] tracking-[-0.01em]"
+        :class="wide ? 'gap-[9px]' : 'gap-1.5'"
+        :style="{ left: `${scene.plan.title[0] - 150}px`, top: `${scene.plan.title[1] - scene.plan.titleFont * 0.75}px`, fontSize: `${scene.plan.titleFont}px` }"
+        data-testid="council-agreed"
+      >
+        <svg :class="wide ? 'size-7' : 'size-5'" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="11" fill="#1E8E4E" />
+          <path d="M7 12.4l3.4 3.4L17 9" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        Договорились
+      </div>
+
+      <!-- облачко того, кто говорит -->
+      <Transition name="council-bubble" mode="out-in">
+        <div v-if="bubble" :key="bubble.id" class="pointer-events-none absolute inset-0 z-[3000] drop-shadow-[0_6px_12px_rgba(28,39,64,.2)]">
+          <svg :viewBox="`0 0 ${scene.width} ${scene.height}`" class="absolute inset-0 size-full overflow-visible">
+            <path :d="bubble.tail" fill="#fff" />
+          </svg>
+          <div
+            class="absolute box-border bg-white text-center font-bold"
+            :class="wide ? 'rounded-2xl py-2.5' : 'rounded-[13px] py-1.5'"
+            :style="{ ...bubble.box, fontSize: `${scene.bubbleFont[0]}px`, lineHeight: `${scene.bubbleFont[1]}px` }"
+            data-testid="council-bubble"
+            :data-speaker="bubble.speaker"
+            :data-kind="bubble.kind"
+          >
+            <span v-if="bubble.name" class="block truncate font-extrabold text-[#5F6B7C]" :class="wide ? 'px-3.5 text-[13px] leading-[18px]' : 'px-2 text-[11px] leading-[15px]'" data-testid="council-bubble-name">{{ bubble.name }}</span>
+            <!-- Поля — у самого текста: многоточие обрезанной строки заходит на них, а не режется -->
+            <p class="text-balance [overflow-wrap:anywhere]" :class="wide ? 'line-clamp-2 px-3.5' : 'line-clamp-3 px-2'" data-testid="council-bubble-text">
+              {{ bubble.text }}
+            </p>
+          </div>
+        </div>
+      </Transition>
+
+      <!-- цвета команд -->
+      <div v-if="wide" class="absolute inset-x-0 top-[705px] z-[1500] flex justify-center gap-5 text-[13px] font-bold leading-[18px] text-[#4E5C74]">
+        <span v-for="t in COUNCIL_TEAM" :key="t.name" class="inline-flex items-center gap-[7px]"><i class="size-[11px] rounded-full" :style="{ background: t.color }" />{{ t.name }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.council-ask {
-  animation: council-flow 0.8s linear infinite;
+/* Робот переходит, карточка едет; прозрачность — быстрее */
+.council-move {
+  transition:
+    transform 1.1s cubic-bezier(0.45, 0.05, 0.25, 1),
+    opacity 0.5s ease,
+    width 0.8s cubic-bezier(0.45, 0.05, 0.25, 1),
+    height 0.8s cubic-bezier(0.45, 0.05, 0.25, 1),
+    left 0.8s cubic-bezier(0.45, 0.05, 0.25, 1),
+    top 0.8s cubic-bezier(0.45, 0.05, 0.25, 1),
+    filter 0.6s ease;
 }
-@keyframes council-flow {
-  to {
-    stroke-dashoffset: -11;
+.council-in,
+.council-bubble-enter-active {
+  animation: council-in 0.4s cubic-bezier(0.3, 1.3, 0.5, 1) both;
+}
+@keyframes council-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
   }
+}
+.council-bubble-leave-active {
+  transition:
+    transform 0.3s ease,
+    opacity 0.3s ease;
+}
+.council-bubble-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 .council-dot {
   animation: council-dot 0.9s ease-in-out infinite;
@@ -305,7 +487,12 @@ watch(() => bubble.value?.key, async (key, before) => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .council-ask,
+  .council-move,
+  .council-bubble-leave-active {
+    transition: none;
+  }
+  .council-in,
+  .council-bubble-enter-active,
   .council-dot {
     animation: none;
   }

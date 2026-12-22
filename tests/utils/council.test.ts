@@ -78,13 +78,13 @@ describe('councilReports — доклады из цифр', () => {
 
 describe('совет, шаг 2: чья реплика', () => {
   const base = { round: 0, turns: 0, queue: [], concluding: false, costUsd: 0 }
-  it('начинает Ведущий', () => {
+  it('начинает Главный', () => {
     expect(nextCouncilTurn(base)).toEqual({ kind: 'open' })
   })
   it('вопросы — по очереди агентам', () => {
     expect(nextCouncilTurn({ ...base, round: 1, turns: 1, queue: [{ to: 'seller', question: 'Что в корзинах?' }] })).toEqual({ kind: 'answer', to: 'seller', question: 'Что в корзинах?' })
   })
-  it('ответы кончились — Ведущий между кругами, после третьего — итог', () => {
+  it('ответы кончились — Главный между кругами, после третьего — итог', () => {
     expect(nextCouncilTurn({ ...base, round: 1, turns: 4 })).toEqual({ kind: 'review' })
     expect(nextCouncilTurn({ ...base, round: 3, turns: 10 })).toEqual({ kind: 'conclude', forced: false })
   })
@@ -95,7 +95,7 @@ describe('совет, шаг 2: чья реплика', () => {
   })
 })
 
-describe('совет, шаг 2: вопросы Ведущего', () => {
+describe('совет, шаг 2: вопросы Главного', () => {
   const s = { round: 0, turns: 0, queue: [], concluding: false, costUsd: 0 }
   it('чужие адресаты и дубли отбрасываются, не больше трёх', () => {
     const r = afterHostTalk(s, [
@@ -108,15 +108,15 @@ describe('совет, шаг 2: вопросы Ведущего', () => {
       { to: 'reader', question: 'c' },
     ])
     expect(r.round).toBe(1)
-    expect(r.queue.map(q => q.to)).toEqual(['seller', 'main', 'counter'])
+    expect(r.queue.map(q => q.to)).toEqual(['seller', 'counter', 'reader'])
     expect(r.concluding).toBe(false)
   })
   it('спрашивать нечего или круги кончились — к итогу', () => {
     expect(afterHostTalk(s, [])).toEqual({ round: 0, queue: [], concluding: true })
-    expect(afterHostTalk({ ...s, round: COUNCIL_MAX_ROUNDS, turns: 8 }, [{ to: 'main', question: 'a' }]).concluding).toBe(true)
+    expect(afterHostTalk({ ...s, round: COUNCIL_MAX_ROUNDS, turns: 8 }, [{ to: 'counter', question: 'a' }]).concluding).toBe(true)
   })
   it('вопросов не больше, чем осталось реплик до итога', () => {
-    const r = afterHostTalk({ ...s, round: 2, turns: COUNCIL_MAX_TURNS - 4 }, [{ to: 'main', question: 'a' }, { to: 'counter', question: 'b' }, { to: 'reader', question: 'c' }])
+    const r = afterHostTalk({ ...s, round: 2, turns: COUNCIL_MAX_TURNS - 4 }, [{ to: 'seller', question: 'a' }, { to: 'counter', question: 'b' }, { to: 'reader', question: 'c' }])
     expect(r.queue).toHaveLength(2)
   })
 })
@@ -189,9 +189,16 @@ describe('councilScenePlan — порядок реплик за столом', (
   it('неотвеченный вопрос — последним и только тому, кто пишет', () => {
     const msgs = [m(2, 'host', 'note'), m(3, 'host', 'question', 'counter'), m(4, 'host', 'question', 'seller'), m(5, 'counter', 'answer')]
     expect(ids(councilScenePlan(msgs, 'seller'))).toEqual([2, 3, 5, 4])
-    // Совет на паузе у Ведущего — висящих вопросов не показываем
+    // Очередь Главного — висящих вопросов не показываем
     expect(ids(councilScenePlan(msgs, 'host'))).toEqual([2, 3, 5])
-    expect(ids(councilScenePlan(msgs, null))).toEqual([2, 3, 5])
+  })
+
+  it('вопрос, на который уже не ответят, из стенограммы не пропадает', () => {
+    const asked = [m(2, 'host', 'note'), m(3, 'host', 'question', 'counter'), m(4, 'host', 'question', 'seller'), m(5, 'counter', 'answer')]
+    // Итог по лимиту: сначала неотвеченный вопрос, потом итог
+    expect(ids(councilScenePlan([...asked, m(6, 'host', 'conclusion')], null))).toEqual([2, 3, 5, 4, 6])
+    // Кончился бюджет: итога нет, вопрос — последним
+    expect(ids(councilScenePlan(asked, null))).toEqual([2, 3, 5, 4])
   })
 
   it('второй вопрос тому же агенту в следующем круге — к своему ответу', () => {
