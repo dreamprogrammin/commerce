@@ -1,5 +1,5 @@
 /**
- * Страж «Совета», шаги 1–2 (18.12.2026): доклады, протокол, Ведущий и выводы.
+ * Страж «Совета», шаги 1–2 (18.12.2026): доклады, протокол, разговор и выводы.
  * Владелец: «штаб, где они собираются каждый день и делятся данными… я
  * должен видеть, как они совещаются». Здесь — кнопка «Собрать совет»,
  * семь докладов фактами из базы, повторный сбор в тот же день, вчерашний
@@ -8,10 +8,13 @@
  * вкладка не шлёт вторую реплику, итог только на фактах, выводы в «Умном
  * закупе» с «Сделано» / «Не то», отклонённое — в памяти следующего совета,
  * бюджет совета на месяц.
- * Шаг 3 (21.12.2026) — стол с роботами: до начала дремлют, Ведущий зовёт;
- * говорящий привстаёт с облачком, вопрос — пунктир к тому, кого спросили,
- * три точки у того, кто пишет; итог — радуются, перенесён — грустят;
- * облачко не вылезает за экран на 390.
+ * Сцена (22.12.2026, вместо стола шага 3) — семеро за круглым столом, ведёт
+ * Главный. Роботы садятся по одному; говорит один, вопрос — «Главный →
+ * Продавец», три точки у того, кто пишет; стенограмма идёт за сценой, итог
+ * раньше сцены не показываем. Дальше идеи стикерами с «за», «Договорились»,
+ * Главный говорит владельцу: справа карточкой, на телефоне нижним листом —
+ * один раз. Закрыт — все радуются, перенесён — задумались. Гуляющих роботов
+ * и кнопки «Спрятать роботов» на этой странице нет.
  * Шаг 4 (21.12.2026) — пока совет идёт, участники уходят со своих мест на
  * «Прокачать ИИ» и «Умном закупе» (стул с табличкой «На совете»), гуляющие —
  * в пункт меню «Совет»; брошенный дольше 5 минут — все возвращаются.
@@ -46,7 +49,7 @@ const FAIL_TEXT = `Проба совета: на счёте DataForSEO не хв
 
 const AI_KEY = `sk-ant-api03-PROBEcouncil${'x'.repeat(24)}Q7zX`
 
-// ---------- заглушка модели: Ведущий и агенты ----------
+// ---------- заглушка модели: Главный ведёт, агенты отвечают ----------
 
 const SEAT_BY_NAME = { 'Главный': 'main', 'Счётчик спроса': 'counter', 'Проверяющий': 'checker', 'Читатель': 'reader', 'Оценщик': 'assessor', 'Описатель': 'describer', 'Продавец': 'seller' }
 const ai = { calls: [], hold: null, failAssessor: 0 }
@@ -67,7 +70,7 @@ function whoAsks(system) {
   return SEAT_BY_NAME[name] ?? 'unknown'
 }
 const REPLY = {
-  open: { say: 'Начнём с корзин и сбоя Оценщика.', questions: [{ to: 'seller', question: 'Что лежит в брошенных корзинах?' }, { to: 'assessor', question: 'Почему сбой?' }, { to: 'host', question: 'сам себе' }] },
+  open: { say: 'Начнём с корзин и сбоя Оценщика.', questions: [{ to: 'seller', question: 'Что лежит в брошенных корзинах?' }, { to: 'assessor', question: 'Почему сбой?' }, { to: 'host', question: 'сам себе' }, { to: 'main', question: 'сам себе' }] },
   review: { say: 'Картина ясна, подводим итог.', questions: [] },
   seller: { say: 'В корзинах лежит конструктор, 4 штуки.', refs: [{ label: 'Брошенных корзин' }, { label: 'Выдумка продавца' }] },
   assessor: { say: 'На счёте DataForSEO не хватает денег.', refs: [{ label: 'Сбои' }] },
@@ -139,26 +142,33 @@ function psql(sql, vars = {}) {
   return execFileSync('docker', args, { input: sql, encoding: 'utf8' }).trim()
 }
 const sp = t => (t ?? '').replace(/\s+/g, ' ').trim()
-const SEAT_ORDER = 'host,main,counter,checker,reader,assessor,describer,seller'
-/** Стол: места по порядку, настроения, кто привстал, облачко и его рамка относительно сцены и окна */
+const SEAT_ORDER = 'main,counter,checker,reader,assessor,describer,seller'
+/** Сцена: кадр, места, настроения, кто говорит, облачко и его рамка относительно сцены и окна, стикеры, пилюля */
 function tableState(page) {
   return page.evaluate(() => {
     const scene = document.querySelector('[data-testid=council-table]')
     if (!scene)
       return null
     const seats = [...scene.querySelectorAll('[data-testid=council-seat]')]
+    const who = mark => seats.filter(e => e.hasAttribute(mark)).map(e => e.dataset.speaker)
+    const text = (id, root = document) => root.querySelector(`[data-testid=${id}]`)?.textContent.replace(/\s+/g, ' ').trim() ?? null
     const b = scene.querySelector('[data-testid=council-bubble]')
     const sr = scene.getBoundingClientRect()
     const br = b?.getBoundingClientRect()
     return {
-      status: scene.dataset.status,
+      phase: scene.dataset.phase,
       order: seats.map(e => e.dataset.speaker).join(),
       moods: Object.fromEntries(seats.map(e => [e.dataset.speaker, e.dataset.mood])),
-      risen: seats.filter(e => e.hasAttribute('data-risen')).map(e => e.dataset.speaker),
-      riseY: Object.fromEntries(seats.map(e => [e.dataset.speaker, Math.round(e.getBoundingClientRect().top - sr.top)])),
-      bubble: b ? { speaker: b.dataset.speaker, kind: b.dataset.kind, name: b.querySelector('[data-testid=council-bubble-name]')?.textContent?.trim(), text: b.querySelector('[data-testid=council-bubble-text]')?.textContent?.trim(), left: br.left, right: br.right, inScene: br.left >= sr.left - 0.5 && br.right <= sr.right + 0.5, inView: br.left >= -0.5 && br.right <= window.innerWidth + 0.5 } : null,
-      ask: scene.querySelector('[data-testid=council-ask]')?.dataset.to ?? null,
+      talks: who('data-talks'),
+      late: who('data-late'),
+      bubble: b ? { speaker: b.dataset.speaker, kind: b.dataset.kind, name: text('council-bubble-name', b), text: text('council-bubble-text', b), inScene: br.left >= sr.left - 0.5 && br.right <= sr.right + 0.5 && br.top >= sr.top - 0.5, inView: br.left >= -0.5 && br.right <= window.innerWidth + 0.5 } : null,
       typing: scene.querySelector('[data-testid=council-seat-typing]')?.dataset.speaker ?? null,
+      ideas: [...scene.querySelectorAll('[data-testid=council-idea][data-shown]')].map(e => ({ text: e.textContent.replace(/\s+/g, ' ').trim(), votes: Number(e.dataset.votes), row: e.hasAttribute('data-row'), weak: e.hasAttribute('data-weak') })),
+      agreed: !!scene.querySelector('[data-testid=council-agreed]'),
+      pill: text('council-pill'),
+      line: text('council-strip-line'),
+      lines: [...document.querySelectorAll('[data-testid=council-line]')].map(e => `${e.dataset.speaker}:${e.dataset.kind}`).join(),
+      verdict: !!document.querySelector('[data-testid=council-conclusions]'),
       pageWidth: document.documentElement.scrollWidth,
     }
   })
@@ -292,7 +302,7 @@ COMMIT;
   const browser = await chromium.launch()
   try {
     const open = async (viewport, path = '/admin/council', o = {}) => {
-      const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 })
+      const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: viewport.width < 500, reducedMotion: o.calm ? 'reduce' : 'no-preference' })
       await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
       // Роботы админки работы не делают: страж только смотрит
       if (o.teams) {
@@ -334,7 +344,7 @@ COMMIT;
     const speakers = await p.locator('[data-testid=council-report]').evaluateAll(els => els.map(e => e.dataset.speaker))
     check(speakers.join() === 'main,counter,checker,reader,assessor,describer,seller', `семь докладов по порядку: ${speakers.join(', ')}`)
     check(await p.locator('[data-testid=council-head]').getAttribute('data-status') === 'gathered' && sp(await p.locator('[data-testid=council-status]').textContent()) === 'Собрался, ждёт вас', 'совет — «Собрался, ждёт вас»')
-    check(await p.locator('[data-testid=council-next]').count() === 1, 'подсказка: обсуждение — следующим шагом')
+    check(await p.locator('[data-testid=council-next]').count() === 1 && await p.locator('[data-testid=council-start]').isEnabled(), 'справа от стола — «Начать совет»')
     const gatherBtn = p.locator('[data-testid=council-gather]')
     check(await gatherBtn.isDisabled() && sp(await gatherBtn.textContent()) === 'Совет уже собран', 'кнопка — «Совет уже собран», нажать нельзя')
 
@@ -383,6 +393,7 @@ COMMIT;
     await p.locator('[data-testid=council-meeting][data-status=cancelled]').click()
     await p.locator('[data-testid=council-head][data-status=cancelled]').waitFor({ timeout: 15000 })
     check(/вас не было/.test(sp(await p.locator('[data-testid=council-summary]').textContent())) && await p.locator('[data-testid=council-report]').count() === 7, 'старый протокол открывается: причина и его доклады')
+    check(await p.locator('[data-testid=council-table]').count() === 0 && await p.locator('[data-testid=council-latest]').count() === 1, 'не состоялся — сцены нет, есть «К последнему совету»')
     await desk.ctx.close()
 
     // 4) 390: без прокрутки вбок, доклады в один столбец
@@ -393,13 +404,13 @@ COMMIT;
       inside: [...document.querySelectorAll('[data-testid=council-fact]')].every(f => f.getBoundingClientRect().right <= window.innerWidth + 0.5),
     }))
     check(fit.page <= 390 && fit.inside, `390: без прокрутки вбок, факты внутри экрана (${JSON.stringify(fit)})`)
-    const phoneTable = await waitTable(phone.page, st => !!st.bubble)
+    const phoneTable = await waitTable(phone.page, st => st.phase === 'gather' && !st.late.length)
     await shotTable(phone.page, 'table-gathered-390')
-    check(phoneTable?.order === SEAT_ORDER && phoneTable.bubble?.inView && phoneTable.bubble.inScene && phoneTable.pageWidth <= 390, `390: за столом все восемь, облачко внутри экрана (${JSON.stringify(phoneTable && { order: phoneTable.order, bubble: phoneTable.bubble, page: phoneTable.pageWidth })})`)
+    check(phoneTable?.order === SEAT_ORDER && !phoneTable.late.length && phoneTable.pageWidth <= 390 && /^Совет собирается · \d\d:\d\d$/.test(phoneTable.pill) && phoneTable.line === 'Все за столом', `390: семеро сели за стол, вбок не прокручивается (${JSON.stringify(phoneTable && { order: phoneTable.order, pill: phoneTable.pill, line: phoneTable.line, page: phoneTable.pageWidth })})`)
     if (SHOTS)
       await phone.page.screenshot({ path: `${SHOTS}/council-390.png`, fullPage: true })
 
-    // 5) шаг 2: Ведущий. Совет сегодняшний, собран, ждёт владельца
+    // 5) шаг 2: разговор. Совет сегодняшний, собран, ждёт владельца
     const todayId = second.json.id
     check(await (async () => (await api(phone.token, '/api/admin/council/start', 'POST')).status)() === 400, 'старт без номера — 400')
     ai.failAssessor = 2 // SDK повторяет один раз: обе попытки падают
@@ -408,60 +419,87 @@ COMMIT;
     const t = talkPage.page
     await t.locator('[data-testid=council-start]').waitFor({ timeout: 30000 })
     check(ai.calls.length === 0, 'пока владелец не нажал «Начать совет», модель не зовётся')
-    const before = await waitTable(t, st => !!st.bubble)
-    const sleepers = Object.entries(before?.moods ?? {}).filter(([s, m]) => s !== 'host' && m === 'sleep').length
-    check(before?.status === 'gathered' && before.order === SEAT_ORDER && before.moods.host === 'wait' && sleepers === 7, `стол до начала: Ведущий во главе ждёт, семь агентов дремлют (${JSON.stringify(before?.moods)})`)
-    check(before?.bubble?.speaker === 'host' && /нажмёте «Начать совет»/.test(before.bubble.text) && !before.risen.length && !before.typing, `Ведущий зовёт начать: «${before?.bubble?.text}»`)
+    const entering = await waitTable(t, st => st.phase === 'gather' && st.late.length > 0 && st.late.length < 6)
+    check(entering && !entering.late.includes('main') && /^За столом \d из 7$/.test(entering.line), `роботы садятся по одному, Главный уже за столом: ${entering?.line}, ещё идут ${entering?.late.join(', ')}`)
+    const before = await waitTable(t, st => st.phase === 'gather' && !st.late.length)
+    check(before?.order === SEAT_ORDER && !before.bubble && !before.talks.length && !before.typing && before.line === 'Все за столом', `до начала: все семеро за столом и молчат (${JSON.stringify(before?.moods)})`)
+    check(await t.locator('[data-testid=robots-bot]').count() === 0 && await t.locator('[data-testid=admin-robots-toggle]').count() === 0, 'на «Совете» нет гуляющих роботов и кнопки, которая их прячет')
     await shotTable(t, 'table-gathered-1366')
     await t.locator('[data-testid=council-start]').click()
-    const first = await waitTable(t, st => st.status === 'running' && st.bubble?.kind === 'note')
-    check(first?.bubble?.speaker === 'host' && first.bubble.text === 'Начнём с корзин и сбоя Оценщика.' && first.risen.join() === 'host' && first.moods.host === 'talk', `первым — слово Ведущего, он привстал (${JSON.stringify(first?.bubble)})`)
-    check(first && first.moods.seller === 'listen' && first.moods.main === 'listen', 'остальные слушают Ведущего')
+    const first = await waitTable(t, st => st.phase === 'talk' && st.bubble?.kind === 'note')
+    check(first?.bubble?.speaker === 'host' && first.bubble.text === 'Начнём с корзин и сбоя Оценщика.' && first.talks.join() === 'main' && first.moods.main === 'talk', `первым — слово Главного (${JSON.stringify(first?.bubble)})`)
+    check(first && Object.entries(first.moods).every(([id, m]) => id === 'main' || m === 'calm') && /^Совет идёт · \d\d:\d\d$/.test(first.pill) && first.line === 'Начнём с корзин и сбоя Оценщика.', `остальные слушают; наверху — о чём говорят: «${first?.pill}», «${first?.line}»`)
+    check(first?.lines === 'host:note', `стенограмма идёт за сценой: пока одно слово (${first?.lines})`)
     await t.locator('[data-testid=council-typing][data-speaker=seller]').waitFor({ timeout: 30000 })
     for (let i = 0; i < 100 && !hold.seen; i++)
       await new Promise(r => setTimeout(r, 100))
-    check(hold.seen, 'Ведущий открыл, Продавец пишет ответ — «Продавец пишет…»')
-    const asked = await waitTable(t, st => st.ask === 'seller' && st.typing === 'seller', 15000)
-    check(asked?.bubble?.name === 'Ведущий → Продавец' && asked.bubble.text === 'Что лежит в брошенных корзинах?' && asked.ask === 'seller', `вопрос — облачко «Ведущий → Продавец» и пунктир к Продавцу (${JSON.stringify(asked?.bubble)})`)
-    check(asked?.typing === 'seller' && asked.risen.join() === 'host' && asked.riseY.host < asked.riseY.main - 5, `Продавец пишет — три точки у него; Ведущий привстал (${JSON.stringify(asked?.riseY)})`)
-    check(asked?.bubble?.inScene, 'облачко не выходит за стол')
+    check(hold.seen, 'Главный открыл, Продавец пишет ответ — «Продавец пишет…»')
+    const asked = await waitTable(t, st => st.bubble?.kind === 'question' && st.typing === 'seller', 15000)
+    check(asked?.bubble?.name === 'Главный → Продавец' && asked.bubble.text === 'Что лежит в брошенных корзинах?', `вопрос — облачко «Главный → Продавец» (${JSON.stringify(asked?.bubble)})`)
+    check(asked?.typing === 'seller' && asked.talks.join() === 'main' && asked.lines === 'host:note,host:question', `Продавец пишет — три точки у него, говорит Главный (${asked?.lines})`)
+    check(asked?.bubble?.inScene, 'облачко не выходит за сцену')
     await shotTable(t, 'table-asked-1366')
-    const walking = await waitFor(() => awayState(t), st => ['main', 'counter', 'checker'].every(id => st.walkers[id] === 'council:inside'), 20000)
-    check(['main', 'counter', 'checker'].every(id => walking?.walkers[id] === 'council:inside') && !/council/.test(`${walking?.walkers.cleaner}${walking?.walkers.writer}`), `на совете гуляющие участники зашли в пункт «Совет», Чистильщик и Писатель — нет (${JSON.stringify(walking?.walkers)})`)
-    const opened = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
-    check(opened.join() === 'host:note,host:question,host:question', `Ведущий: слово и два вопроса, вопрос самому себе отброшен (${opened.join(', ')})`)
+    const questions = psql(`SELECT string_agg(addressee, ',' ORDER BY id) FROM public.ai_council_messages WHERE meeting_id = ${todayId} AND kind = 'question';`)
+    check(questions === 'seller,assessor', `Главный: два вопроса, вопросы самому себе отброшены (${questions})`)
     // Вторая вкладка не шлёт вторую реплику, пока пишется первая
     const busy = await fetch(`${BASE}/api/admin/council/step`, { method: 'POST', headers: { 'Authorization': `Bearer ${talkPage.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: todayId }) }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }))
     check(busy.status === 409 && busy.json?.message === 'busy', `вторая вкладка — 409 «busy» (${busy.status})`)
+    // Ушли на другую страницу админки (она держит «Совет» в памяти), пока Продавец пишет:
+    // он договорит, а следующую реплику никто не просит. Вернулись — совет идёт дальше
+    const menu = href => t.locator(`nav[aria-label="Разделы админки"] a[href="${href}"]`).first()
+    await menu('/admin/brands').click()
+    await t.waitForURL('**/admin/brands')
     hold.release()
+    const turnsNow = async () => psql(`SELECT turns || '|' || (lock_until IS NULL) FROM public.ai_council_meetings WHERE id = ${todayId};`)
+    await waitFor(turnsNow, v => v === '2|true')
+    await new Promise(r => setTimeout(r, 4000))
+    check(await turnsNow() === '2|true' && !ai.calls.some(c => c.who === 'assessor'), `ушли на другую страницу — совет на паузе: Продавец договорил, Оценщика не спросили (${await turnsNow()})`)
+    await menu('/admin/council').click()
+    await t.locator('[data-testid=council-table]').waitFor({ timeout: 15000 })
     // Оценщик: модель падает — пауза с причиной и «Продолжить»
     await t.locator('[data-testid=council-paused]').waitFor({ timeout: 60000 })
     const pausedText = sp(await t.locator('[data-testid=council-paused]').textContent())
     check(/Модель не ответила/.test(pausedText) && !pausedText.includes('secret-ish') && !pausedText.includes('sk-ant'), `сбой модели — пауза с понятной причиной, без текста провайдера: «${pausedText}»`)
+    const stopped = await tableState(t)
+    check(stopped?.pill?.startsWith('Совет на паузе · ') && !stopped.typing, `пилюля — «${stopped?.pill}»`)
     const sellerCall = ai.calls.find(c => c.who === 'seller')
     check(sellerCall && sellerCall.user.includes('[seller]') && !sellerCall.user.includes('[assessor]') && !sellerCall.user.includes('[main]'), 'агент получает только свой доклад')
-    check(sellerCall?.user.includes('Что лежит в брошенных корзинах?'), 'агент получает вопрос Ведущего')
+    check(sellerCall?.user.includes('Что лежит в брошенных корзинах?'), 'агент получает вопрос Главного')
     check(ai.calls.every(c => c.effort === 'low'), 'реплики — на низком уровне рассуждений (дешевле)')
     const midTurns = psql(`SELECT turns FROM public.ai_council_meetings WHERE id = ${todayId};`)
     check(midTurns === '2', `реплик до сбоя — 2 (${midTurns}), неудачная не засчитана`)
     await t.locator('[data-testid=council-resume]').click()
-    await t.locator('[data-testid=council-conclusions]').waitFor({ timeout: 60000 })
-    await t.locator('[data-testid=council-head][data-status=done]').waitFor({ timeout: 15000 })
-    // Облачка идут очередью: ответ Продавца, вопрос Оценщику, ответ, слово, итог
+    // Сервер договорил, а сцена ещё играет: облачка идут очередью, итог вперёд не выдаём
     const seen = new Set()
-    const happy = await waitTable(t, (st) => {
+    const phases = []
+    let early = false
+    let ideas = null
+    let plan = null
+    const asks = await waitTable(t, (st) => {
       if (st.bubble)
         seen.add(`${st.bubble.speaker}:${st.bubble.kind}`)
-      return Object.values(st.moods).every(m => m === 'happy')
-    }, 60000)
-    check(happy?.bubble?.kind === 'conclusion' && happy.bubble.name === 'Ведущий · итог' && !happy.typing && !happy.ask, `итог за столом — облачко «Ведущий · итог», точек и пунктира нет (${JSON.stringify(happy?.bubble)})`)
-    check(Object.values(happy?.moods ?? {}).every(m => m === 'happy'), 'совет состоялся — все радуются')
-    await shotTable(t, 'table-done-1366')
-    check(['seller:answer', 'host:question', 'assessor:answer', 'host:conclusion'].every(k => seen.has(k)), `облачки по очереди, ни одно не проскочило: ${[...seen].join(', ')}`)
-    const lines = await t.locator('[data-testid=council-line]').evaluateAll(els => els.map(e => `${e.dataset.speaker}:${e.dataset.kind}`))
-    check(lines.join() === 'host:note,host:question,host:question,seller:answer,assessor:answer,host:note,host:conclusion', `весь разговор по порядку: ${lines.join(', ')}`)
-    const sellerRefs = await t.locator('[data-testid=council-line][data-speaker=seller] .rounded-full').allInnerTexts()
-    check(sellerRefs.map(sp).join() === 'Брошенных корзин', `ссылка агента — только на настоящий факт (${sellerRefs.join(', ')})`)
+      if (phases.at(-1) !== st.phase)
+        phases.push(st.phase)
+      early ||= st.phase !== 'ask' && st.verdict
+      if (st.phase === 'ideas' && st.ideas.length === 2)
+        ideas = st
+      if (st.phase === 'agree' && st.agreed)
+        plan = st
+      return st.phase === 'ask'
+    }, 90000)
+    check(phases.join() === 'talk,ideas,agree,ask' && !early, `кадры по порядку, итог — только в конце: ${phases.join(' → ')}`)
+    check(['seller:answer', 'host:question', 'assessor:answer', 'host:note'].every(k => seen.has(k)), `облачки по очереди, ни одно не проскочило: ${[...seen].join(', ')}`)
+    check(ideas?.ideas[0].votes === 1 && !ideas.ideas[0].weak && ideas.ideas[1].votes === 0 && ideas.ideas[1].weak && ideas.moods.seller === 'happy' && ideas.moods.reader === 'calm' && ideas.line === 'Предлагаем идеи и голосуем', `идеи: «за» — тот, чей факт, перенесённая бледнеет (${JSON.stringify(ideas?.ideas)})`)
+    check(plan?.ideas.length === 1 && plan.ideas[0].row && plan.ideas[0].text.startsWith('1') && plan.talks.join() === 'main' && plan.line === 'Договорились: 1 дело на сегодня', `вывод: «Договорились», на столе — план (${JSON.stringify(plan?.ideas)}, «${plan?.line}»)`)
+    check(/^Совет ждёт вас · \d\d:\d\d$/.test(asks?.pill) && asks.line === 'Нужно ваше решение: 1 дело на сегодня' && asks.talks.join() === 'main' && !asks.bubble && !asks.typing, `Главный говорит владельцу: «${asks?.pill}», «${asks?.line}»`)
+    check(sp(await t.locator('[data-testid=council-ask-item]').textContent()) === '1Проба: напомнить покупателям о брошенных корзинах' && sp(await t.locator('[data-testid=council-ask-owner]').textContent()).includes('Пополнить счёт DataForSEO?'), 'в карточке — дело целиком и вопрос владельцу')
+    check(await t.locator('[data-testid=council-to-purchasing]').count() === 1, 'главная кнопка одна — «Отметить в «Умном закупе»»')
+    await t.locator('[data-testid=council-conclusions]').waitFor({ timeout: 15000 })
+    await t.locator('[data-testid=council-head][data-status=done]').waitFor({ timeout: 15000 })
+    await shotTable(t, 'table-ask-1366')
+    check(asks?.lines === 'host:note,host:question,seller:answer,host:question,assessor:answer,host:note,host:conclusion', `весь разговор по порядку, вопрос — перед ответом: ${asks?.lines}`)
+    const sellerRefs = sp(await t.locator('[data-testid=council-line][data-speaker=seller] [data-testid=council-line-refs]').textContent())
+    check(sellerRefs === 'Брошенных корзин', `ссылка агента — только на настоящий факт (${sellerRefs})`)
     const groups = await t.locator('[data-testid=council-conclusion-group]').evaluateAll(els => els.map(e => `${e.dataset.kind}:${e.querySelectorAll('[data-testid=council-conclusion]').length}`))
     check(groups.join() === 'action:1,owner:1,postponed:1', `итог: действие, вопрос вам, перенесённое; выдуманный вывод отброшен (${groups.join(', ')})`)
     check(sp(await t.locator('[data-testid=council-summary]').textContent()) === 'Выводов: 1, перенесено тем: 1, вам решить: 1.', 'строка итога в шапке')
@@ -473,6 +511,31 @@ COMMIT;
       await t.screenshot({ path: `${SHOTS}/council-talk-1366.png`, fullPage: true })
     const again2 = await api(talkPage.token, '/api/admin/council/start', 'POST')
     check(again2.status === 400 || again2.status === 409, 'закрытый совет не начать заново')
+
+    // 5б) телефон: законченный совет сразу на последнем кадре, Главный — нижним листом один раз
+    const sheet = phone.page.locator('[data-slot=drawer-content]')
+    await phone.page.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    const jumped = await waitTable(phone.page, () => true)
+    check(jumped?.phase === 'ask', `открыли законченный — прошлое не проигрывается (${jumped?.phase})`)
+    await sheet.waitFor({ timeout: 15000 })
+    await new Promise(r => setTimeout(r, 1200))
+    const up = await sheet.evaluate((e) => {
+      const r = e.getBoundingClientRect()
+      // Первый svg листа — крестик «Закрыть»; Главный — в блоке без озвучки
+      const bot = e.querySelector('[aria-hidden=true] svg').getBoundingClientRect()
+      const link = e.querySelector('[data-testid=council-to-purchasing]').getBoundingClientRect()
+      return { bottom: Math.round(innerHeight - r.bottom), width: r.width, botAbove: bot.bottom <= r.top + 14 && bot.top >= 0, link: link.bottom <= innerHeight && link.height >= 46, items: e.querySelectorAll('[data-testid=council-ask-item]').length }
+    })
+    check(up.bottom === 0 && up.width <= 390 && up.botAbove && up.link && up.items === 1, `390: лист снизу, Главный стоит на его крае, кнопка в экране (${JSON.stringify(up)})`)
+    if (SHOTS)
+      await phone.page.screenshot({ path: `${SHOTS}/sheet-390.png` })
+    await phone.page.touchscreen.tap(195, 60)
+    await sheet.waitFor({ state: 'detached', timeout: 15000 })
+    check(await phone.page.locator('[data-testid=council-ask]').count() === 1, 'тап мимо закрывает лист, карточка остаётся под сценой')
+    await phone.page.reload({ waitUntil: 'load' })
+    await waitTable(phone.page, st => st.phase === 'ask')
+    await new Promise(r => setTimeout(r, 1500))
+    check(await sheet.count() === 0, 'второй раз лист сам не открывается')
 
     // 6) «Умный закуп» → «Что сделать сейчас»: действие и вопрос владельцу, перенесённое — нет
     await t.locator('[data-testid=council-to-purchasing]').click()
@@ -489,6 +552,10 @@ COMMIT;
     const decided = psql(`SELECT string_agg(kind || ':' || status || ':' || (decided_by = :'a')::text, ',' ORDER BY kind) FROM public.ai_council_conclusions WHERE status <> 'open';`, { a: adminId })
     check(decided === 'action:rejected:true,owner:done:true', `ответы владельца в базе: ${decided}`)
     check((await api(talkPage.token, '/api/admin/council/conclusions/999999999', 'POST')).status === 400, 'ответ без «Сделано»/«Не то» — 400')
+    await t.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    const shut = await waitTable(t, st => st.phase === 'closed')
+    check(shut?.phase === 'closed' && Object.values(shut.moods).every(m => m === 'happy') && shut.pill.startsWith('Совет закрыт · ') && shut.line === 'Сегодня ничего не меняем', `всё решено — «${shut?.pill}», «${shut?.line}», за столом рады`)
+    await shotTable(t, 'table-closed-1366')
     await talkPage.ctx.close()
 
     // 7) бюджет совета на месяц кончился — не начать
@@ -509,7 +576,7 @@ COMMIT;
     held.release()
     check(await stepping === 200, 'реплика без страницы — тем же шагом')
     const memo = ai.calls.slice(callsBefore).find(c => c.who === 'open')?.user ?? ''
-    check(memo.includes('не повторять:\n- Проба: напомнить покупателям о брошенных корзинах') && memo.includes('Владелец сделал:\n- Проба: пополнить DataForSEO') && memo.includes('второй раз — владельцу):\n- Проба: сезон'), 'Ведущий видит ответы владельца и перенесённое')
+    check(memo.includes('не повторять:\n- Проба: напомнить покупателям о брошенных корзинах') && memo.includes('Владелец сделал:\n- Проба: пополнить DataForSEO') && memo.includes('второй раз — владельцу):\n- Проба: сезон'), 'Главный видит ответы владельца и перенесённое')
     const paused = psql(`SELECT status || ':' || turns FROM public.ai_council_meetings WHERE id = ${third.json.id};`)
     await new Promise(r => setTimeout(r, 2000))
     check(psql(`SELECT status || ':' || turns FROM public.ai_council_meetings WHERE id = ${third.json.id};`) === paused && paused === 'running:1', `страницы нет — реплик никто не просит, совет стоит (${paused})`)
@@ -519,9 +586,9 @@ COMMIT;
     const stale = psql(`SELECT status FROM public.ai_council_meetings WHERE id = ${third.json.id};`)
     check(fourth.json?.created === true && stale === 'postponed', `вчерашний недоговорённый — «перенесён», собран новый (${stale})`)
     await phone.page.goto(`${BASE}/admin/council?id=${third.json.id}`)
-    const sad = await waitTable(phone.page, st => st.status === 'postponed' && Object.values(st.moods).every(m => m === 'sad'))
-    check(sad?.status === 'postponed' && Object.values(sad.moods).every(m => m === 'sad'), `совет перенесён — за столом грустят (${JSON.stringify(sad?.moods)})`)
-    await shotTable(phone.page, 'table-sad-390')
+    const sad = await waitTable(phone.page, st => st.phase === 'postponed')
+    check(sad?.phase === 'postponed' && Object.values(sad.moods).every(m => m === 'think') && sad.pill.startsWith('Совет перенесён · '), `совет перенесён — за столом задумались (${sad?.pill}, «${sad?.line}»)`)
+    await shotTable(phone.page, 'table-postponed-390')
     await phone.ctx.close()
 
     // 8б) шаг 4: пока совет идёт — места участников пустые, табличка «На совете»
@@ -564,6 +631,13 @@ COMMIT;
     }
     psql(`UPDATE public.ai_council_meetings SET status = 'gathered', started_at = NULL, last_turn_at = NULL WHERE id = ${fourth.json.id};`)
 
+    // 8в) «Уменьшить движение»: все сразу за столом, ничего не едет
+    const calm = await open({ width: 1366, height: 900 }, '/admin/council', { calm: true })
+    const at = await waitTable(calm.page, () => true)
+    const moves = await calm.page.evaluate(() => document.querySelector('[data-testid=council-table]').getAnimations({ subtree: true }).length)
+    check(at?.phase === 'gather' && !at.late.length && moves === 0, `«Уменьшить движение»: сидят сразу, анимаций ${moves}`)
+    await calm.ctx.close()
+
     // 9) миграции нет (превью dev до APPLY): строка про миграцию, сбор — 409
     psql(`ALTER TABLE public.ai_council_meetings RENAME TO ai_council_meetings_probe_off; NOTIFY pgrst, 'reload schema';`)
     renamed = true
@@ -603,7 +677,8 @@ COMMIT;
     psql(`UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE status IN ('gathered', 'running', 'paused');`)
     psql(`DELETE FROM public.app_settings WHERE key IN ('functions_url', 'council_site_url'); INSERT INTO public.app_settings (key, value) VALUES ('functions_url', :'f'), ('council_site_url', :'s');`, { f: `http://${eth0}:8795`, s: `http://${eth0}:${new URL(BASE).port}` })
     psql(`SELECT public.council_tick();`)
-    const auto = await waitFor(async () => psql(`SELECT coalesce((SELECT id || '|' || (gathered_by IS NULL) || '|' || (SELECT count(*) FROM public.ai_council_messages m WHERE m.meeting_id = c.id) FROM public.ai_council_meetings c WHERE status = 'gathered'), '')`), v => !!v, 40000)
+    // Совет и доклады пишутся двумя запросами: ждать строку мало, ждём все семь докладов
+    const auto = await waitFor(async () => psql(`SELECT coalesce((SELECT id || '|' || (gathered_by IS NULL) || '|' || (SELECT count(*) FROM public.ai_council_messages m WHERE m.meeting_id = c.id) FROM public.ai_council_meetings c WHERE status = 'gathered'), '')`), v => v.endsWith('|7'), 40000)
     const [autoId, autoNoAdmin, autoMsgs] = (auto ?? '').split('|')
     check(!!autoId && autoNoAdmin === 'true' && autoMsgs === '7', `10:00 — совет собран расписанием: без администратора, 7 докладов (${auto})`)
     const told = await waitFor(async () => tgCalls.find(c => c.path === '/send-user-telegram') ?? null, v => !!v, 20000)

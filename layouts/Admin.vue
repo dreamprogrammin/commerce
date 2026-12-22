@@ -77,6 +77,8 @@ provide(AGENT_WORK, useAgentWork())
 // Роботы ходят по админке поверх страниц. Кнопка в шапке прячет картинку, работа идёт.
 // «Уменьшить движение» — не ходят вовсе, стоят в «Команде агентов»; кнопки тогда нет
 const { hidden: robotsHidden, still: robotsStill, active: robotsActive } = useAdminRobots()
+/** На «Совете» все роботы за столом: ни гуляющих, ни кнопки, которая их прячет */
+const onCouncil = computed(() => route.path === '/admin/council')
 function goBack(event: MouseEvent) {
   const target = back.value
   // Ctrl/⌘/Shift и средняя кнопка — ссылку откроет сам браузер
@@ -173,7 +175,7 @@ function goBack(event: MouseEvent) {
         </h1>
         <div class="ml-auto flex items-center gap-2">
           <Button
-            v-if="mounted && !robotsStill"
+            v-if="mounted && !robotsStill && !onCouncil"
             variant="outline"
             size="sm"
             :aria-label="robotsHidden ? 'Показать роботов' : 'Спрятать роботов'"
@@ -301,7 +303,7 @@ function goBack(event: MouseEvent) {
     <ClientOnly>
       <AdminRevalidateTimer />
       <!-- Роботы по всей админке: components/admin/Robots.vue -->
-      <LazyAdminRobots v-if="robotsActive" />
+      <LazyAdminRobots v-if="robotsActive && !onCouncil" />
     </ClientOnly>
   </div>
 </template>

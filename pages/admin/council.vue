@@ -1,23 +1,30 @@
 <script setup lang="ts">
 import type { CouncilConclusion, CouncilPage, CouncilSpeaker, CouncilStatus } from '@/utils/council'
+import { useElementSize, useLocalStorage } from '@vueuse/core'
 import { Play, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
+import { useCouncilStage } from '@/composables/admin/useCouncilStage'
+import { cn } from '@/lib/utils'
 import { COUNCIL_MAX_ROUNDS, COUNCIL_MAX_TURNS, COUNCIL_SEATS, COUNCIL_SPEAKER_NAME, COUNCIL_STATUS_LABEL } from '@/utils/council'
+import { COUNCIL_PILL, councilClock, councilIsToday } from '@/utils/councilStage'
 
 definePageMeta({ layout: 'admin' })
 
 /*
- * «Совет» агентов (18.12.2026), шаг 1 из 5. Владелец: «штаб, где они
- * собираются каждый день и делятся данными… я должен видеть, как они
- * совещаются и приходят к выводу». Здесь пока — доклады: каждый агент
- * говорит фактами из своих таблиц за период, без ИИ. Шаг 2 — Ведущий:
- * владелец жмёт «Начать совет», и страница просит реплики по одной
- * (POST /api/admin/council/step). Ушёл со страницы или спрятал вкладку —
- * реплик никто не просит, совет на паузе; вернулся — продолжается. Шаг 3 —
- * стол с роботами (components/admin/CouncilTable.vue) над лентой. Дальше:
- * роботы уходят с мест (4), сбор в 10:00 и Telegram (5) — карточка
- * «Расписание» слева (адрес сайта, куда стучится расписание базы).
+ * «Совет агентов» (18.12.2026). Владелец: «штаб, где они собираются каждый день
+ * и делятся данными… я должен видеть, как они совещаются и приходят к выводу».
+ *
+ * Доклады — факты из таблиц агентов, без ИИ. Дальше владелец жмёт «Начать
+ * совет», и страница просит реплики по одной (POST /api/admin/council/step).
+ * Ушёл со страницы или спрятал вкладку — реплик никто не просит, совет на
+ * паузе; вернулся — продолжается.
+ *
+ * Вид — сцена из Claude Design (22.12.2026): слева круглый стол с роботами
+ * (CouncilTable), справа карточка Главного и стенограмма, ниже — итог, доклады
+ * карточками сотрудников, протоколы и расписание. Что на сцене сейчас, решает
+ * useCouncilStage: он показывает реплики по очереди, поэтому пилюля и карточки
+ * идут за сценой, а не за базой.
  */
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
@@ -84,13 +91,13 @@ async function saveSite() {
 
 // ---------- обсуждение (шаг 2) ----------
 
-const talk = computed(() => current.value?.messages.filter(m => m.kind !== 'report') ?? [])
 const running = computed(() => current.value?.meeting.status === 'running')
 const looping = ref(false)
 const stepError = ref<string | null>(null)
-const alive = { on: true }
+/** Страница на экране. Админка держит страницы в памяти (keepalive): уход — onDeactivated */
+const here = ref(true)
 
-/** Кто сейчас пишет: агент из очереди вопросов, иначе Ведущий */
+/** Кто сейчас пишет: агент из очереди вопросов, иначе Главный */
 const writer = computed<CouncilSpeaker>(() => {
   const m = current.value?.meeting
   if (!m || m.concluding || !m.queue.length)
@@ -109,7 +116,7 @@ async function talkLoop() {
   looping.value = true
   stepError.value = null
   try {
-    while (alive.on && visible() && current.value?.meeting.id === id && current.value.meeting.status === 'running') {
+    while (here.value && visible() && current.value?.meeting.id === id && current.value.meeting.status === 'running') {
       try {
         const r = await adminFetch<{ done: boolean }>('/api/admin/council/step', { method: 'POST', body: { id } })
         await refresh()
@@ -152,28 +159,27 @@ async function start() {
 }
 
 // Вернулся на страницу или во вкладку — совет продолжается
-watch(() => [current.value?.meeting.id, current.value?.meeting.status], () => {
-  if (running.value && !looping.value && !stepError.value)
-    talkLoop()
-})
-function onVisible() {
-  if (visible() && running.value && !stepError.value)
+function goOn() {
+  if (here.value && visible() && running.value && !stepError.value)
     talkLoop()
 }
-onMounted(() => document.addEventListener('visibilitychange', onVisible))
-onBeforeUnmount(() => {
-  alive.on = false
-  document.removeEventListener('visibilitychange', onVisible)
+watch(() => [current.value?.meeting.id, current.value?.meeting.status], goOn)
+onMounted(() => document.addEventListener('visibilitychange', goOn))
+onDeactivated(() => {
+  here.value = false
 })
-
-// Роботы на «Прокачать ИИ» и «Умном закупе» уходят на совет, пока он идёт (шаг 4)
-const work = useInjectedAgentWork()
-// Открыт свежий совет — страница знает точно; старый протокол — пусть решает пульс
-watch(() => [running.value, current.value?.meeting.id === data.value?.meetings[0]?.id], ([on, latest]) => {
-  work.councilHere.value = on ? true : latest && current.value ? false : null
-}, { immediate: true })
+useRefreshOnReturn((isReturn) => {
+  if (!isReturn)
+    return
+  here.value = true
+  goOn()
+  // Не идёт — перечитать: за это время могли собрать новый совет или закрыть этот
+  if (!looping.value)
+    refresh()
+})
 onBeforeUnmount(() => {
-  work.councilHere.value = null
+  here.value = false
+  document.removeEventListener('visibilitychange', goOn)
 })
 
 function resume() {
@@ -181,7 +187,48 @@ function resume() {
   talkLoop()
 }
 
+// ---------- сцена ----------
+
+const latest = computed(() => !!current.value && current.value.meeting.id === data.value?.meetings[0]?.id)
+const stage = reactive(useCouncilStage(() => (current.value && data.value?.talk
+  ? { ...current.value, latest: latest.value, next: writer.value, typing: looping.value }
+  : null)))
+/** Разговор показан до конца — можно открывать итог */
+const settled = computed(() => !stage.phase || ['ask', 'closed', 'postponed'].includes(stage.phase))
+const pill = computed(() => (stage.phase ? COUNCIL_PILL[stage.paused ? 'paused' : stage.phase] : null))
+
+/** Две колонки — от 860 px под страницу (сбоку меню админки), иначе одна, как на телефоне */
+const page = shallowRef<HTMLElement | null>(null)
+const { width } = useElementSize(page)
+const wide = computed(() => width.value >= 860)
+
+// На телефоне Главный говорит нижним листом: сам — один раз за совет, дальше карточка ждёт под сценой
+const sheet = ref(false)
+const sheetSeen = useLocalStorage('admin-council-sheet', 0)
+watch(() => (stage.phase === 'ask' && width.value && !wide.value ? current.value?.meeting.id : null), (id) => {
+  sheet.value = !!id && sheetSeen.value !== id
+  if (id)
+    sheetSeen.value = id
+}, { immediate: true })
+
+/** Протоколы — внизу страницы, а сцена выбранного совета — вверху */
+const toScene = () => page.value?.scrollIntoView({ block: 'start' })
+
+// Роботы на «Прокачать ИИ» и «Умном закупе» уходят на совет, пока он идёт (шаг 4)
+const work = useInjectedAgentWork()
+// Открыт свежий совет — страница знает точно; старый протокол — пусть решает пульс
+watch([running, latest, here], ([on, fresh, shown]) => {
+  work.councilHere.value = !shown ? null : on ? true : fresh ? false : null
+}, { immediate: true })
+onBeforeUnmount(() => {
+  work.councilHere.value = null
+})
+
+// ---------- итог ----------
+
 const conclusions = computed(() => current.value?.conclusions ?? [])
+const waits = (kind: CouncilConclusion['kind']) => conclusions.value.filter(c => c.kind === kind && c.status === 'open')
+const ask = computed(() => ({ actions: waits('action'), owner: waits('owner'), today: !!current.value && councilIsToday(current.value.meeting.gatheredAt) }))
 const KIND_TITLE: Record<CouncilConclusion['kind'], string> = { action: 'Что сделать', postponed: 'Перенесено: не хватило данных', owner: 'Решите вы' }
 const conclusionGroups = computed(() => (['action', 'owner', 'postponed'] as const)
   .map(kind => ({ kind, title: KIND_TITLE[kind], items: conclusions.value.filter(c => c.kind === kind) }))
@@ -189,7 +236,7 @@ const conclusionGroups = computed(() => (['action', 'owner', 'postponed'] as con
 const CONCL_STATUS: Record<CouncilConclusion['status'], string> = { open: '', done: 'Сделано', rejected: 'Не то' }
 const usd = (n: number) => `$${n.toFixed(2)}`
 
-const CARD = 'rounded-[20px] bg-background shadow-sm'
+const CARD = 'rounded-2xl bg-background shadow-[0_1px_3px_rgba(28,39,64,.1),0_6px_18px_rgba(28,39,64,.05)]'
 const CHIP = 'inline-flex items-center whitespace-nowrap rounded-full px-2 py-[3px] text-xs font-semibold'
 const STATUS_TONE: Record<CouncilStatus, string> = {
   gathered: 'bg-sky-100 text-sky-800',
@@ -204,140 +251,150 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1400px] space-y-4 p-4">
-    <div class="flex flex-wrap items-center gap-3 px-1 pt-1.5">
-      <div class="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
-        <h1 class="text-[26px] font-bold leading-tight tracking-[-0.02em]">
-          Совет
-        </h1>
-        <p class="text-sm text-muted-foreground text-pretty">
-          Агенты обеих команд собираются, докладывают, что узнали, и решают, что делать
-        </p>
-      </div>
-      <Button :disabled="gathering || pending || !data?.installed || !!open" data-testid="council-gather" @click="gather()">
-        <Users class="h-4 w-4" />
-        {{ gathering ? 'Собираю…' : open ? 'Совет уже собран' : 'Собрать совет' }}
-      </Button>
-    </div>
-
-    <ClientOnly>
-      <p v-if="error" class="text-sm text-destructive">
-        {{ errorText(error, 'Не удалось загрузить') }}
-      </p>
-      <div v-else-if="data && !data.installed" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="council-not-installed">
-        «Совет» появится после миграции 20261218120000_ai_council (CI «Миграции Supabase», APPLY).
-      </div>
-      <div v-else-if="data" class="flex flex-col gap-4 lg:flex-row lg:items-start">
-        <div class="flex flex-col gap-4 lg:w-64 lg:shrink-0">
-          <!-- Протоколы -->
-          <nav class="flex flex-col gap-1 p-3" :class="CARD" aria-label="Советы" data-testid="council-list">
-            <span class="px-2 pb-1 text-xs font-medium text-muted-foreground">Протоколы</span>
-            <p v-if="!data.meetings.length" class="px-2 py-1 text-sm text-muted-foreground" data-testid="council-list-empty">
-              Советов ещё не было
-            </p>
-            <NuxtLink
-              v-for="m in data.meetings"
-              :key="m.id"
-              :to="{ query: { id: m.id } }"
-              class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted"
-              :class="{ 'bg-muted font-medium': current?.meeting.id === m.id }"
-              data-testid="council-meeting"
-              :data-status="m.status"
-            >
-              <span class="min-w-0 truncate">{{ day(m.gatheredAt) }}</span>
-              <span :class="[CHIP, STATUS_TONE[m.status]]">{{ COUNCIL_STATUS_LABEL[m.status] }}</span>
-            </NuxtLink>
-          </nav>
-
-          <!-- Расписание (шаг 5): сбор в 10:00, ждёт до 20:00, сообщение в Telegram -->
-          <section class="flex flex-col gap-2 p-4" :class="CARD" data-testid="council-schedule">
-            <span class="text-xs font-medium text-muted-foreground">Расписание</span>
-            <p v-if="!data.schedule.installed" class="rounded-md bg-amber-50 p-2 text-sm text-amber-900" data-testid="council-schedule-not-installed">
-              Сбор в 10:00 появится после миграции 20261221120000_ai_council_schedule (CI «Миграции Supabase», APPLY).
-            </p>
-            <template v-else>
-              <p class="text-sm text-pretty" data-testid="council-schedule-state" :data-on="data.schedule.siteUrl ? '' : undefined">
-                {{ data.schedule.siteUrl
-                  ? 'Каждый день в 10:00 совет собирается сам и пишет вам в Telegram. Ждёт вас до 20:00.'
-                  : 'Выключено. Задайте адрес сайта — и совет будет собираться сам в 10:00.' }}
-              </p>
-              <form class="flex flex-col gap-2" @submit.prevent="saveSite()">
-                <label class="text-xs text-muted-foreground" for="council-site">Адрес сайта, где есть «Совет»</label>
-                <Input id="council-site" v-model="siteInput" placeholder="dev.uhti.kz" autocomplete="off" data-testid="council-site-input" />
-                <Button type="submit" size="sm" variant="outline" :disabled="savingSite || siteInput.trim() === (data.schedule.siteUrl ?? '')" data-testid="council-site-save">
-                  {{ savingSite ? 'Сохраняю…' : siteInput.trim() ? 'Сохранить' : 'Выключить' }}
-                </Button>
-              </form>
-            </template>
-          </section>
-        </div>
-
-        <!-- Совет -->
-        <div class="flex min-w-0 flex-1 flex-col gap-4">
-          <div v-if="!current" class="flex flex-col items-start gap-2 p-5" :class="CARD" data-testid="council-empty">
-            <h2 class="text-base font-semibold">
-              Совета ещё не было
-            </h2>
-            <p class="text-sm text-muted-foreground">
-              Нажмите «Собрать совет» — агенты подготовят доклады за последние сутки. Это бесплатно: доклады — цифры из базы, без ИИ.
+  <div class="mx-auto max-w-[1400px] p-4">
+    <div ref="page" class="scroll-mt-20">
+      <div class="mx-auto flex flex-col gap-4" :class="{ 'max-w-[620px]': width && !wide }">
+        <header class="order-first flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+          <div class="flex min-w-0 flex-1 flex-col gap-[3px]">
+            <h1 class="text-xl font-extrabold leading-[26px] tracking-[-0.02em] md:text-[26px] md:font-bold md:leading-8">
+              Совет агентов
+            </h1>
+            <p class="hidden min-h-5 text-sm leading-5 text-[#5F6B7C] md:block">
+              {{ !data ? '' : data.schedule.siteUrl ? 'Каждый день в 10:00 роботы обсуждают магазин и предлагают, что сделать' : 'Роботы обсуждают магазин и предлагают, что сделать' }}
             </p>
           </div>
-          <template v-else>
-            <section class="flex flex-col gap-2 p-5" :class="CARD" data-testid="council-head" :data-status="current.meeting.status">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-lg font-semibold">
-                  Совет {{ day(current.meeting.gatheredAt) }}
-                </h2>
-                <span :class="[CHIP, STATUS_TONE[current.meeting.status]]" data-testid="council-status">{{ COUNCIL_STATUS_LABEL[current.meeting.status] }}</span>
+          <Button v-if="current && !latest" as-child variant="ghost">
+            <NuxtLink :to="{ query: {} }" data-testid="council-latest">
+              К последнему совету
+            </NuxtLink>
+          </Button>
+          <Button v-if="current || !data?.installed" variant="outline" :disabled="gathering || pending || !data?.installed || !!open" data-testid="council-gather" @click="gather()">
+            <Users class="h-4 w-4" />
+            {{ gathering ? 'Собираю…' : open ? 'Совет уже собран' : 'Собрать совет' }}
+          </Button>
+        </header>
+
+        <ClientOnly>
+          <p v-if="error" class="text-sm text-destructive">
+            {{ errorText(error, 'Не удалось загрузить') }}
+          </p>
+          <div v-else-if="data && !data.installed" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="council-not-installed">
+            «Совет» появится после миграции 20261218120000_ai_council (CI «Миграции Supabase», APPLY).
+          </div>
+          <template v-else-if="data && width">
+            <!-- Советов ещё не было -->
+            <section v-if="!current" class="flex flex-col items-center gap-3 px-5 py-8 text-center" :class="CARD" data-testid="council-empty">
+              <div class="h-[173px] w-[120px]">
+                <AdminCouncilRobot role="main" pose="wave" blink />
               </div>
-              <p class="text-sm text-muted-foreground" data-testid="council-period">
-                Доклады за {{ when(current.meeting.periodFrom) }} — {{ when(current.meeting.periodTo) }}
+              <h2 class="text-xl font-extrabold">
+                Совета ещё не было
+              </h2>
+              <p class="max-w-md text-[15px] text-pretty text-[#5F6B7C]">
+                Нажмите «Собрать совет» — роботы подготовят доклады за последние сутки. Это бесплатно: доклады — цифры из базы, без ИИ.
               </p>
-              <p v-if="current.meeting.summary" class="text-sm" data-testid="council-summary">
-                {{ current.meeting.summary }}
-              </p>
-              <template v-if="current.meeting.status === 'gathered'">
-                <p class="text-sm text-muted-foreground" data-testid="council-next">
-                  Доклады готовы. Совет начнётся, когда вы нажмёте «Начать совет»: Ведущий спросит агентов и подведёт итог —
-                  не больше {{ COUNCIL_MAX_ROUNDS }} кругов и {{ COUNCIL_MAX_TURNS }} реплик. Уйдёте со страницы — совет встанет на паузу.
-                </p>
-                <div>
-                  <Button :disabled="starting || !data.talk" data-testid="council-start" @click="start()">
-                    <Play class="h-4 w-4" />
+              <Button size="lg" class="h-14 rounded-[14px] px-8 text-lg font-extrabold" :disabled="gathering || pending" data-testid="council-gather" @click="gather()">
+                {{ gathering ? 'Собираю…' : 'Собрать совет' }}
+              </Button>
+            </section>
+
+            <!-- Сцена и что рядом: справа, на телефоне — под ней -->
+            <div v-if="current && stage.phase && pill" class="flex" :class="wide ? 'h-[max(720px,calc(100dvh-242px))] gap-4' : 'flex-col gap-2.5'">
+              <section
+                :class="cn('flex min-w-0 flex-col overflow-hidden', CARD, wide ? 'flex-[3]' : width < 620 && '-mx-4 rounded-none')"
+                aria-label="Сцена совета"
+              >
+                <div
+                  role="status"
+                  class="flex shrink-0 text-[15px] font-semibold leading-5 text-[#3C4860]"
+                  :class="wide ? 'h-[60px] items-center gap-3 px-4 pt-1.5' : 'flex-col items-start gap-1 px-3 pb-1 pt-2.5'"
+                  data-testid="council-strip"
+                  :data-phase="stage.paused ? 'paused' : stage.phase"
+                >
+                  <span
+                    class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full pl-3 pr-3.5 font-extrabold tabular-nums"
+                    :class="wide ? 'h-[34px] text-base' : 'h-[30px]'"
+                    :style="{ background: pill.bg, color: pill.ink }"
+                    data-testid="council-pill"
+                  >
+                    <span class="size-[9px] rounded-full" :class="{ 'council-ping': !['closed', 'postponed'].includes(stage.phase) }" :style="{ 'background': pill.dot, '--ping': `${pill.dot}88` }" />
+                    {{ pill.text }}{{ stage.at ? ` · ${councilClock(stage.at)}` : '' }}
+                  </span>
+                  <span class="min-w-0 text-pretty" :class="wide ? 'line-clamp-2' : 'line-clamp-1'" data-testid="council-strip-line">{{ stage.line }}</span>
+                </div>
+                <AdminCouncilTable
+                  :wide="wide"
+                  :phase="stage.phase"
+                  :seated="stage.seated"
+                  :shown="stage.shown"
+                  :speaker="stage.speaker"
+                  :step="stage.step"
+                  :ideas="stage.ideas"
+                  :actions="conclusions.filter(c => c.kind === 'action').length"
+                  :writing="stage.writing"
+                  :away="sheet"
+                />
+              </section>
+
+              <div class="flex min-w-0 flex-col" :class="wide ? 'flex-[2] gap-4' : 'gap-2.5'">
+                <!-- Собрались: разговор начинает владелец -->
+                <section v-if="stage.phase === 'gather'" class="flex shrink-0 flex-col gap-3.5 p-4 md:p-5" :class="CARD">
+                  <h2 class="text-xl font-extrabold leading-[26px] tracking-[-0.01em]">
+                    Доклады готовы
+                  </h2>
+                  <p class="text-[15px] font-medium leading-[21px] text-pretty text-[#3C4860]" data-testid="council-next">
+                    Главный спросит агентов и подведёт итог — не больше {{ COUNCIL_MAX_ROUNDS }} кругов и {{ COUNCIL_MAX_TURNS }} реплик.
+                    Уйдёте со страницы — совет встанет на паузу.
+                  </p>
+                  <Button class="h-[52px] rounded-[14px] text-[17px] font-extrabold md:h-14 md:text-[19px]" :disabled="starting" data-testid="council-start" @click="start()">
+                    <Play class="size-5" />
                     {{ starting ? 'Начинаю…' : 'Начать совет' }}
                   </Button>
-                </div>
-                <p v-if="!data.talk" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="council-talk-not-installed">
-                  Обсуждение появится после миграции 20261218140000_ai_council_talk (CI «Миграции Supabase», APPLY).
-                </p>
-              </template>
-              <p v-if="running || current.meeting.turns" class="text-xs text-muted-foreground" data-testid="council-progress">
-                Круг {{ current.meeting.round }} из {{ COUNCIL_MAX_ROUNDS }} · реплик {{ current.meeting.turns }} из {{ COUNCIL_MAX_TURNS }} · потрачено {{ usd(current.meeting.costUsd) }}
-                · за месяц {{ usd(data.budget.spentUsd) }} из {{ usd(data.budget.budgetUsd) }}
-              </p>
-            </section>
+                </section>
 
-            <!-- Стол с роботами (шаг 3) -->
-            <section v-if="data.talk && current.meeting.status !== 'cancelled'" class="overflow-hidden px-5 pb-3 pt-2" :class="CARD">
-              <AdminCouncilTable
-                :meeting-id="current.meeting.id"
-                :status="current.meeting.status"
-                :messages="current.messages"
-                :next="writer"
-                :typing="looping"
-              />
-            </section>
+                <!-- Пауза или сбой модели -->
+                <section v-else-if="stage.paused" class="flex shrink-0 flex-col gap-3 rounded-2xl bg-[#FFF1D2] p-4 text-[#7A4A00] md:p-5" data-testid="council-paused">
+                  <p class="text-base font-bold leading-[22px] text-pretty [overflow-wrap:anywhere]">
+                    {{ stepError ?? 'Совет на паузе — продолжится, пока вы на этой странице.' }}
+                  </p>
+                  <Button class="h-[52px] rounded-[14px] text-[17px] font-extrabold" data-testid="council-resume" @click="resume()">
+                    Продолжить
+                  </Button>
+                </section>
+
+                <!-- Главный говорит владельцу -->
+                <section
+                  v-else-if="stage.phase === 'ask'"
+                  :class="cn('relative flex flex-col p-4 md:p-5', CARD, wide && 'council-up max-h-[calc(100%-184px)] shadow-[0_0_0_2.5px_#2F80ED,0_18px_40px_rgba(31,72,150,.2)]')"
+                  aria-label="Главный обращается к вам"
+                >
+                  <svg v-if="wide" class="absolute -left-6 top-32" width="26" height="44" viewBox="0 0 26 44" aria-hidden="true">
+                    <path d="M26 2 L2.5 22 L26 42" fill="#fff" stroke="#2F80ED" stroke-width="2.5" stroke-linejoin="round" />
+                  </svg>
+                  <AdminCouncilAsk v-bind="ask" />
+                </section>
+
+                <AdminCouncilTranscript
+                  :class="[CARD, wide ? 'min-h-[168px] flex-1' : { 'h-80': !settled && stage.phase !== 'gather' }]"
+                  :lines="stage.lines"
+                  :current-id="stage.currentId"
+                  :writing="stage.writing"
+                  :free="!wide && settled"
+                  :note="stage.phase === 'gather' ? 'Разговор начнётся, когда вы нажмёте «Начать совет»' : settled ? 'Разговора не было' : 'Разговор ещё не начался'"
+                />
+              </div>
+            </div>
 
             <!-- Итог -->
-            <section v-if="conclusionGroups.length" class="flex flex-col gap-3 p-5" :class="CARD" data-testid="council-conclusions">
-              <h3 class="text-base font-semibold">
+            <section v-if="settled && conclusionGroups.length" class="flex flex-col gap-3 p-4 md:p-5" :class="CARD" data-testid="council-conclusions">
+              <h2 class="text-base font-extrabold">
                 Итог
-              </h3>
+              </h2>
               <div v-for="g in conclusionGroups" :key="g.kind" class="flex flex-col gap-1.5" data-testid="council-conclusion-group" :data-kind="g.kind">
                 <span class="text-xs font-medium text-muted-foreground">{{ g.title }}</span>
                 <div v-for="c in g.items" :key="c.id" class="rounded-xl bg-muted/50 px-3 py-2 text-sm" data-testid="council-conclusion" :data-status="c.status">
                   <div class="flex flex-wrap items-start gap-2">
-                    <span class="min-w-0 flex-1">{{ c.text }}</span>
+                    <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ c.text }}</span>
                     <span v-if="CONCL_STATUS[c.status]" :class="[CHIP, c.status === 'done' ? 'bg-green-100 text-green-700' : 'bg-neutral-100 text-neutral-500']">{{ CONCL_STATUS[c.status] }}</span>
                   </div>
                   <p v-if="c.why" class="mt-0.5 text-xs text-muted-foreground">
@@ -348,79 +405,143 @@ const day = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/
                   </div>
                 </div>
               </div>
-              <NuxtLink v-if="conclusions.some(c => c.kind !== 'postponed' && c.status === 'open')" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
+              <NuxtLink v-if="stage.phase !== 'ask' && (ask.actions.length || ask.owner.length)" to="/admin/purchasing" class="text-sm font-medium text-primary hover:underline" data-testid="council-to-purchasing">
                 Отметить в «Умном закупе» →
               </NuxtLink>
             </section>
 
-            <!-- Обсуждение -->
-            <section v-if="talk.length || running" class="flex flex-col gap-3 p-5" :class="CARD" data-testid="council-talk">
-              <h3 class="text-base font-semibold">
-                Обсуждение
-              </h3>
-              <div v-for="m in talk" :key="m.id" class="flex gap-3" data-testid="council-line" :data-speaker="m.speaker" :data-kind="m.kind">
-                <div class="size-9 shrink-0">
-                  <AdminAkRobot :role="m.speaker" mood="ready" class="size-full" />
-                </div>
-                <div class="flex min-w-0 flex-1 flex-col gap-1">
-                  <span class="text-xs font-semibold">
-                    {{ COUNCIL_SPEAKER_NAME[m.speaker] }}<span v-if="m.addressee" class="font-normal text-muted-foreground"> → {{ COUNCIL_SPEAKER_NAME[m.addressee] }}</span>
-                  </span>
-                  <p class="text-sm text-pretty" :class="{ 'font-medium': m.kind === 'conclusion' }" data-testid="council-line-body">
-                    {{ m.body }}
-                  </p>
-                  <div v-if="m.refs.length" class="flex flex-wrap gap-1">
-                    <span v-for="(r, i) in m.refs" :key="i" class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ r.label }}</span>
-                  </div>
-                </div>
-              </div>
-              <p v-if="running && looping" class="text-sm text-muted-foreground" data-testid="council-typing" :data-speaker="writer">
-                {{ COUNCIL_SPEAKER_NAME[writer] }} пишет…
-              </p>
-              <div v-else-if="running" class="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" data-testid="council-paused">
-                <span class="min-w-0 flex-1">{{ stepError ?? 'Совет на паузе — продолжится, пока вы на этой странице.' }}</span>
-                <Button size="sm" data-testid="council-resume" @click="resume()">
-                  Продолжить
-                </Button>
-              </div>
+            <!-- Доклады: карточки сотрудников -->
+            <section v-if="reports.length" class="@container" aria-label="Доклады">
+              <ul class="grid gap-3 @min-[560px]:grid-cols-2 @min-[1000px]:grid-cols-4 @min-[1000px]:gap-4" data-testid="council-reports">
+                <AdminCouncilReportCard v-for="r in reports" :key="r.seat.id" :seat="r.seat" :report="r.msg!" />
+              </ul>
             </section>
 
-            <div class="grid grid-cols-1 gap-4 xl:grid-cols-2" data-testid="council-reports">
-              <section
-                v-for="r in reports"
-                :key="r.seat.id"
-                class="flex gap-3 p-5"
-                :class="CARD"
-                data-testid="council-report"
-                :data-speaker="r.seat.id"
-              >
-                <div class="size-14 shrink-0">
-                  <AdminAkRobot :role="r.seat.id" mood="ready" class="size-full" />
+            <!-- Сцены нет (совет не состоялся) — сведения о нём сразу под заголовком -->
+            <div class="grid items-start gap-4" :class="{ 'grid-cols-3': wide && current, 'grid-cols-2': wide && !current, 'order-first': current && !stage.phase }">
+              <section v-if="current" class="flex flex-col gap-2 p-4" :class="CARD" data-testid="council-head" :data-status="current.meeting.status">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-base font-extrabold">
+                    Совет {{ day(current.meeting.gatheredAt) }}
+                  </h2>
+                  <span :class="[CHIP, STATUS_TONE[current.meeting.status]]" data-testid="council-status">{{ COUNCIL_STATUS_LABEL[current.meeting.status] }}</span>
                 </div>
-                <div class="flex min-w-0 flex-1 flex-col gap-2">
-                  <div class="flex flex-wrap items-baseline gap-x-2">
-                    <span class="font-semibold">{{ COUNCIL_SPEAKER_NAME[r.seat.id] }}</span>
-                    <span class="text-xs text-muted-foreground">{{ r.seat.team }} · {{ r.seat.about }}</span>
-                  </div>
-                  <ul v-if="r.msg!.facts.length" class="flex flex-col gap-1.5 text-sm" data-testid="council-facts">
-                    <li v-for="(f, i) in r.msg!.facts" :key="i" data-testid="council-fact">
-                      <span class="text-muted-foreground">{{ f.label }}:</span>&#32;<span class="font-medium">{{ f.value }}</span>
-                      <span v-if="f.hint" class="block text-xs text-muted-foreground">{{ f.hint }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="text-sm text-muted-foreground" data-testid="council-quiet">
-                    {{ r.msg!.body }}
-                  </p>
-                </div>
+                <p class="text-sm text-muted-foreground" data-testid="council-period">
+                  Доклады за {{ when(current.meeting.periodFrom) }} — {{ when(current.meeting.periodTo) }}
+                </p>
+                <p v-if="current.meeting.summary" class="text-sm" data-testid="council-summary">
+                  {{ current.meeting.summary }}
+                </p>
+                <p v-if="!data.talk" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="council-talk-not-installed">
+                  Обсуждение появится после миграции 20261218140000_ai_council_talk (CI «Миграции Supabase», APPLY).
+                </p>
+                <p v-if="running || current.meeting.turns" class="text-xs text-muted-foreground" data-testid="council-progress">
+                  Круг {{ current.meeting.round }} из {{ COUNCIL_MAX_ROUNDS }} · реплик {{ current.meeting.turns }} из {{ COUNCIL_MAX_TURNS }} · потрачено {{ usd(current.meeting.costUsd) }}
+                  · за месяц {{ usd(data.budget.spentUsd) }} из {{ usd(data.budget.budgetUsd) }}
+                </p>
               </section>
+
+              <!-- Сбор в 10:00, ждёт до 20:00, сообщение в Telegram -->
+              <section class="flex flex-col gap-2 p-4" :class="CARD" data-testid="council-schedule">
+                <h2 class="text-base font-extrabold">
+                  Расписание
+                </h2>
+                <p v-if="!data.schedule.installed" class="rounded-md bg-amber-50 p-2 text-sm text-amber-900" data-testid="council-schedule-not-installed">
+                  Сбор в 10:00 появится после миграции 20261221120000_ai_council_schedule (CI «Миграции Supabase», APPLY).
+                </p>
+                <template v-else>
+                  <p class="text-sm text-pretty" data-testid="council-schedule-state" :data-on="data.schedule.siteUrl ? '' : undefined">
+                    {{ data.schedule.siteUrl
+                      ? 'Каждый день в 10:00 совет собирается сам и пишет вам в Telegram. Ждёт вас до 20:00.'
+                      : 'Выключено. Задайте адрес сайта — и совет будет собираться сам в 10:00.' }}
+                  </p>
+                  <form class="flex flex-col gap-2" @submit.prevent="saveSite()">
+                    <label class="text-xs text-muted-foreground" for="council-site">Адрес сайта, где есть «Совет»</label>
+                    <Input id="council-site" v-model="siteInput" placeholder="dev.uhti.kz" autocomplete="off" data-testid="council-site-input" />
+                    <Button type="submit" size="sm" variant="outline" :disabled="savingSite || siteInput.trim() === (data.schedule.siteUrl ?? '')" data-testid="council-site-save">
+                      {{ savingSite ? 'Сохраняю…' : siteInput.trim() ? 'Сохранить' : 'Выключить' }}
+                    </Button>
+                  </form>
+                </template>
+              </section>
+
+              <!-- Протоколы -->
+              <nav class="flex flex-col gap-1 p-4" :class="CARD" aria-label="Советы" data-testid="council-list">
+                <h2 class="pb-1 text-base font-extrabold">
+                  Протоколы
+                </h2>
+                <p v-if="!data.meetings.length" class="text-sm text-muted-foreground" data-testid="council-list-empty">
+                  Советов ещё не было
+                </p>
+                <div v-else class="-mx-2 flex max-h-72 flex-col gap-1 overflow-y-auto">
+                  <NuxtLink
+                    v-for="m in data.meetings"
+                    :key="m.id"
+                    :to="{ query: { id: m.id } }"
+                    class="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm hover:bg-muted"
+                    :class="{ 'bg-muted font-medium': current?.meeting.id === m.id }"
+                    data-testid="council-meeting"
+                    :data-status="m.status"
+                    @click="toScene()"
+                  >
+                    <span class="min-w-0 truncate">{{ day(m.gatheredAt) }}</span>
+                    <span :class="[CHIP, STATUS_TONE[m.status]]">{{ COUNCIL_STATUS_LABEL[m.status] }}</span>
+                  </NuxtLink>
+                </div>
+              </nav>
             </div>
+
+            <!-- Телефон: Главный встал перед владельцем, карточка — нижним листом -->
+            <Drawer v-if="!wide" v-model:open="sheet">
+              <DrawerContent
+                class="mx-auto max-w-[620px] data-[vaul-drawer-direction=bottom]:max-h-[calc(100dvh-210px)]"
+                :aria-describedby="undefined"
+              >
+                <DrawerTitle class="sr-only">
+                  Главный обращается к вам
+                </DrawerTitle>
+                <div class="pointer-events-none absolute bottom-full left-1/2 -mb-2.5 h-[198px] w-[138px] -translate-x-1/2 [clip-path:inset(-20px_-60px_10px)]" aria-hidden="true">
+                  <AdminCouncilRobot role="main" mood="talk" pose="open" move="rock" :look="{ x: 0, y: 0.3 }" />
+                </div>
+                <AdminCouncilAsk v-bind="ask" class="px-4 pb-4 pt-1.5" />
+              </DrawerContent>
+            </Drawer>
           </template>
-        </div>
+          <div v-else class="flex flex-col gap-4 md:flex-row" aria-hidden="true">
+            <Skeleton class="h-[420px] w-full rounded-2xl md:h-[720px] md:flex-[3]" />
+            <Skeleton class="h-80 w-full rounded-2xl md:h-[720px] md:flex-[2]" />
+          </div>
+        </ClientOnly>
       </div>
-      <div v-else class="flex flex-col gap-4" aria-hidden="true">
-        <Skeleton class="h-24 w-full rounded-[20px]" />
-        <Skeleton class="h-80 w-full rounded-[20px]" />
-      </div>
-    </ClientOnly>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.council-ping {
+  animation: council-ping 1.4s ease-out infinite;
+}
+@keyframes council-ping {
+  from {
+    box-shadow: 0 0 0 0 var(--ping);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+.council-up {
+  animation: council-up 0.5s cubic-bezier(0.3, 1.1, 0.5, 1) both;
+}
+@keyframes council-up {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .council-ping,
+  .council-up {
+    animation: none;
+  }
+}
+</style>

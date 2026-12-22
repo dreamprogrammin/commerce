@@ -92,8 +92,8 @@ const OLD_LINKS = [
 ]
 // Страницы закупа — кнопками на дашборде, в меню их нет
 const PAGES = [['/admin/suppliers', 'Поставщики'], ['/admin/telegram', 'Аккаунт Telegram'], ['/admin/supplier-offers', 'Товары поставщиков'], ['/admin/demand', 'Спрос на рынке'], ['/admin/kaspi', 'Цифры Kaspi'], ['/admin/ai', 'Модели ИИ'], ['/admin/restock', 'К закупке'], ['/admin/deliveries', 'Поставки'], ['/admin/receiving', 'Приёмка товаров']]
-// Пункты, появившиеся в меню позже: «Прокачать ИИ» (3.12.2026) и «На одобрение» (5.12.2026)
-const LATER_LINKS = ['/admin/ai-knowledge', '/admin/ai-drafts']
+// Пункты, появившиеся в меню позже: «Прокачать ИИ» (3.12.2026), «На одобрение» (5.12.2026), «Пароли» (21.12.2026)
+const LATER_LINKS = ['/admin/ai-knowledge', '/admin/ai-drafts', '/admin/passwords']
 const MENU = [...OLD_LINKS.filter(h => !PAGES.some(([p]) => p === h)), '/admin/purchasing', ...LATER_LINKS]
 
 if (!/localhost|127\.0\.0\.1/.test(BASE))
