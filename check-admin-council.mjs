@@ -350,6 +350,11 @@ COMMIT;
     const p = desk.page
     await p.locator('[data-testid=council-empty]').waitFor({ timeout: 30000 })
     check(await p.locator('[data-testid=council-list-empty]').count() === 1, 'советов ещё не было — пустой список протоколов')
+    const idle = await waitTable(p, st => st.phase === 'idle')
+    check(idle?.order === SEAT_ORDER && !idle.late.length && idle.pill === 'Ждём совета' && idle.line === 'Советов ещё не было' && await p.locator('[data-testid=council-gather]').count() === 1, `советов не было — роботы ждут за столом, кнопка «Собрать совет» одна («${idle?.pill}», «${idle?.line}»)`)
+    await shotTable(p, 'table-idle-1366')
+    if (SHOTS)
+      await p.screenshot({ path: `${SHOTS}/idle-1366.png` })
     const navLink = p.locator('nav[aria-label="Разделы админки"] a[href="/admin/council"]')
     check(await navLink.count() >= 1 && sp(await navLink.first().textContent()) === 'Совет', 'пункт меню «Совет»')
     const gathered = p.waitForResponse(r => r.url().includes('/api/admin/council/gather'), { timeout: 60000 })
@@ -391,6 +396,19 @@ COMMIT;
     if (SHOTS)
       await p.screenshot({ path: `${SHOTS}/council-1366.png`, fullPage: true })
 
+    // 2б) последний совет не состоялся — стол на месте, собрать новый можно отсюда
+    psql(`UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE id = ${meeting.id};`)
+    await p.reload({ waitUntil: 'load' })
+    const missed = await waitTable(p, st => st.phase === 'idle')
+    check(missed?.order === SEAT_ORDER && !missed.late.length && /^Совет \d+ \S+ не состоялся$/.test(missed.line) && await p.locator('[data-testid=council-gather]').isEnabled() && await p.locator('[data-testid=council-report]').count() === 7, `последний не состоялся — роботы за столом: «${missed?.pill}», «${missed?.line}»`)
+    if (SHOTS) {
+      const small = await open({ width: 390, height: 844 })
+      await waitTable(small.page, st => st.phase === 'idle')
+      await small.page.screenshot({ path: `${SHOTS}/idle-390.png` })
+      await small.ctx.close()
+    }
+    psql(`UPDATE public.ai_council_meetings SET status = 'gathered' WHERE id = ${meeting.id};`)
+
     // 3) вчерашний совет так и не начался — «не состоялся», доклады уходят в новый
     psql(`UPDATE public.ai_council_meetings SET gathered_at = now() - interval '1 day' WHERE id = ${meeting.id};`)
     await p.reload({ waitUntil: 'load' })
@@ -408,7 +426,7 @@ COMMIT;
     await p.locator('[data-testid=council-meeting][data-status=cancelled]').click()
     await p.locator('[data-testid=council-head][data-status=cancelled]').waitFor({ timeout: 15000 })
     check(/вас не было/.test(sp(await p.locator('[data-testid=council-summary]').textContent())) && await p.locator('[data-testid=council-report]').count() === 7, 'старый протокол открывается: причина и его доклады')
-    check(await p.locator('[data-testid=council-table]').count() === 0 && await p.locator('[data-testid=council-latest]').count() === 1, 'не состоялся — сцены нет, есть «К последнему совету»')
+    check(await p.locator('[data-testid=council-table]').count() === 0 && await p.locator('[data-testid=council-latest]').count() === 1, 'старый несостоявшийся — без сцены, есть «К последнему совету»')
     await desk.ctx.close()
 
     // 4) 390: без прокрутки вбок, доклады в один столбец

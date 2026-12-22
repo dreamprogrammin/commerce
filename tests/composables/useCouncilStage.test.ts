@@ -141,7 +141,9 @@ describe('useCouncilStage — ход сцены', () => {
     // Прошлый совет закрыт, даже если дела не отмечены
     expect(phaseOf({ conclusions: [concl(1, 'action')], latest: false })).toBe('closed')
     expect(phaseOf({}, 'postponed')).toBe('postponed')
-    expect(phaseOf({}, 'cancelled')).toBeNull()
+    // Последний не состоялся — ждут за столом, старый — без сцены
+    expect(phaseOf({}, 'cancelled')).toBe('idle')
+    expect(phaseOf({ latest: false }, 'cancelled')).toBeNull()
   })
 
   it('план одобрен — «Работаем», пока есть дела; решены все — закрыт временем последнего', async () => {

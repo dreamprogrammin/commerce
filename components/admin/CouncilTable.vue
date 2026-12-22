@@ -105,7 +105,7 @@ function moodOf(id: CouncilSeatId): 'talk' | 'happy' | 'think' | 'calm' | 'work'
 function poseOf(id: CouncilSeatId): 'point' | 'open' | 'wave' | 'vote' | 'rest' {
   if (id === props.speaker)
     return props.phase === 'ask' && props.wide ? 'point' : 'open'
-  if (id === 'main' && props.phase === 'gather')
+  if (id === 'main' && (props.phase === 'gather' || props.phase === 'idle'))
     return 'wave'
   return hands.value.has(id) ? 'vote' : 'rest'
 }
@@ -119,7 +119,7 @@ function lookOf(id: CouncilSeatId) {
   }
   if (props.phase === 'ask')
     return { x: 0, y: 0.3 }
-  if (props.phase === 'closed' || props.phase === 'postponed')
+  if (props.phase === 'idle' || props.phase === 'closed' || props.phase === 'postponed')
     return null
   // На того, кто говорит или подходит; сам говорящий — на стол
   const to = props.speaker ?? walker.value
