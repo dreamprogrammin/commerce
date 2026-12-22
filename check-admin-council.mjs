@@ -444,7 +444,18 @@ COMMIT;
     // Вторая вкладка не шлёт вторую реплику, пока пишется первая
     const busy = await fetch(`${BASE}/api/admin/council/step`, { method: 'POST', headers: { 'Authorization': `Bearer ${talkPage.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: todayId }) }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }))
     check(busy.status === 409 && busy.json?.message === 'busy', `вторая вкладка — 409 «busy» (${busy.status})`)
+    // Ушли на другую страницу админки (она держит «Совет» в памяти), пока Продавец пишет:
+    // он договорит, а следующую реплику никто не просит. Вернулись — совет идёт дальше
+    const menu = href => t.locator(`nav[aria-label="Разделы админки"] a[href="${href}"]`).first()
+    await menu('/admin/brands').click()
+    await t.waitForURL('**/admin/brands')
     hold.release()
+    const turnsNow = async () => psql(`SELECT turns || '|' || (lock_until IS NULL) FROM public.ai_council_meetings WHERE id = ${todayId};`)
+    await waitFor(turnsNow, v => v === '2|true')
+    await new Promise(r => setTimeout(r, 4000))
+    check(await turnsNow() === '2|true' && !ai.calls.some(c => c.who === 'assessor'), `ушли на другую страницу — совет на паузе: Продавец договорил, Оценщика не спросили (${await turnsNow()})`)
+    await menu('/admin/council').click()
+    await t.locator('[data-testid=council-table]').waitFor({ timeout: 15000 })
     // Оценщик: модель падает — пауза с причиной и «Продолжить»
     await t.locator('[data-testid=council-paused]').waitFor({ timeout: 60000 })
     const pausedText = sp(await t.locator('[data-testid=council-paused]').textContent())

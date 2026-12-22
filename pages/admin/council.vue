@@ -94,7 +94,8 @@ async function saveSite() {
 const running = computed(() => current.value?.meeting.status === 'running')
 const looping = ref(false)
 const stepError = ref<string | null>(null)
-const alive = { on: true }
+/** Страница на экране. Админка держит страницы в памяти (keepalive): уход — onDeactivated */
+const here = ref(true)
 
 /** Кто сейчас пишет: агент из очереди вопросов, иначе Главный */
 const writer = computed<CouncilSpeaker>(() => {
@@ -115,7 +116,7 @@ async function talkLoop() {
   looping.value = true
   stepError.value = null
   try {
-    while (alive.on && visible() && current.value?.meeting.id === id && current.value.meeting.status === 'running') {
+    while (here.value && visible() && current.value?.meeting.id === id && current.value.meeting.status === 'running') {
       try {
         const r = await adminFetch<{ done: boolean }>('/api/admin/council/step', { method: 'POST', body: { id } })
         await refresh()
@@ -158,18 +159,27 @@ async function start() {
 }
 
 // Вернулся на страницу или во вкладку — совет продолжается
-watch(() => [current.value?.meeting.id, current.value?.meeting.status], () => {
-  if (running.value && !looping.value && !stepError.value)
-    talkLoop()
-})
-function onVisible() {
-  if (visible() && running.value && !stepError.value)
+function goOn() {
+  if (here.value && visible() && running.value && !stepError.value)
     talkLoop()
 }
-onMounted(() => document.addEventListener('visibilitychange', onVisible))
+watch(() => [current.value?.meeting.id, current.value?.meeting.status], goOn)
+onMounted(() => document.addEventListener('visibilitychange', goOn))
+onDeactivated(() => {
+  here.value = false
+})
+useRefreshOnReturn((isReturn) => {
+  if (!isReturn)
+    return
+  here.value = true
+  goOn()
+  // Не идёт — перечитать: за это время могли собрать новый совет или закрыть этот
+  if (!looping.value)
+    refresh()
+})
 onBeforeUnmount(() => {
-  alive.on = false
-  document.removeEventListener('visibilitychange', onVisible)
+  here.value = false
+  document.removeEventListener('visibilitychange', goOn)
 })
 
 function resume() {
@@ -207,8 +217,8 @@ const toScene = () => page.value?.scrollIntoView({ block: 'start' })
 // Роботы на «Прокачать ИИ» и «Умном закупе» уходят на совет, пока он идёт (шаг 4)
 const work = useInjectedAgentWork()
 // Открыт свежий совет — страница знает точно; старый протокол — пусть решает пульс
-watch([running, latest], ([on, fresh]) => {
-  work.councilHere.value = on ? true : fresh ? false : null
+watch([running, latest, here], ([on, fresh, shown]) => {
+  work.councilHere.value = !shown ? null : on ? true : fresh ? false : null
 }, { immediate: true })
 onBeforeUnmount(() => {
   work.councilHere.value = null
