@@ -12,8 +12,9 @@ definePageMeta({ layout: 'admin' })
  * этот раздел сделать нужно — там будут хранилище паролей аккаунтов и т. д.
  * секреты»; «да, делай с мастер-паролем».
  *
- * Дверь: «Открыть» → бот присылает владельцу «Да, это я» → раздел открыт 15
- * минут на этой вкладке (сессия — в sessionStorage вкладки). Замок: мастер-
+ * Дверь (с 23.12 — сейф, components/admin/VaultSafe.vue): «Открыть» → бот
+ * присылает владельцу 6 цифр → их вводят на дверце → раздел открыт 15 минут
+ * на этой вкладке (сессия — в sessionStorage вкладки). Замок: мастер-
  * пароль — ключ выводится в браузере и живёт только в памяти; сервер видит
  * шифры. Страницы админки держатся в памяти (NuxtPage keepalive), поэтому
  * ключ и расшифрованное стираются при уходе со страницы (onDeactivated), по
@@ -32,7 +33,12 @@ const key = shallowRef<CryptoKey | null>(null)
 const entries = ref<{ id: string, updatedAt: string, entry: VaultEntry | null }[]>([])
 const now = ref(Date.now())
 const busy = ref(false)
-const waitNote = ref('')
+const code = ref('')
+const codeState = ref<'code' | 'checking' | 'wrong' | 'open'>('code')
+const codeError = ref('')
+const requestId = ref<string | null>(null)
+// Дверца захлопывается при закрытии открытого раздела, а не при первом заходе
+const slam = ref(false)
 const master = ref('')
 const editing = ref<string | 'new' | null>(null)
 const revealed = ref(new Set<string>())
@@ -56,6 +62,7 @@ async function vaultFetch<T>(url: string, options: Record<string, any> = {}): Pr
 
 /** Стереть всё расшифрованное и ключ; locked — забыть и сессию вкладки */
 function wipe(toLocked: boolean) {
+  slam.value = toLocked && ['master', 'setup', 'open'].includes(phase.value)
   key.value = null
   entries.value = []
   master.value = ''
@@ -67,6 +74,9 @@ function wipe(toLocked: boolean) {
   if (toLocked) {
     page.value = null
     session.value = null
+    requestId.value = null
+    code.value = ''
+    codeError.value = ''
     sessionStorage.removeItem(SESSION_KEY)
     phase.value = 'locked'
   }
@@ -135,7 +145,14 @@ const left = computed(() => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 })
 
-// ── дверь: «Открыть» и ожидание ответа в Telegram ────────────────────────────
+// ── дверь: «Открыть» → код из Telegram на дверце сейфа ───────────────────────
+
+const GONE: Partial<Record<VaultUnlockStatus, string>> = {
+  denied: 'Код погашен кнопкой «Это не я» в Telegram',
+  expired: 'Код устарел — попросите новый',
+  burned: 'Код сгорел: 5 неверных попыток — попросите новый',
+  closed: 'Код больше не действует — попросите новый',
+}
 
 async function askOpen() {
   if (busy.value)
@@ -143,33 +160,81 @@ async function askOpen() {
   busy.value = true
   try {
     const r = await adminFetch<{ id: string, session: string, expiresAt: string }>('/api/admin/vault/unlock', { method: 'POST' })
+    if (pollTimer)
+      clearInterval(pollTimer)
     session.value = r.session
+    requestId.value = r.id
+    code.value = ''
+    codeError.value = ''
+    codeState.value = 'code'
+    slam.value = false
     phase.value = 'waiting'
-    waitNote.value = ''
     const until = Date.parse(r.expiresAt)
+    // Следим только за тем, что код погасили («Это не я») или он истёк
     pollTimer = setInterval(async () => {
+      if (codeState.value !== 'code')
+        return
       try {
-        const s = await vaultFetch<{ status: VaultUnlockStatus }>(`/api/admin/vault/unlock/${r.id}`)
-        if (s.status === 'approved') {
-          clearInterval(pollTimer!)
-          pollTimer = null
-          sessionStorage.setItem(SESSION_KEY, r.session)
-          await loadPage()
-        }
-        else if (s.status !== 'pending' || Date.now() > until + 5000) {
+        const s = await adminFetch<{ status: VaultUnlockStatus }>(`/api/admin/vault/unlock/${r.id}`, { headers: { 'x-vault-session': r.session } })
+        if (s.status !== 'pending' && s.status !== 'approved' && GONE[s.status]) {
           wipe(true)
-          toast.error(s.status === 'denied' ? 'Открытие отклонено в Telegram' : 'Ссылка в Telegram устарела — попросите заново')
+          toast.error(GONE[s.status]!)
+        }
+        else if (s.status === 'pending' && Date.now() > until + 5000) {
+          wipe(true)
+          toast.error(GONE.expired!)
         }
       }
       catch {}
-    }, 2000)
+    }, 3000)
   }
   catch (e) {
-    toast.error(errorText(e, 'Не удалось попросить открыть'))
+    toast.error(errorText(e, 'Не удалось попросить код'))
   }
   finally {
     busy.value = false
   }
+}
+
+async function submitCode(value: string) {
+  if (!requestId.value || !session.value || codeState.value !== 'code')
+    return
+  codeState.value = 'checking'
+  codeError.value = ''
+  try {
+    await adminFetch(`/api/admin/vault/unlock/${requestId.value}`, { method: 'POST', body: { code: value }, headers: { 'x-vault-session': session.value } })
+    if (pollTimer)
+      clearInterval(pollTimer)
+    pollTimer = null
+    sessionStorage.setItem(SESSION_KEY, session.value)
+    codeState.value = 'open'
+  }
+  catch (e: any) {
+    const status = e?.statusCode ?? e?.status
+    if (status === 400 || status === 409) {
+      codeError.value = errorText(e, 'Неверный код')
+      codeState.value = 'wrong'
+      setTimeout(() => {
+        if (codeState.value === 'wrong') {
+          code.value = ''
+          codeState.value = 'code'
+        }
+      }, 650)
+      return
+    }
+    if (status === 410 || status === 404) {
+      wipe(true)
+      toast.error(errorText(e, GONE.closed!))
+      return
+    }
+    codeError.value = errorText(e, 'Не удалось проверить код')
+    codeState.value = 'code'
+  }
+}
+
+/** Дверца открылась — дальше мастер-пароль */
+async function safeOpened() {
+  await loadPage()
 }
 
 function cancelWait() {
@@ -343,26 +408,42 @@ const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null)
           <Loader2 class="size-4 animate-spin" /> Проверяю…
         </div>
 
-        <!-- Дверь -->
-        <div v-else-if="phase === 'locked'" class="space-y-3 text-sm" data-testid="vault-locked">
-          <p>Здесь хранятся пароли аккаунтов и секреты. Раздел открывается в два шага:</p>
-          <ol class="list-decimal space-y-1 pl-5 text-muted-foreground">
-            <li>Нажмите «Открыть» — бот пришлёт вам в Telegram «Это вы?». Нажмите там «Да, это я».</li>
-            <li>Введите мастер-пароль. Пароли расшифровываются только в этом браузере.</li>
-          </ol>
-          <Button :disabled="busy" data-testid="vault-open" @click="askOpen">
-            Открыть
-          </Button>
+        <!-- Дверь: сейф -->
+        <div v-else-if="phase === 'locked'" class="flex flex-col items-center gap-4 text-sm" data-testid="vault-locked">
+          <AdminVaultSafe state="locked" model-value="" :slam="slam" />
+          <div class="w-full max-w-md space-y-3">
+            <p>Здесь хранятся пароли аккаунтов и секреты. Сейф открывается в два шага:</p>
+            <ol class="list-decimal space-y-1 pl-5 text-muted-foreground">
+              <li>Нажмите «Открыть» — бот пришлёт вам в Telegram код из 6 цифр. Введите его на дверце сейфа.</li>
+              <li>Введите мастер-пароль. Пароли расшифровываются только в этом браузере.</li>
+            </ol>
+            <Button class="w-full sm:w-auto" :disabled="busy" data-testid="vault-open" @click="askOpen">
+              {{ busy ? 'Прошу код…' : 'Открыть' }}
+            </Button>
+          </div>
         </div>
 
-        <div v-else-if="phase === 'waiting'" class="space-y-3 text-sm" data-testid="vault-waiting">
-          <div class="flex items-center gap-2 rounded-md bg-primary/10 p-3">
-            <Loader2 class="size-4 shrink-0 animate-spin" />
-            <span>Жду подтверждения: в Telegram нажмите «Да, это я». Ссылка действует 5 минут.</span>
+        <div v-else-if="phase === 'waiting'" class="flex flex-col items-center gap-4 text-sm" data-testid="vault-waiting">
+          <AdminVaultSafe v-model="code" :state="codeState" @submit="submitCode" @opened="safeOpened" />
+          <div class="w-full max-w-md space-y-3 text-center">
+            <p v-if="codeState === 'open'" class="font-medium text-green-700" data-testid="vault-code-ok">
+              Код верный — открываю…
+            </p>
+            <template v-else>
+              <p>Бот прислал в Telegram код из 6 цифр — введите его на табло. Код действует 5 минут и подходит один раз.</p>
+              <p v-if="codeError" class="text-destructive" data-testid="vault-code-error">
+                {{ codeError }}
+              </p>
+              <div class="flex flex-wrap justify-center gap-2">
+                <Button variant="outline" size="sm" :disabled="busy || codeState === 'checking'" data-testid="vault-code-again" @click="askOpen">
+                  Прислать новый код
+                </Button>
+                <Button variant="ghost" size="sm" data-testid="vault-code-cancel" @click="cancelWait">
+                  Отмена
+                </Button>
+              </div>
+            </template>
           </div>
-          <Button variant="ghost" size="sm" @click="cancelWait">
-            Отмена
-          </Button>
         </div>
 
         <!-- Мастер-пароль: первый раз -->

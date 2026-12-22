@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createVault, deviceLabel, fromB64, generatePassword, masterPasswordProblem, openEntry, sealEntry, toB64, unlockVault } from '~/utils/secretVault'
+import { createVault, deviceLabel, fromB64, generatePassword, masterPasswordProblem, openEntry, sealEntry, toB64, unlockVault, vaultCodeDigits } from '~/utils/secretVault'
 
 // В тестах меньше повторов PBKDF2 — ради скорости; на сайте 600 000
 const FAST = 100_000
@@ -59,5 +59,16 @@ describe('раздел «Пароли» — шифр', () => {
     expect(deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')).toBe('Safari, iPhone/iPad')
     expect(deviceLabel('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 YaBrowser/24.1 Mobile Safari/537.36')).toBe('Яндекс Браузер, Android')
     expect(deviceLabel('')).toBe('браузер, неизвестная система')
+  })
+})
+
+describe('раздел «Пароли» — код из Telegram', () => {
+  it('берёт только цифры и не больше шести', () => {
+    expect(vaultCodeDigits('482 913')).toBe('482913')
+    expect(vaultCodeDigits('482-913')).toBe('482913')
+    expect(vaultCodeDigits(' 4 8 2 9 1 3 7')).toBe('482913')
+    expect(vaultCodeDigits('Код: 012 345')).toBe('012345')
+    expect(vaultCodeDigits('абв')).toBe('')
+    expect(vaultCodeDigits('')).toBe('')
   })
 })
