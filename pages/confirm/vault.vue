@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { KeyRound, Loader2, ShieldCheck, ShieldX } from 'lucide-vue-next'
+import { KeyRound, Loader2, ShieldX } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'blank' })
 
 /*
- * «Да, это я» для раздела «Пароли» (22.12.2026). Сюда ведёт кнопка из
- * сообщения бота. Входа не нужно: доказательство — сама ссылка, она одна,
- * на 5 минут и только в Telegram владельца. Открыть страницу ссылку не
- * тратит (Telegram открывает ссылки заранее для предпросмотра) — тратит
- * только нажатие кнопки.
+ * «Это не я» для раздела «Пароли» (22.12.2026; с 23.12 — только отказ).
+ * Сюда ведёт кнопка из сообщения бота с кодом. Открывают раздел кодом на
+ * сайте, а здесь его можно только погасить. Входа не нужно: доказательство —
+ * сама ссылка, она одна, на 5 минут и только в Telegram владельца. Открыть
+ * страницу ссылку не тратит (Telegram открывает ссылки заранее для
+ * предпросмотра) — тратит только нажатие кнопки.
  *
  * Как у входа по ссылке (pages/auth/magic.vue): без Referer, без индексации,
  * токен стирается из адреса сразу после чтения.
@@ -23,7 +24,7 @@ useHead({
 
 const route = useRoute()
 const link = ref('')
-const state = ref<'loading' | 'ask' | 'busy' | 'approved' | 'denied' | 'gone'>('loading')
+const state = ref<'loading' | 'ask' | 'busy' | 'denied' | 'gone'>('loading')
 const info = ref<{ device: string, createdAt: string } | null>(null)
 const errorText = (e: any) => e?.data?.message || e?.statusMessage || 'Не получилось'
 const message = ref('')
@@ -43,10 +44,10 @@ onMounted(async () => {
   }
 })
 
-async function decide(approve: boolean) {
+async function deny() {
   state.value = 'busy'
   try {
-    const r = await $fetch<{ status: 'approved' | 'denied' }>('/api/vault-confirm', { method: 'POST', body: { t: link.value, approve } })
+    const r = await $fetch<{ status: 'denied' }>('/api/vault-confirm', { method: 'POST', body: { t: link.value } })
     state.value = r.status
   }
   catch (e) {
@@ -74,28 +75,21 @@ async function decide(approve: boolean) {
 
       <template v-else-if="(state === 'ask' || state === 'busy') && info">
         <p class="text-sm">
-          Открыть раздел на устройстве <span class="font-medium">{{ info.device }}</span>? Запрос в {{ when(info.createdAt) }}.
+          В {{ when(info.createdAt) }} раздел попросили открыть на устройстве <span class="font-medium">{{ info.device }}</span>.
         </p>
         <p class="mt-2 text-sm text-muted-foreground">
-          Раздел откроется на 15 минут только там, где нажали «Открыть». Если вы ничего не открывали — нажмите «Это не я».
+          Если это вы — здесь ничего нажимать не нужно: введите код из сообщения на сайте, на дверце сейфа. Если вы ничего не открывали — нажмите «Это не я», и код перестанет действовать.
         </p>
         <div class="mt-5 flex flex-col gap-2">
-          <Button class="h-11" :disabled="state === 'busy'" data-testid="vault-confirm-yes" @click="decide(true)">
-            Да, это я
-          </Button>
-          <Button variant="outline" class="h-11" :disabled="state === 'busy'" data-testid="vault-confirm-no" @click="decide(false)">
+          <Button variant="destructive" class="h-11" :disabled="state === 'busy'" data-testid="vault-confirm-no" @click="deny">
             Это не я
           </Button>
         </div>
       </template>
 
-      <p v-else-if="state === 'approved'" class="flex items-start gap-2 text-sm" data-testid="vault-confirm-done">
-        <ShieldCheck class="mt-0.5 size-5 shrink-0 text-green-700" />
-        Готово — раздел открылся на том устройстве. Эту страницу можно закрыть.
-      </p>
       <p v-else-if="state === 'denied'" class="flex items-start gap-2 text-sm" data-testid="vault-confirm-done">
         <ShieldX class="mt-0.5 size-5 shrink-0 text-red-700" />
-        Отклонено — раздел не откроется. Если это были не вы, смените пароль Google: кто-то вошёл в админку под вами.
+        Код погашен — раздел не откроется. Если это были не вы, смените пароль Google: кто-то вошёл в админку под вами.
       </p>
       <p v-else class="text-sm text-muted-foreground" data-testid="vault-confirm-gone">
         {{ message }}

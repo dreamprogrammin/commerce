@@ -14,8 +14,11 @@
 export const VAULT_ITERATIONS = 600_000
 /** Раздел открыт после подтверждения в Telegram */
 export const VAULT_OPEN_MS = 15 * 60_000
-/** Ссылка подтверждения действует */
+/** Код из Telegram (и ссылка «Это не я» рядом с ним) действует */
 export const VAULT_LINK_MS = 5 * 60_000
+/** Неверных попыток на один код — дальше он сгорает */
+export const VAULT_CODE_ATTEMPTS = 5
+export const VAULT_CODE_LENGTH = 6
 export const VAULT_MIN_PASSWORD = 12
 const VERIFIER = 'uhti-vault-v1'
 
@@ -52,7 +55,13 @@ export interface VaultPage {
   openUntil: string
 }
 
-export type VaultUnlockStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'closed'
+/** burned — код сгорел после 5 неверных попыток */
+export type VaultUnlockStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'closed' | 'burned'
+
+/** Только цифры, не больше шести: «482 913», «482-913» и вставка из Telegram — одно и то же */
+export function vaultCodeDigits(input: string): string {
+  return (input || '').replace(/\D/g, '').slice(0, VAULT_CODE_LENGTH)
+}
 
 // ── base64 без Buffer: код идёт и в браузер ──────────────────────────────────
 
