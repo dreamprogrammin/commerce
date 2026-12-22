@@ -518,7 +518,7 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           </g>
         </template>
         <!-- сбой: красная лампочка на правом ухе, поверх кепки и берета -->
-        <g v-if="failed" class="cr-turn" :style="turn.ears">
+        <g v-if="failed" class="cr-turn" :style="turn.ears" data-testid="ak-bulb">
           <g :transform="at.lamp">
             <path d="M-10 1 V-5 A10 10 0 0 1 10 -5 V1 Z" fill="#9E1B1B" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" />
             <g class="cr-lamp">

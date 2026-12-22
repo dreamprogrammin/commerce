@@ -101,7 +101,7 @@ let vw = 1366
 let vh = 900
 let phone = false
 /** Для разметки: размер робота и телефон ли (для движка — vw, vh, phone без реактивности) */
-const size = reactive({ w: 60, h: 64, phone: false })
+const size = reactive({ w: 60, h: 86, phone: false })
 function measureViewport() {
   vw = window.innerWidth
   vh = window.innerHeight
@@ -109,7 +109,8 @@ function measureViewport() {
   const w = phone ? 44 : 60
   if (size.w !== w) {
     size.w = w
-    size.h = Math.round(w * 15 / 14)
+    // Поле нового робота (CouncilRobot, 22.12.2026) — 160 × 230
+    size.h = Math.round(w * 23 / 16)
     size.phone = phone
   }
 }
