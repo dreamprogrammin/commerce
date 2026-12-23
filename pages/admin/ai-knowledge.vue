@@ -40,7 +40,9 @@ const phrasesWord = (n: number) => `${num(n)} ${plural(n, 'запрос', 'за�
 // кнопкам, а пока страница открыта, обход видит её точные знания (attach)
 
 const work = useInjectedAgentWork()
-const { refreshing, merchantRefreshing, cleaning, view: team, running: teamRunning, refreshFromGoogle, refreshMerchant, runCleanup } = work
+const { refreshing, cleaning, refreshFromGoogle, runCleanup } = work
+/** У «Библиотеки» своя главная кнопка («Открыть «На одобрение»», «Налить свежее») — «Обновить» тогда белая */
+const libraryMain = ref(false)
 const knowledgePage = {
   panel: ok,
   refresh: async () => {
@@ -233,15 +235,16 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
       <span v-if="ok?.refresh" class="text-[13px] text-muted-foreground" data-testid="ak-updated">
         Обновлено {{ when(ok.refresh.at) }}
       </span>
-      <Button :disabled="refreshing || pending || ok?.key !== 'ok'" data-testid="ak-refresh" @click="refreshFromGoogle()">
+      <Button :variant="libraryMain ? 'outline' : 'default'" :disabled="refreshing || pending || ok?.key !== 'ok'" data-testid="ak-refresh" @click="refreshFromGoogle()">
         <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': refreshing }" />
         {{ refreshing ? 'Обновляю…' : 'Обновить' }}
       </Button>
     </div>
 
-    <!-- Не pending: при server: false на сервере он false, в браузере при гидратации — true, и разметки расходятся -->
-    <Skeleton v-if="!data && !error" class="h-60 w-full rounded-[20px]" />
-    <p v-else-if="error" class="px-1 text-sm text-destructive" data-testid="ak-load-error">
+    <!-- «Библиотека Ухтышки» (23.12.2026): дом с полками, роботы на обходе, под ним — дорога текста и журнал. Пока знания грузятся, показывает силуэты сама -->
+    <AdminLibrary v-if="!error && data?.state !== 'not-installed'" :panel="ok" :reload="refresh" @main="libraryMain = $event" />
+
+    <p v-if="error" class="px-1 text-sm text-destructive" data-testid="ak-load-error">
       Не удалось загрузить: {{ errorText(error, error.message) }}
     </p>
     <p v-else-if="data?.state === 'not-installed'" class="rounded-[20px] bg-amber-50 p-5 text-sm text-amber-900" data-testid="ak-not-installed">
@@ -259,12 +262,6 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
       <p v-else-if="ok.key === 'not-installed'" class="rounded-[20px] bg-amber-50 px-5 py-3 text-sm text-amber-900" data-testid="ak-no-key">
         Нужна миграция 20261202120000 — ключ Search Console
       </p>
-
-      <!-- Команда агентов: Главный будит остальных, над каждым — облако (7.12.2026) -->
-      <AdminAkTeam :view="team" :running="teamRunning" />
-
-      <!-- Как это работает: канистры, склад, дорога (7.12.2026); заменила «Откуда знания» -->
-      <AdminAkFlowMap :panel="ok" :refreshing="refreshing" :merchant-refreshing="merchantRefreshing" @refresh="refreshFromGoogle()" @refresh-merchant="refreshMerchant()" />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <!-- Что ИИ знает -->

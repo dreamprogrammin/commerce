@@ -89,7 +89,7 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
         ? s.results ? { due: pl?.resultsDue ?? 0, waiting: s.results.waiting, nextDay: s.results.nextDay, key: s.results.key, lastBetter: better ? { name: better.name, at: better.checkedAt } : null } : null
         : l?.results ? { due: pl?.resultsDue ?? 0, ...l.results } : null,
       writer: s
-        ? { key: s.key, spentUsd: s.spentUsd, budgetUsd: s.budgetUsd, today: pl?.today ?? s.today, perDay: s.perDay, pending: pl?.pending ?? s.pending.length, queue: s.queue, next: s.next ?? null, failing: failed.writer >= DRAFT_FAILS_PER_DAY }
+        ? { key: s.key, spentUsd: s.spentUsd, budgetUsd: s.budgetUsd, globalOut: s.globalOut, today: pl?.today ?? s.today, perDay: s.perDay, pending: pl?.pending ?? s.pending.length, queue: s.queue, next: s.next ?? null, failing: failed.writer >= DRAFT_FAILS_PER_DAY }
         : l?.writer
           ? { ...l.writer, today: pl?.today ?? 0, pending: pl?.pending ?? 0, queue: Date.now() - emptyAt.value < EMPTY_QUEUE_MS ? 0 : null, next: null, failing: failed.writer >= DRAFT_FAILS_PER_DAY }
           : null,
@@ -244,7 +244,7 @@ export function useAgentTeam(sources: TeamSources, busy: { pouring: Ref<boolean>
           return { ok: false, note: r.last.error }
         if (r.last?.off === 'empty')
           emptyAt.value = Date.now()
-        const why: Record<string, string> = { busy: 'уже пишет другая вкладка или дашборд', limit: 'на сегодня всё', empty: 'очередь пуста', failing: 'модель сегодня сбоила', budget: 'бюджет на месяц кончился', key: 'нет ключа ИИ', migration: 'нужна миграция' }
+        const why: Record<string, string> = { busy: 'уже пишет другая вкладка или дашборд', limit: 'на сегодня всё', empty: 'очередь пуста', failing: 'модель сегодня сбоила', budget: 'бюджет ИИ кончился', key: 'нет ключа ИИ', migration: 'нужна миграция' }
         return { ok: r.last?.off !== 'failing', note: r.stopped ? 'остановлен: вы ушли из админки' : why[r.last?.off ?? ''] ?? 'не написал' }
       }
     }

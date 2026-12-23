@@ -123,7 +123,7 @@ export function useAgentWork() {
       return 'done'
     }
     catch (err) {
-      // Сам при открытии — молча: причина видна в канистре по кнопке
+      // Сам при открытии — молча: причина видна по кнопке «Налить свежее»
       if (manual)
         toast.error('Не налилось', { description: errorText(err, 'Merchant Center не ответил') })
       return 'fail'
@@ -168,8 +168,9 @@ export function useAgentWork() {
       }
       if (last?.off === 'key' && manual)
         toast.warning('ИИ не спрашивали — нет ключа модели', { description: 'Правила сработали; ключ — на странице «Модели ИИ»' })
+      // Свой на месяц или общий на весь сайт — видно там же, где их пополняют
       if (last?.off === 'budget' && loud)
-        toast.warning('ИИ не спрашивали — бюджет агента на месяц кончился', { description: 'Правила сработали; остальное проверится в следующем месяце' })
+        toast.warning('ИИ не спрашивали — кончился бюджет', { description: 'Правила сработали. Сколько осталось — «Платные сервисы»' })
       if (last?.error && loud)
         toast.error('ИИ не ответил', { description: last.error })
       await knowledgeChanged()
@@ -257,6 +258,8 @@ export function useAgentWork() {
     councilHere,
     known: team.known,
     steps: team.steps,
+    /** Черновики обхода — «Библиотеке»: лоток, эталоны, место до и после */
+    drafts: team.drafts.state,
     /** Идёт обход знаний — плашка «идёт обход» в их сцене; у закупа — buy.running */
     running: team.running,
     /** Главный занят — идёт обход знаний или закупа (роботы по админке) */

@@ -35,6 +35,8 @@ export function aiKnowledgeWriteFailure(error: { code?: string, message?: string
 
 type DbError = { code?: string, message: string } | null
 const PAGE = 1000
+/** Самые большие числа спроса — на корешки папок в «Библиотеке»: больше на полку не встаёт */
+const DEMAND_TOP = 22
 /** Идентификаторов в одном .in(): адрес запроса — до ~8 КБ, uuid с запятой в адресе — 39 знаков */
 const IDS_PER_QUERY = 100
 
@@ -146,7 +148,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
 
   const [all, withVolume] = await Promise.all([
     db.from('market_demand_keywords').select('keyword', { count: 'exact', head: true }),
-    db.from('market_demand_keywords').select('keyword', { count: 'exact', head: true }).gt('search_volume', 0),
+    db.from('market_demand_keywords').select('search_volume', { count: 'exact' }).gt('search_volume', 0).order('search_volume', { ascending: false }).limit(DEMAND_TOP),
   ])
 
   return {
@@ -157,7 +159,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
     lists,
     rules: rules.rules,
     stops: rules.stops,
-    demand: { phrases: all.count ?? 0, withVolume: withVolume.count ?? 0 },
+    demand: { phrases: all.count ?? 0, withVolume: withVolume.count ?? 0, top: ((withVolume.data ?? []) as { search_volume: number }[]).map(r => Number(r.search_volume)) },
     cleanup: await aiKnowledgeCleanupState(db, now),
   }
 }

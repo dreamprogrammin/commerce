@@ -416,6 +416,14 @@ async function main() {
     const broke = [await api('/api/admin/ai-agent/run', adminToken, {}), await api('/api/admin/ai-agent/run', adminToken, {})]
     check(broke.every(r => r.json?.off === 'budget') && ai.calls.length === calls, `бюджет $10 кончился — модель не звали: ${broke.map(r => r.text).join(' ')}`)
     check(psql(`SELECT count(*) FROM public.ai_agent_log WHERE status = 'skipped' AND summary = 'Черновики: не писал — кончился бюджет агента на месяц';`) === '1', 'пропуск в журнале — один раз, не на каждое открытие')
+    // Общий бюджет ИИ (23.12.2026) — свой расход мал, а писать не на что: журнал называет, какой именно
+    psql(`UPDATE public.ai_agent_log SET cost_usd = 0 WHERE summary = 'проба: потрачено до края';
+INSERT INTO public.ai_settings (key, value) VALUES ('ai_budget', jsonb_build_object('usd', 0.01, 'since', to_char(now() AT TIME ZONE 'Asia/Almaty', 'YYYY-MM-DD'), 'resetDay', null));`)
+    const shared = [await api('/api/admin/ai-agent/run', adminToken, {}), await api('/api/admin/ai-agent/run', adminToken, {})]
+    const sharedState = (await api('/api/admin/ai-agent/drafts?quiet=1', adminToken)).json?.state
+    check(shared.every(r => r.json?.off === 'budget') && ai.calls.length === calls && sharedState?.globalOut === true && sharedState.spentUsd < 1, `общий бюджет кончился — модель не звали, свой расход ${sharedState?.spentUsd}: ${shared.map(r => r.text).join(' ')}`)
+    check(psql(`SELECT count(*) FROM public.ai_agent_log WHERE status = 'skipped' AND summary = 'Черновики: не писал — кончился общий бюджет ИИ';`) === '1', 'в журнале — «общий бюджет ИИ», один раз')
+    psql(`DELETE FROM public.ai_settings WHERE key = 'ai_budget';`)
 
     // 12) ушли с дашборда посреди записи. Проверка 6.12 (стенд): цикл карточки писал в фоне после перехода,
     //     «На одобрение» получала «занято» и показывала 0 черновиков до перезагрузки (в базе — 3)
@@ -558,7 +566,7 @@ DELETE FROM public.ai_agent_drafts; DELETE FROM public.ai_agent_log; DELETE FROM
 DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 -- Проверки Чистильщика «Прокачать ИИ» по фразам стража (12.12.2026: оставались 19, и ai-team с ai-knowledge не стартовали)
 DELETE FROM public.ai_knowledge_checks;
-DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
+DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic'; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease' OR key = 'ai_budget';
 DELETE FROM public.products WHERE slug LIKE :'p';
 DELETE FROM public.brands WHERE slug = :'b';
 DELETE FROM public.categories WHERE slug IN (:'c', :'r');`, { p: `probe-ad-%-${stamp}`, b: BRAND, c: CHILD, r: ROOT })

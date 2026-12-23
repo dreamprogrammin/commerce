@@ -43,8 +43,8 @@ import { writerBudget } from './usageMeters'
 
 type DbError = { code?: string, message: string } | null
 const PAGE = 1000
-/** Записей журнала на странице */
-const LOG_LIMIT = 10
+/** Записей журнала на странице: в «Библиотеке» у каждого робота — три последних дела, и у того, кто работает реже, тоже */
+const LOG_LIMIT = 40
 
 /** Миграции чистки нет: таблицы или колонки */
 export function cleanupNotInstalled(error: { code?: string } | null | undefined): boolean {
@@ -271,6 +271,7 @@ async function cleanupPass(db: SupabaseClient, adminId: string | null, now: Date
   // Модель — частые первыми, не больше прохода; денег нет — пропускаем
   const batch = toModel.slice(0, CLEANUP_PER_PASS)
   let off: AkCleanupResult['off'] = null
+  let purse = 'бюджет агента на месяц'
   let failure: string | null = null
   const spent = { input: 0, output: 0, cost: 0 }
   let model: string | null = null
@@ -279,6 +280,8 @@ async function cleanupPass(db: SupabaseClient, adminId: string | null, now: Date
     const globalOut = global?.budgetUsd != null && global.spentUsd != null && global.spentUsd >= global.budgetUsd
     if (agent >= AGENT_BUDGET_USD || globalOut) {
       off = 'budget'
+      if (globalOut)
+        purse = 'общий бюджет ИИ'
     }
     else {
       const loaded = await loadTextAsk(db, { system: CLEANUP_PROMPT, schema: CLEANUP_SCHEMA as unknown as Record<string, unknown>, name: 'search_cleanup', what: 'проверять запросы' })
@@ -349,7 +352,7 @@ async function cleanupPass(db: SupabaseClient, adminId: string | null, now: Date
   if (kept.length)
     parts.push(`оставлено по названию страницы ${kept.length}`)
   if (off === 'budget')
-    parts.push('ИИ не спрашивали — кончился бюджет агента на месяц')
+    parts.push(`ИИ не спрашивали — кончился ${purse}`)
   if (off === 'key')
     parts.push('ИИ не спрашивали — нет ключа модели')
   if (failure)

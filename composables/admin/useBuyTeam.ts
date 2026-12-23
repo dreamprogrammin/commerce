@@ -1,6 +1,6 @@
 import type { BuyFacts, BuyStep, BuyStepId } from '@/utils/buyTeam'
 import { adminFetch } from '@/utils/adminFetch'
-import { BUY_STEPS, buySteps, buyView, buyWork } from '@/utils/buyTeam'
+import { BUY_STEPS, buyMoneyWhy, buySteps, buyView, buyWork } from '@/utils/buyTeam'
 import { plural } from '@/utils/restockOrder'
 
 interface CollectRun { off?: string, added?: number, read?: number, failed?: number, noKey?: boolean, more?: boolean, error?: string }
@@ -57,7 +57,7 @@ export function useBuyTeam() {
           if (r.off === 'busy')
             return i ? { ok: true, note: 'дальше собирает другая вкладка' } : { ok: true, skip: true, note: 'собирает другая вкладка' }
           if (r.off === 'money')
-            return { ok: true, skip: true, note: 'бюджет закупа на месяц кончился' }
+            return { ok: true, skip: true, note: buyMoneyWhy(facts.value?.money) }
           if (r.error)
             return { ok: false, note: `канал не собрался: ${r.error}${sum.added ? `; до этого новых постов ${n(sum.added)}` : ''}` }
           if (r.off)
@@ -85,7 +85,7 @@ export function useBuyTeam() {
           if (r.off === 'key')
             return { ok: false, note: 'нет ключа модели' }
           if (r.off === 'money')
-            return { ok: true, skip: true, note: 'бюджет закупа на месяц кончился' }
+            return { ok: true, skip: true, note: buyMoneyWhy(facts.value?.money) }
           if (r.off)
             break
           sum.queries += r.queries ?? 0
@@ -140,7 +140,7 @@ export function useBuyTeam() {
           if (r.off === 'busy' && !names.length)
             return { ok: true, skip: true, note: 'пишет другая вкладка' }
           if (r.off === 'money' && !names.length)
-            return { ok: true, skip: true, note: 'бюджет закупа на месяц кончился' }
+            return { ok: true, skip: true, note: buyMoneyWhy(facts.value?.money) }
           if (r.off || !r.name)
             break
           names.push(r.name)

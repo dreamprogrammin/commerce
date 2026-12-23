@@ -1,9 +1,9 @@
 /**
- * Страж «Команда агентов» на «Прокачать ИИ» (7.12.2026). Владелец: «я там
+ * Страж «Обход Главного в библиотеке» на «Прокачать ИИ» (7.12.2026; с 23.12.2026
+ * роботов показывает «Библиотека Ухтышки» вместо «Команды агентов»). Владелец: «я там
  * сделал робота он типа главный агент оркестратор и должен пинать других
- * агентов … другим агентам тоже должен быть аватар робота … анимации их работ
- * в действительности и над ними облака о чём они думают и что планируют
- * делать»; на план — «начинай» (вариант 1: по-настоящему, пока открыта страница).
+ * агентов … анимации их работ в действительности»; на план — «начинай»
+ * (вариант 1: по-настоящему, пока открыта страница).
  *
  * Пока страница открыта, Главный по очереди будит тех, у кого есть работа:
  * налив → чистка → спрос → итоги → черновики. Google (Search Console и
@@ -11,6 +11,10 @@
  * Anthropic (127.0.0.1:8788): отвечает и на чистку, и на черновики, с
  * задержкой — чтобы успеть увидеть, кто чем занят. Раздел, товары и
  * одобренный 40 дней назад черновик — пробные; всё убирается в finally.
+ *
+ * Роботы в библиотеке идут чуть позади настоящей работы, поэтому страж не ловит
+ * кадры, а читает запись всего, что страница показала (WATCH). Провод Главного к
+ * тому, кого он будит, остался только на «Умном закупе» — check-admin-buy-team.mjs.
  *
  *   SHOTS=<папка> node check-admin-ai-team.mjs --base=http://localhost:3142
  *   (сервер — с SEARCH_CONSOLE_STUB_URL=http://127.0.0.1:8792 и AI_STUB_URL=http://127.0.0.1:8788)
@@ -122,6 +126,7 @@ const JUNK_AI = 'que marca es'
 const LATE = 'зачем жирафу длинная шея'
 const LATE_LG = 'почему зебра полосатая'
 const LATE_MD = 'почему у слона хобот'
+const LATE_STILL = 'зачем зайцу длинные уши'
 // Две вкладки разом (8.12.2026): новые запросы следующего налива — их разбирает только модель
 const NEW_A = 'подарок на годик'
 const NEW_B = 'что подарить на год'
@@ -322,58 +327,31 @@ const AGENT_POSTS = [
 ]
 
 /**
- * Провод не должен перечёркивать текст, облака и планшет (7.12: на 1366 он шёл по подписи
- * Главного и по имени Проверяющего). Каждый отрезок пути — с подложкой 6 px — против строк
- * текста секции и рамок облаков; роботы не в счёт — провод от ног одного к ногам другого.
+ * Записывает на странице всё, что показывает библиотека: пилюлю, строку, доску и кто работает.
+ * Роботы проходят шаг за секунды, и поймать нужный кадр ожиданием нельзя, а в записи видно
+ * и порядок, и мигание, и лишнего работника. Уходит в страницу целиком — снаружи ничего не берёт
  */
-async function crossings(pg) {
-  return pg.evaluate(() => {
-    const path = document.querySelector('[data-testid=ak-team-wire]')
-    if (!path)
-      return null
-    const box = path.ownerSVGElement.getBoundingClientRect()
-    const tokens = path.getAttribute('d').match(/[MHV]|-?\d+(?:\.\d+)?/g) ?? []
-    const segs = []
-    let x = 0
-    let y = 0
-    for (let i = 0; i < tokens.length;) {
-      const cmd = tokens[i++]
-      if (cmd === 'M') {
-        x = Number(tokens[i++])
-        y = Number(tokens[i++])
-      }
-      else if (cmd === 'H') {
-        const nx = Number(tokens[i++])
-        segs.push([x, y, nx, y])
-        x = nx
-      }
-      else if (cmd === 'V') {
-        const ny = Number(tokens[i++])
-        segs.push([x, y, x, ny])
-        y = ny
-      }
+function WATCH() {
+  const rows = window.__library = []
+  let last = ''
+  const look = () => {
+    const board = document.querySelector('[data-testid=library-board]')
+    if (!board)
+      return
+    const text = id => (board.querySelector(`[data-testid=${id}]`)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const row = {
+      mode: board.dataset.mode,
+      pill: text('library-pill'),
+      line: text('library-line'),
+      plan: [...board.querySelectorAll('[data-testid=library-plan] li')].map(e => `${e.dataset.step}:${e.dataset.status}`).join(' '),
+      work: [...board.querySelectorAll('[data-testid=library-robot][data-mood=work]')].map(e => e.dataset.robot).join(),
     }
-    const pad = 3
-    const rects = segs.map(([x1, y1, x2, y2]) => ({ l: box.left + Math.min(x1, x2) - pad, r: box.left + Math.max(x1, x2) + pad, t: box.top + Math.min(y1, y2) - pad, b: box.top + Math.max(y1, y2) + pad }))
-    const hit = b => rects.some(r => r.l < b.right && r.r > b.left && r.t < b.bottom && r.b > b.top)
-    const out = []
-    const team = document.querySelector('[data-testid=ak-team]')
-    const walker = document.createTreeWalker(team, NodeFilter.SHOW_TEXT)
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const text = n.textContent.replace(/\s+/g, ' ').trim()
-      if (!text || n.parentElement.closest('svg'))
-        continue
-      const range = document.createRange()
-      range.selectNodeContents(n)
-      if ([...range.getClientRects()].some(hit))
-        out.push(`«${text.slice(0, 40)}»`)
-    }
-    for (const el of team.querySelectorAll('[data-testid=ak-team-cloud], [data-testid=ak-team-plan]')) {
-      if (hit(el.getBoundingClientRect()))
-        out.push(el.dataset.testid)
-    }
-    return out
-  })
+    const key = JSON.stringify(row)
+    if (key !== last)
+      rows.push(row)
+    last = key
+  }
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-mode', 'data-mood', 'data-status'] })
 }
 
 async function main() {
@@ -432,6 +410,7 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 })
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
+    await ctx.addInitScript(WATCH)
     const posts = []
     const pulses = []
     const reads = []
@@ -468,64 +447,80 @@ async function main() {
     if (loginError)
       throw new Error(`вход: ${loginError}`)
 
-    const MAIN = '[data-testid=ak-team-main]'
-    const BOT = id => `[data-testid=ak-team-robot][data-robot=${id}]`
-    const STEP = id => `[data-testid=ak-team-step][data-step=${id}]`
+    const TEAM = '[data-testid=library]'
+    const BOT = id => `[data-testid=library-robot][data-robot=${id}]`
+    const STEP = id => `[data-testid=library-plan] li[data-step=${id}]`
+    const PLATE = id => `[data-testid=library-plate][data-shelf=${id}]`
     const textOf = async loc => sp(await loc.textContent())
-    const think = id => textOf(page.locator(`${id === 'main' ? MAIN : BOT(id)} [data-testid=ak-team-think]`))
-    const next = id => textOf(page.locator(`${id === 'main' ? MAIN : BOT(id)} [data-testid=ak-team-next]`))
     const attr = (sel, a) => page.locator(sel).first().getAttribute(a)
     const until = (fn, arg, timeout = 30000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false)
-    const plan = () => page.locator('[data-testid=ak-team-step]').evaluateAll(els => els.map(e => `${e.dataset.step}:${e.dataset.status}:${(e.querySelector('[data-testid=ak-team-step-note]')?.textContent ?? '').replace(/\s+/g, ' ').trim()}`))
-    const planSettled = () => until(() => {
-      const s = [...document.querySelectorAll('[data-testid=ak-team-step]')]
-      return s.length === 5 && s.every(e => ['done', 'skip', 'fail'].includes(e.dataset.status)) && !document.querySelector('[data-testid=ak-team-running]')
-    }, null, 120000)
+    /** Ждать, что библиотека покажет: строка у пилюли, по регэкспу */
+    const lineIs = (pg, re, ms = 30000) => pg.waitForFunction(([src]) => new RegExp(src).test((document.querySelector('[data-testid=library-line]')?.textContent ?? '').replace(/\s+/g, ' ').trim()), [re.source], { timeout: ms }).then(() => true, () => false)
+    const plan = (pg = page) => pg.locator('[data-testid=library-plan] li').evaluateAll(els => els.map(e => `${e.dataset.step}:${e.dataset.status}`).join(' '))
+    /** Обход кончился и на сцене: шаги с итогом, никто не работает, библиотека ждёт или спит */
+    const settled = (pg = page) => pg.waitForFunction(() => {
+      const s = [...document.querySelectorAll('[data-testid=library-plan] li')]
+      return s.length === 5 && s.every(e => ['done', 'skip', 'fail'].includes(e.dataset.status)) && ['waiting', 'done', 'failed'].includes(document.querySelector('[data-testid=library-board]')?.dataset.mode)
+        && !document.querySelector('[data-testid=library-robot][data-mood=work]')
+    }, null, { timeout: 120000 }).then(() => true, () => false)
+    const waitTrue = async (fn, ms) => {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(200)) {
+        if (await fn())
+          return true
+      }
+      return false
+    }
+    /** Что библиотека показывала с прошлого раза, без повторов подряд */
+    const seen = (pg = page) => pg.evaluate(() => window.__library.splice(0))
+    const chain = (rows, key) => rows.map(r => r[key]).filter(Boolean).filter((v, i, a) => v !== a[i - 1])
+    const shot = (pg, name) => SHOTS && pg.locator('[data-testid=library-board]').screenshot({ path: `${SHOTS}/${name}.png` })
+    const DONE = 'pour:done clean:done demand:done results:done drafts:done'
 
     // 3) открыли «Прокачать ИИ» — Главный по очереди будит тех, у кого есть работа
     await page.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-    check(await until(sel => document.querySelector(sel)?.dataset.mood === 'drink', MAIN), 'налив: Главный пьёт данные')
-    check(await attr(STEP('pour'), 'data-status') === 'run' && (await textOf(page.locator(`${MAIN} [data-testid=ak-team-label]`))) === 'пьёт данные', `в плане налив идёт: ${await attr(STEP('pour'), 'data-status')}`)
-    if (SHOTS)
-      await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-drink-1366.png` })
+    // Аренду черновика сервер держит, пока пишет модель (3 с на черновик); сцена к этому времени ещё в пути — следим сразу
+    const leased = waitTrue(async () => posts.includes('run') && (await api('/api/admin/ai-agent/team', adminToken)).json?.state?.writing === true, 60000)
+    check(await lineIs(page, /^Главный принимает почту из Google$/) && await attr(BOT('main'), 'data-mood') === 'work', 'налив: Главный принимает почту')
+    check(await plan() === 'pour:run clean:wait demand:wait results:wait drafts:wait' && await textOf(page.locator('[data-testid=library-pill]')) === 'Идёт обход · 1 из 5', `на доске идёт почта, остальное ждёт: ${await plan()}`)
+    check((await textOf(page.locator('[data-testid=library-say]'))).startsWith('Принимаю почту: Search Console'), `облако Главного: «${await textOf(page.locator('[data-testid=library-say]'))}»`)
+    await shot(page, 'library-pour-1366')
 
-    check(await until(([m, c]) => document.querySelector(m)?.dataset.target === 'cleaner' && document.querySelector(c)?.dataset.mood === 'clean', [MAIN, BOT('cleaner')]), 'чистка: Главный будит Чистильщика, тот метёт')
-    check((await think('main')).startsWith('Бужу Чистильщика: ') && (await textOf(page.locator(`${MAIN} [data-testid=ak-team-label]`))) === 'будит Чистильщика', `облако Главного: «${await think('main')}»`)
-    check((await think('cleaner')).startsWith('Разбираю ') && (await think('cleaner')).endsWith('мусор и чужие магазины — в «Не использовать»'), `облако Чистильщика: «${await think('cleaner')}»`)
-    const wireClean = await attr('[data-testid=ak-team-wire]', 'd')
-    check(/^M \d+ \d+ V \d+ H \d+ V \d+ H \d+ V \d+$/.test(wireClean ?? '') && await page.locator('[data-testid=ak-team-spark]').count() === 1, `к Чистильщику — провод из-под ног Главного, по полу, и искра: ${wireClean}`)
-    const hitsClean = await crossings(page)
-    check(hitsClean?.length === 0, `провод к Чистильщику ничего не перечёркивает: ${hitsClean?.join(', ')}`)
-    // Четверо — в ряд, на одной высоте: под их ногами идёт «пол» провода (7.12 Проверяющий стоял выше остальных)
-    const tops = await page.locator('[data-testid=ak-team-robot] svg.ak-robot').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)))
-    check(tops.length === 4 && Math.max(...tops) - Math.min(...tops) <= 1, `роботы команды стоят в ряд на одной высоте: ${tops.join(', ')}`)
-    // Провод кончается у ног того, кого будят
-    const cleanerFeet = await page.locator(`${BOT('cleaner')} svg.ak-robot`).boundingBox()
-    const sceneBox = await page.locator('[data-testid=ak-team-wire]').evaluate(e => e.ownerSVGElement.getBoundingClientRect().toJSON())
-    const wire = (wireClean ?? '').match(/\d+/g)?.map(Number) ?? []
-    const ex = sceneBox.x + wire.at(-2)
-    const ey = sceneBox.y + wire.at(-1)
-    check(Math.abs(ex - (cleanerFeet.x + cleanerFeet.width / 2)) < 3 && ey > cleanerFeet.y + cleanerFeet.height * 0.8 && ey <= cleanerFeet.y + cleanerFeet.height, `конец провода — у ног Чистильщика (${Math.round(ex)},${Math.round(ey)}; робот ${Math.round(cleanerFeet.x)}…${Math.round(cleanerFeet.x + cleanerFeet.width)}, низ ${Math.round(cleanerFeet.y + cleanerFeet.height)})`)
-    if (SHOTS)
-      await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-clean-1366.png` })
+    // Чистильщик: робот идёт к полке чуть позже настоящей чистки, но слова и число — её
+    check(await lineIs(page, /^Чистильщик разбирает 6 новых запросов$/), `чистка: «${await textOf(page.locator('[data-testid=library-line]'))}»`)
+    const swept = await until(([c, s]) => document.querySelector(c)?.dataset.mood === 'work' && document.querySelector(s), [BOT('cleaner'), '[data-testid=library-say]'])
+    const cleanerSays = await textOf(page.locator('[data-testid=library-say]'))
+    check(swept && cleanerSays.startsWith('Разбираю 6 новых запросов: мусор и чужие магазины — в «Не использовать»'), `облако Чистильщика: «${cleanerSays}»`)
+    // Метёт у своей полки: ноги — под «Запросами из Google», а не где попало
+    const place = await page.evaluate(([bot, shelf]) => {
+      const b = document.querySelector(bot).getBoundingClientRect()
+      const s = document.querySelector(shelf).getBoundingClientRect()
+      return { x: Math.round(b.left + b.width / 2), y: Math.round(b.bottom), shelf: [Math.round(s.left), Math.round(s.right), Math.round(s.top), Math.round(s.bottom)] }
+    }, [BOT('cleaner'), '[data-testid=library-shelf][data-shelf=phrases]'])
+    check(place.x >= place.shelf[0] && place.x <= place.shelf[1] && place.y > place.shelf[2] && place.y <= place.shelf[3] + 4, `Чистильщик — у полки «Запросы из Google»: ${JSON.stringify(place)}`)
+    await shot(page, 'library-clean-1366')
 
-    check(await until(([m, w]) => document.querySelector(m)?.dataset.target === 'writer' && document.querySelector(w)?.dataset.mood === 'type', [MAIN, BOT('writer')], 60000), 'черновики: Главный будит Писателя, тот печатает')
-    check((await think('writer')).startsWith('Пишу ') && (await think('writer')).endsWith('-й черновик из 5 за сегодня'), `облако Писателя: «${await think('writer')}»`)
-    const hitsWriter = await crossings(page)
-    check(hitsWriter?.length === 0, `провод к Писателю — под ногами всех, ничего не перечёркивает: ${hitsWriter?.join(', ')}`)
-    // «Печатает» загорается, как только вкладка позвала агента; аренду сервер берёт чуть позже — и держит, пока пишет модель (3 с)
-    let leaseNow = null
-    for (const t0 = Date.now(); Date.now() - t0 < 6000 && !leaseNow?.writing; await page.waitForTimeout(200))
-      leaseNow = (await api('/api/admin/ai-agent/team', adminToken)).json?.state
-    check(leaseNow?.writing === true, `пульс видит аренду черновика: пишет ${leaseNow?.writing}`)
-    if (SHOTS)
-      await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-1366.png` })
+    check(await leased, 'пульс видит аренду черновика, пока пишет модель')
+    check(await lineIs(page, /^Писатель пишет [1-3]-й черновик из 5$/, 90000), `черновики: «${await textOf(page.locator('[data-testid=library-line]'))}»`)
+    const typed = await until(sel => /^Пишу [1-3]-й черновик из 5 за сегодня/.test(document.querySelector(sel)?.textContent.replace(/\s+/g, ' ').trim() ?? ''), '[data-testid=library-say]', 45000)
+    check(typed && await attr(BOT('writer'), 'data-mood') === 'work', `Писатель за столом печатает: «${await textOf(page.locator('[data-testid=library-say]')).catch(() => '')}»`)
+    await shot(page, 'library-type-1366')
 
-    check(await planSettled(), `обход закончен: ${(await plan()).join(' · ')}`)
-    const steps = await plan()
+    check(await settled(), `обход закончен: ${await plan()}`)
+    const shown = await seen()
+    const lines = chain(shown, 'line').filter(l => l !== 'Главный смотрит, у кого есть работа').map(l => l.replace(/Писатель пишет [1-3]-й/, 'Писатель пишет N-й')).filter((v, i, a) => v !== a[i - 1])
+    check(lines.join(' → ') === ['Главный принимает почту из Google', 'Чистильщик разбирает 6 новых запросов', 'Счётчик пересчитывает спрос товаров', 'Проверяющий сравнивает место у 1 текста', 'Писатель пишет N-й черновик из 5', '3 черновика ждут вас'].join(' → '), `библиотека показала обход по порядку: ${lines.join(' → ')}`)
+    const pills = chain(shown, 'pill')
+    check(pills.join() === ['Открываем библиотеку', ...[1, 2, 3, 4, 5].map(i => `Идёт обход · ${i} из 5`), 'Ждут вас'].join(), `пилюля — без миганий: ${pills.join(' → ')}`)
+    // Доска: каждый шаг ждал, шёл и кончился; сбоев и прочерков не было
+    const boards = chain(shown, 'plan').map(p => Object.fromEntries(p.split(' ').map(x => x.split(':'))))
+    const ways = ['pour', 'clean', 'demand', 'results', 'drafts'].map(id => `${id}: ${boards.map(b => b[id]).filter((v, i, a) => v !== a[i - 1]).join('→')}`)
+    check(ways.every(w => /: (?:wait→)?run→done$/.test(w)) && await plan() === DONE, `доска: ${ways.join(', ')}`)
+    // Работает на сцене всегда один, и именно тот, о ком строка
+    const NAMES = { main: 'Главный', cleaner: 'Чистильщик', counter: 'Счётчик', checker: 'Проверяющий', writer: 'Писатель' }
+    const crowd = shown.filter(r => r.mode === 'tour' && r.work && (r.work.includes(',') || !(r.line.startsWith(NAMES[r.work]) || r.line === 'Главный смотрит, у кого есть работа')))
+    check(!crowd.length, `на сцене работает один — тот, о ком строка: ${crowd.slice(0, 3).map(r => `${r.work} / ${r.line}`).join(' | ')}`)
+
     const volume = psql(`SELECT count(*) FILTER (WHERE search_volume IS NOT NULL) || '|' || count(*) FROM public.product_search_volume;`).split('|').map(Number)
-    const demandNote = volume[0] ? `у ${ru(volume[0])} из ${ru(volume[1])} товаров есть цифра` : `товаров ${ru(volume[1])}, цифр спроса нет`
-    check(steps.join(' · ') === sp(['pour:done:налито', 'clean:done:проверено 6, убрано 2', `demand:done:${demandNote}`, 'results:done:проверено 1', 'drafts:done:готово: 3 черновика'].join(' · ')), `план дня с отметками: ${steps.join(' · ')}`)
     const order = posts.filter((p, i) => posts.indexOf(p) === i)
     const expected = mcInstalled ? ['refresh', 'merchant', 'cleanup', 'demand', 'results', 'run'] : ['refresh', 'cleanup', 'demand', 'results', 'run']
     const pourEnds = Math.max(posts.indexOf('refresh'), mcInstalled ? posts.indexOf('merchant') : -1)
@@ -539,29 +534,52 @@ async function main() {
       === `${PRODUCTS.a} | ${PRODUCTS.b} | ${CHILD_NAME}`, 'черновики — «А», «Б» и раздел; «Итог» одобрен и поднялся — не трогаем')
     check(psql(`SELECT result_verdict FROM public.ai_agent_drafts WHERE id = :'id';`, { id: ids.result }) === 'better', 'итог «Итога» — поднял страницу')
 
-    // Облака после обхода — по живым цифрам
+    // Таблички после обхода — живые числа базы
     const known = Number(psql(`SELECT phrases FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`))
-    const goods = mcInstalled ? Number(psql(`SELECT products FROM public.ai_merchant_refreshes ORDER BY id DESC LIMIT 1;`)) : null
-    const shopping = goods === null ? '' : `, ${goods} ${plural(goods, 'товар', 'товара', 'товаров')} из «Покупок»`
-    const knowLine = `Я знаю ${known} ${plural(known, 'запрос', 'запроса', 'запросов')} из Google${shopping}, 0 ваших правил, 1 образец.`
-    check(await attr(MAIN, 'data-mood') === 'ready' && await textOf(page.locator(`${MAIN} [data-testid=ak-team-label]`)) === 'план выполнен' && await think('main') === knowLine
-      && await next('main') === 'Завтра обойду всех снова — когда откроете админку', `Главный: «${await think('main')}» (ждали «${knowLine}») / «${await next('main')}»`)
-    check(await attr(BOT('cleaner'), 'data-mood') === 'sleep' && await think('cleaner') === 'Проверены все запросы: 6, в «Не использовать» убрал 2', `Чистильщик: «${await think('cleaner')}»`)
-    const counterThink = volume[0] ? `У ${ru(volume[0])} из ${ru(volume[1])} товаров есть цифра спроса` : 'Цифр спроса нет — Писатель смотрит на показы в Google'
-    check(await attr(BOT('counter'), 'data-mood') === 'sleep' && await think('counter') === sp(counterThink) && await next('counter') === 'Пересчитаю завтра', `Счётчик спроса: «${await think('counter')}»`)
-    check(await attr(BOT('checker'), 'data-mood') === 'happy' && await think('checker') === `Ура! Страница «${PRODUCTS.r}» поднялась в Google — текст в образцы`, `Проверяющий: «${await think('checker')}»`)
-    check(await attr(BOT('writer'), 'data-mood') === 'wait' && await think('writer') === 'Жду вас: 3 черновика на одобрении' && await page.locator(`${BOT('writer')} [data-testid=ak-team-link]`).getAttribute('href') === '/admin/ai-drafts', `Писатель: «${await think('writer')}» и ссылка на «На одобрение»`)
-    const money = await textOf(page.locator('[data-testid=ak-team-money]'))
-    check(money === `Расход агента за ${MONTH}: $${(Number(psql(`SELECT sum(cost_usd) FROM public.ai_agent_log;`))).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} из $10,00`, `на планшете — расход: «${money}»`)
-    // На складе робота больше нет — он Главный в команде
-    check(await page.locator('[data-testid=ak-robot]').count() === 0 && await page.locator('[data-testid=ak-team] svg.ak-robot').count() === 5, 'роботов пять, все в команде; на складе отдельного нет')
+    const goods = mcInstalled ? Number(psql(`SELECT products FROM public.ai_merchant_refreshes ORDER BY id DESC LIMIT 1;`)) : 0
+    const plates = await page.locator('[data-testid=library-plate]').evaluateAll(els => els.map(e => `${e.dataset.shelf}:${e.querySelector('b')?.textContent.replace(/\s+/g, ' ') ?? 0}`).join(' '))
+    const want = { phrases: known, shopping: goods, demand: volume[0], words: 0, rules: 0, stops: 2, gold: 0, examples: 1, approved: 1 }
+    check(plates === Object.entries(want).map(([k, v]) => `${k}:${v ? ru(v) : 0}`).join(' '), `числа на табличках — из базы: ${plates}`)
+    check(await textOf(page.locator('[data-testid=library-tray] b')) === '3' && await attr('[data-testid=library-tray]', 'href') === '/admin/ai-drafts', 'в лотке — 3 черновика, ведёт в «На одобрение»')
+    check(await textOf(page.locator('[data-testid=library-main]')) === 'Открыть «На одобрение»' && await attr('[data-testid=library-main]', 'href') === '/admin/ai-drafts', 'главная кнопка — «Открыть «На одобрение»»')
+    // Домой роботы идут спокойным шагом, уже после обхода
+    const home = await until(() => [...document.querySelectorAll('[data-testid=library-robot]')].filter(e => !e.disabled).map(e => `${e.dataset.robot}:${e.dataset.mood}`).join(' ') === 'main:calm cleaner:sleep counter:sleep checker:sleep writer:happy')
+    check(home, `роботов дома пять: Писатель ждёт вас, остальные спят: ${await page.locator('[data-testid=library-robot]').evaluateAll(els => els.filter(e => !e.disabled).map(e => `${e.dataset.robot}:${e.dataset.mood}`).join(' '))}`)
+    const road = await page.locator('[data-testid=library-road] small').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()).join(' | '))
+    check(road === 'сегодня 3 из 5 | ждут: 3 | в пути: 0 | поднял 1 · без изменений 0 · хуже 0', `дорога одного текста: ${road}`)
+    const money = await textOf(page.locator('[data-testid=library-money]'))
+    check(money === `Расход агента за ${MONTH}$${(Number(psql(`SELECT sum(cost_usd) FROM public.ai_agent_log;`))).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} из $10,00`, `расход: «${money}»`)
 
-    // 4) второе открытие — работы ни у кого нет: никого не будят, каждый говорит почему
+    // Журнал: пять последних записей базы; почту Главный в журнал агента не пишет — она в его карточке
+    const rows = psql(`SELECT summary FROM public.ai_agent_log ORDER BY id DESC LIMIT 5;`).split('\n').map(sp)
+    const entries = await page.locator('[data-testid=library-log-entry] > span:not(.lb-head)').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()))
+    check(entries.length === 5 && entries.join(' | ') === rows.join(' | '), `журнал — пять последних записей: ${entries.join(' | ')}`)
+    const deeds = async (id) => {
+      await page.locator(BOT(id)).click({ force: true })
+      const card = page.locator('[data-testid=library-card]')
+      await card.waitFor({ timeout: 5000 })
+      const list = await card.locator('li').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim().replace(/^сегодня, \d\d:\d\d/, '')))
+      await page.keyboard.press('Escape')
+      await card.waitFor({ state: 'detached', timeout: 5000 })
+      return list
+    }
+    const mainDeeds = (await deeds('main')).sort()
+    const pages = psql(`SELECT pages FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`)
+    const mail = [`Почта из Google: ${known} ${plural(known, 'запрос', 'запроса', 'запросов')} по ${pages} ${plural(Number(pages), 'странице', 'страницам', 'страницам')}, новых — ${known}`, ...(mcInstalled ? [`Почта Merchant Center: ${goods} ${plural(goods, 'товар', 'товара', 'товаров')}, 300 показов в «Покупках»`] : [])].sort()
+    check(mainDeeds.join(' | ') === mail.join(' | '), `карточка Главного — обе почты: ${mainDeeds.join(' | ')}`)
+    const writerDeeds = await deeds('writer')
+    check(writerDeeds.length === 3 && writerDeeds.every(d => d.startsWith('Черновик «')), `карточка Писателя — три последних дела: ${writerDeeds.join(' | ')}`)
+    // Прежней сцены с канистрами и второй команды роботов на странице нет
+    check(await page.locator('[data-testid=ak-team], [data-testid=ak-flow], [data-testid=admin-robots]').count() === 0, 'прежней «Команды агентов» и ходячих роботов на странице нет')
+
+    // 4) второе открытие — работы ни у кого нет: никого не будят, на доске — сделанное сегодня
     posts.length = 0
     await page.reload({ waitUntil: 'load' })
-    check(await planSettled(), 'второй обход закончился')
-    const again = await plan()
-    check(again[0].startsWith('pour:skip:свежее — налито ') && again.slice(1).join(' · ') === ['clean:skip:нечего — все запросы проверены', 'demand:skip:сегодня уже посчитан', 'results:skip:проверять нечего', 'drafts:skip:очередь пуста'].join(' · ') && posts.length === 0, `второе открытие — все пропущены, запросов агенту нет: ${again.join(' · ')} (${posts.join(', ')})`)
+    check(await settled(), 'второй обход закончился')
+    await page.waitForTimeout(1500)
+    const again = await seen()
+    check(posts.length === 0 && await plan() === DONE, `второе открытие — запросов агенту нет (${posts.join(', ')}), сделанное сегодня — с галочками: ${await plan()}`)
+    check(chain(again, 'pill').join() === 'Открываем библиотеку,Ждут вас' && !again.some(r => r.work), `никого не будили: ${chain(again, 'pill').join(' → ')}`)
 
     // 4б) две вкладки разом и перезагрузка посреди налива (8.12.2026). Налив и чистку делает одна
     // вкладка, вторая пропускает — а не делает то же самое ещё раз. Без аренды на сервере обе наливали
@@ -576,18 +594,16 @@ async function main() {
         pours: mcInstalled ? Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) : 0,
         cleanups: Number(psql(`SELECT count(*) FROM public.ai_agent_log WHERE task = 'cleanup';`)),
       })
-      const stepOf = (pg, id) => pg.locator(STEP(id)).evaluate(e => `${e.dataset.status}:${(e.querySelector('[data-testid=ak-team-step-note]')?.textContent ?? '').replace(/\s+/g, ' ').trim()}`).catch(() => null)
-      const stepIs = (pg, id, status, ms = 20000) => pg.waitForFunction(([sel, st]) => document.querySelector(sel)?.dataset.status === st, [STEP(id), status], { timeout: ms }).then(() => true, () => false)
-      const settled = pg => pg.waitForFunction(() => {
-        const s = [...document.querySelectorAll('[data-testid=ak-team-step]')]
-        return s.length === 5 && s.every(e => ['done', 'skip', 'fail'].includes(e.dataset.status)) && !document.querySelector('[data-testid=ak-team-running]')
-      }, null, { timeout: 120000 }).then(() => true, () => false)
-      const waitTrue = async (fn, ms) => {
-        for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(200)) {
-          if (fn())
-            return true
-        }
-        return false
+      /** Что ответил сервер вкладке на её просьбу: busy — уже делает другая */
+      const offOf = (pg, name) => {
+        const path = AGENT_POSTS.find(([k]) => k === name)[1]
+        return pg.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === path, { timeout: 30000 }).then(async r => (await r.json()).off ?? 'делает сама', () => 'не просила')
+      }
+      /** Дождаться пульса, в котором работа (pouring, cleaning) и правда идёт на сервере, — и дать сцене её показать */
+      const pulseSays = async (pg, what) => {
+        const heard = await pg.waitForResponse(async r => new URL(r.url()).pathname === '/api/admin/ai-agent/team' && (await r.text().catch(() => '')).includes(`"${what}":true`), { timeout: 9000 }).then(() => true, () => false)
+        await pg.waitForTimeout(700)
+        return heard
       }
       const tab1 = await ctx.newPage()
       const tab2 = await ctx.newPage()
@@ -604,31 +620,41 @@ async function main() {
         try {
           await tab1.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
           check(await waitTrue(() => gsc.queries === was.gsc + 1 && (!mcInstalled || gsc.merchant === was.mc + 2), 30000), `первая вкладка наливает: Search Console ${gsc.queries - was.gsc}, Merchant ${gsc.merchant - was.mc}`)
+          const answers = Promise.all([offOf(tab2, 'refresh'), mcInstalled ? offOf(tab2, 'merchant') : 'busy'])
           await tab2.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-          const skipped = await stepIs(tab2, 'pour', 'skip')
-          check(skipped && await stepOf(tab2, 'pour') === 'skip:налив уже идёт' && gsc.queries === was.gsc + 1 && (!mcInstalled || gsc.merchant === was.mc + 2), `вторая вкладка налив пропускает — наливает первая: «${await stepOf(tab2, 'pour')}», Search Console ${gsc.queries - was.gsc}, Merchant ${gsc.merchant - was.mc}`)
-          check(await tab2.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'drink', MAIN, { timeout: 12000 }).then(() => true, () => false), 'Главный второй вкладки пьёт вместе с первой — по пульсу')
+          const off = await answers
+          check(off.join() === 'busy,busy' && gsc.queries === was.gsc + 1 && (!mcInstalled || gsc.merchant === was.mc + 2), `вторая вкладка налив пропускает — наливает первая: сервер ответил ${off.join(', ')}; Search Console ${gsc.queries - was.gsc}, Merchant ${gsc.merchant - was.mc}`)
+          // Своя просьба вкладки кончилась ответом «busy», а почта идёт: это видно только по пульсу. Обход мог
+          // начаться и здесь — тогда пилюля «Идёт обход · 1 из 5», начали по пульсу — «Идёт почта»
+          const heard = await pulseSays(tab2, 'pouring')
+          const joined = heard && await tab2.waitForFunction(([bot, step]) => document.querySelector(step)?.dataset.status === 'run' && document.querySelector(bot)?.dataset.mood === 'work', [BOT('main'), STEP('pour')], { timeout: 8000 }).then(() => true, () => false)
+          const pill2 = await textOf(tab2.locator('[data-testid=library-pill]'))
+          check(joined && ['Идёт обход · 1 из 5', 'Идёт почта'].includes(pill2) && await textOf(tab2.locator('[data-testid=library-line]')) === 'Главный принимает почту из Google', `Главный второй вкладки принимает почту вместе с первой — по пульсу: «${pill2}», ${await plan(tab2)}`)
           // Кнопкой во второй вкладке, пока наливает первая, — уведомление, а не второй налив
           if (mcInstalled) {
-            await tab2.locator('[data-testid=ak-can-merchant]').click()
-            await tab2.locator('[data-testid=ak-merchant-pour]').click()
+            await tab2.locator('[data-testid=library-tube][data-tube=merchant]').click()
+            await tab2.locator('[data-testid=library-pour]').click()
             const busyToast = tab2.locator('[data-sonner-toast]').filter({ has: tab2.locator('[data-title]', { hasText: /^Merchant Center уже наливается$/ }) })
-            const shown = await busyToast.waitFor({ timeout: 8000 }).then(() => true, () => false)
-            const desc = shown ? await busyToast.locator('[data-description]').evaluate(e => ({ text: e.textContent.replace(/\s+/g, ' ').trim(), cut: e.scrollHeight > e.clientHeight + 1 })) : null
-            check(shown && desc?.text === 'Начат в другой вкладке или до перезагрузки — данные придут сами' && !desc.cut && gsc.merchant === was.mc + 2, `кнопка во второй вкладке — «Merchant Center уже наливается»: «${desc?.text}»${desc?.cut ? ' (обрезано)' : ''}, к Merchant ${gsc.merchant - was.mc}`)
+            const appeared = await busyToast.waitFor({ timeout: 8000 }).then(() => true, () => false)
+            const desc = appeared ? await busyToast.locator('[data-description]').evaluate(e => ({ text: e.textContent.replace(/\s+/g, ' ').trim(), cut: e.scrollHeight > e.clientHeight + 1 })) : null
+            check(appeared && desc?.text === 'Начат в другой вкладке или до перезагрузки — данные придут сами' && !desc.cut && gsc.merchant === was.mc + 2, `кнопка во второй вкладке — «Merchant Center уже наливается»: «${desc?.text}»${desc?.cut ? ' (обрезано)' : ''}, к Merchant ${gsc.merchant - was.mc}`)
+            await tab2.keyboard.press('Escape')
           }
         }
         finally {
           gate.gsc?.open()
           gate.mc?.open()
         }
-        check(await settled(tab1) && await settled(tab2), `обе вкладки закончили обход: ${await stepOf(tab1, 'clean')} / ${await stepOf(tab2, 'clean')}`)
+        // Вторая вкладка увидела свежий налив сама, без перезагрузки: пульс сказал, что налив кончился
+        const fresh = () => String(psql(`SELECT phrases FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`))
+        const caught = await waitTrue(async () => count().refreshes === was.refreshes + 1 && await textOf(tab2.locator(`${PLATE('phrases')} b`)) === fresh(), 30000)
+        check(caught, `вторая вкладка показывает свежий налив: ${await textOf(tab2.locator(PLATE('phrases')))}, ждали ${fresh()}`)
+        check(await settled(tab1) && await settled(tab2), `обе вкладки закончили обход: ${await plan(tab1)} / ${await plan(tab2)}`)
         const got = count()
         check(got.refreshes === was.refreshes + 1 && got.pours === was.pours + (mcInstalled ? 1 : 0) && got.clean === was.clean + 1 && got.cleanups === was.cleanups + 1, `налито и почищено по разу: Search Console ${got.refreshes - was.refreshes}, Merchant ${got.pours - was.pours}, модель на чистку ${got.clean - was.clean}, в журнале чисток ${got.cleanups - was.cleanups}`)
         check(psql(`SELECT count(*) FROM public.ai_knowledge_checks WHERE phrase IN (:'a', :'b');`, { a: NEW_A, b: NEW_B }) === '2', 'новые запросы проверены')
-        // Вторая вкладка увидела свежий налив сама, без перезагрузки: пульс сказал, что налив кончился
-        const known = `${Number(psql(`SELECT phrases FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`))} запросов`
-        check(await tab2.waitForFunction(v => document.querySelector('[data-testid=ak-can-gsc-value]')?.textContent.replace(/\s+/g, ' ').trim() === v, known, { timeout: 15000 }).then(() => true, () => false), `вторая вкладка показывает свежий налив: «${sp(await tab2.locator('[data-testid=ak-can-gsc-value]').textContent().catch(() => ''))}», ждали «${known}»`)
+        const failedPlans = [...await seen(tab1), ...await seen(tab2)].filter(r => r.plan.includes(':fail') || r.mode === 'failed')
+        check(!failedPlans.length, `сбоя ни одна вкладка не показала: ${failedPlans.slice(0, 2).map(r => `${r.pill} ${r.plan}`).join(' | ')}`)
 
         // Чистит первая — вторая не зовёт модель на те же запросы
         psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
@@ -638,10 +664,14 @@ async function main() {
         try {
           await tab1.reload({ waitUntil: 'load' })
           check(await waitTrue(() => cleanCalls() === was2.clean + 1, 30000), 'первая вкладка чистит — модель думает')
+          const answer = offOf(tab2, 'cleanup')
           await tab2.reload({ waitUntil: 'load' })
-          const skippedClean = await stepIs(tab2, 'clean', 'skip')
-          check(skippedClean && await stepOf(tab2, 'clean') === 'skip:чистка уже идёт' && cleanCalls() === was2.clean + 1, `вторая вкладка чистку пропускает: «${await stepOf(tab2, 'clean')}», модель на чистку ${cleanCalls() - was2.clean}`)
-          check(await tab2.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'clean', BOT('cleaner'), { timeout: 12000 }).then(() => true, () => false), 'Чистильщик второй вкладки метёт вместе с первой — по пульсу')
+          const off = await answer
+          check(off === 'busy' && cleanCalls() === was2.clean + 1, `вторая вкладка чистку пропускает: сервер ответил ${off}, модель на чистку ${cleanCalls() - was2.clean}`)
+          const heard = await pulseSays(tab2, 'cleaning')
+          const joined = heard && await tab2.waitForFunction(([bot, step]) => document.querySelector(step)?.dataset.status === 'run' && document.querySelector(bot)?.dataset.mood === 'work', [BOT('cleaner'), STEP('clean')], { timeout: 12000 }).then(() => true, () => false)
+          const pill2 = await textOf(tab2.locator('[data-testid=library-pill]'))
+          check(joined && ['Идёт обход · 2 из 5', 'Идёт чистка'].includes(pill2) && await textOf(tab2.locator('[data-testid=library-line]')) === 'Чистильщик разбирает 1 новый запрос', `Чистильщик второй вкладки метёт вместе с первой — по пульсу: «${pill2}», «${await textOf(tab2.locator('[data-testid=library-line]'))}»`)
         }
         finally {
           gate.clean?.open()
@@ -658,9 +688,10 @@ async function main() {
           try {
             await tab1.reload({ waitUntil: 'load' })
             check(await waitTrue(() => gsc.merchant === was3.mc + 2, 30000), 'налив Merchant идёт — Google держит ответ')
+            const answer = offOf(tab1, 'merchant')
             await tab1.reload({ waitUntil: 'load' })
-            const skippedMc = await stepIs(tab1, 'pour', 'skip')
-            check(skippedMc && await stepOf(tab1, 'pour') === 'skip:налив уже идёт' && gsc.merchant === was3.mc + 2, `после перезагрузки налив не повторяется: «${await stepOf(tab1, 'pour')}», к Merchant ${gsc.merchant - was3.mc}`)
+            const off = await answer
+            check(off === 'busy' && gsc.merchant === was3.mc + 2, `после перезагрузки налив не повторяется: сервер ответил ${off}, к Merchant ${gsc.merchant - was3.mc}`)
           }
           finally {
             gate.mc?.open()
@@ -677,177 +708,126 @@ async function main() {
       }
     }
 
-    // 5) пишет другая вкладка — у Писателя печатает и здесь: аренда на сервере, пульс раз в 5 с
+    // 5) пишет другая вкладка — Писатель печатает и здесь: аренда на сервере, пульс раз в 5 с
+    await settled()
     psql(`UPDATE public.ai_settings SET value = '{"token": "proba"}', updated_at = now() WHERE key = 'ai_agent_draft_lease';`)
-    check(await until(w => document.querySelector(w)?.dataset.mood === 'type', BOT('writer'), 12000), 'аренду держит другая вкладка — Писатель печатает')
+    check(await until(() => document.querySelector('[data-testid=library-pill]')?.textContent.trim() === 'Идёт работа' && /^Писатель пишет 4-й черновик из 5$/.test(document.querySelector('[data-testid=library-line]')?.textContent.replace(/\s+/g, ' ').trim() ?? ''), null, 12000), `аренду держит другая вкладка — Писатель пошёл писать: «${await textOf(page.locator('[data-testid=library-line]'))}»`)
     psql(`UPDATE public.ai_settings SET value = '{"token": null}', updated_at = '1970-01-01T00:00:00Z' WHERE key = 'ai_agent_draft_lease';`)
-    check(await until(w => document.querySelector(w)?.dataset.mood === 'wait', BOT('writer'), 12000), 'аренду отпустили — снова ждёт вас')
+    check(await until(w => document.querySelector('[data-testid=library-pill]')?.textContent.trim() === 'Ждут вас' && document.querySelector(w)?.dataset.mood === 'happy', BOT('writer'), 60000) && await textOf(page.locator('[data-testid=library-tray] b')) === '3', 'аренду отпустили — снова ждёт вас, лишних листов в лотке нет')
 
     // 6) сбой сегодня — красная лампа у того, чей шаг сбоил
     psql(`INSERT INTO public.ai_agent_log (task, status, summary) VALUES ('cleanup', 'failed', 'Проба стража: модель не ответила');`)
-    check(await until(c => document.querySelector(c)?.dataset.failed === 'true', BOT('cleaner'), 12000), 'сбой чистки сегодня — у Чистильщика красная лампа')
     // Новый робот (22.12.2026): красная лампочка на ухе есть только при сбое — нет сбоя, нет и лампочки
-    check(await page.locator(`${BOT('cleaner')} [data-testid=ak-team-failed]`).count() === 1 && await page.locator(`${BOT('cleaner')} [data-testid=ak-bulb]`).count() === 1
-      && await page.locator(`${BOT('writer')} [data-testid=ak-bulb]`).count() === 0
-      && await attr(BOT('writer'), 'data-failed') === 'false', 'подпись «сбой сегодня», красная лампочка — только у него')
+    check(await until(c => !!document.querySelector(`${c} [data-testid=ak-bulb]`), BOT('cleaner'), 12000), 'сбой чистки сегодня — у Чистильщика красная лампа')
+    check(await page.locator(`${TEAM} [data-testid=library-robot] [data-testid=ak-bulb]`).count() === 1 && await attr('[data-testid=library-board]', 'data-mode') === 'waiting', 'лампа — только у него, а библиотека по-прежнему ждёт вас: шаг уже прошёл')
     psql(`DELETE FROM public.ai_agent_log WHERE summary = 'Проба стража: модель не ответила';`)
 
     // 7) ушли со страницы — пульс редкий (с 8.12.2026 обход живёт во всей админке: раз в минуту, а
     // не раз в 5 с); вернулись — пульс частый и обход заново
-    await page.locator(`${BOT('writer')} [data-testid=ak-team-link]`).click()
+    await page.locator('[data-testid=library-tray]').click()
     await page.waitForURL(`${BASE}/admin/ai-drafts`, { timeout: 20000 })
     await page.waitForTimeout(1000)
     pulses.length = 0
     await page.waitForTimeout(11000)
     check(pulses.length === 0, `на «На одобрение» пульс редкий — за 11 с ни одного: ${pulses.length}`)
     reads.length = 0
+    posts.length = 0
     await page.goBack({ waitUntil: 'load' })
-    await page.locator('[data-testid=ak-team]').waitFor({ timeout: 20000 })
-    const waitFor = async (fn, ms) => {
-      for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(200)) {
-        if (fn())
-          return true
+    await page.locator(TEAM).waitFor({ timeout: 20000 })
+    check(await waitTrue(() => pulses.length > 0, 8000), `вернулись — пульс снова идёт (${pulses.length})`)
+    const reread = await waitTrue(() => reads.some(r => r.startsWith('/api/admin/ai-agent/drafts?quiet=1')) && reads.includes('/api/admin/ai-knowledge'), 15000)
+    check(reread && await settled() && await plan() === DONE && !posts.length, `вернулись — обход заново, со свежими знаниями и черновиками (${reads.join(', ')}); делать нечего (${posts.join(', ')})`)
+
+    // Прокрутили — пилюля и строка библиотеки уходят под липкую шапку админки, а не ложатся поверх неё
+    const underHeader = pg => pg.evaluate(async () => {
+      const box = e => e.getBoundingClientRect()
+      const head = [...document.querySelectorAll('header')].find(e => getComputedStyle(e).position === 'sticky')
+      const pill = document.querySelector('[data-testid=library-pill]')
+      const middle = box(head).height / 2
+      window.scrollBy({ top: box(pill).top + box(pill).height / 2 - middle, behavior: 'instant' })
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const p = box(pill)
+      const at = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2)
+      const res = { off: Math.round(p.top + p.height / 2 - middle), top: Math.round(box(head).top), over: !!at?.closest('header') }
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      return res
+    })
+    const head = await underHeader(page)
+    check(Math.abs(head.off) <= 2 && head.top === 0 && head.over, `прокрутили — шапка админки поверх библиотеки: ${JSON.stringify(head)}`)
+
+    // 8) телефон, планшет и ноутбук поуже (390, 800, 1100): рядом меню админки, широкому дому тесно —
+    // стоит узкое здание, под ним «Сейчас: …» и доска. Новый запрос в последнем наливе — у Чистильщика снова работа
+    const tidy = pg => pg.evaluate(() => {
+      const box = e => e.getBoundingClientRect()
+      const plates = [...document.querySelectorAll('[data-testid=library-plate], [data-testid=library-tray]')]
+      const touch = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1
+      const over = plates.flatMap((a, i) => plates.slice(i + 1).filter(b => touch(box(a), box(b))).map(b => `${a.dataset.shelf ?? 'лоток'}×${b.dataset.shelf ?? 'лоток'}`))
+      // Окно на рисунок (.lb-view) режет только тень под домом и облачко у трубы; что подписи в нём целы — ниже, в out
+      const cut = [...document.querySelectorAll('[data-testid=library] *:not(.lb-view)')].filter(e => getComputedStyle(e).overflowX !== 'visible' && e.scrollWidth > e.clientWidth + 1).map(e => e.className)
+      const board = box(document.querySelector('[data-testid=library-board]'))
+      const plan = document.querySelector('[data-testid=library-plan]')
+      const now = document.querySelector('[data-testid=library-now]')
+      return {
+        side: document.documentElement.scrollWidth - innerWidth,
+        over,
+        cut: cut.slice(0, 3),
+        out: [...plates, ...document.querySelectorAll('[data-testid=library] :is(.lb-tag, .lb-sign, .lb-note, .lb-name-on)')].filter(p => box(p).left < board.left - 1 || box(p).right > board.right + 1).map(p => p.textContent.trim()),
+        // Доска — под зданием, а не на его стене
+        under: !!plan && box(plan).top >= box(document.querySelector('.lb-scene')).bottom - 1,
+        now: now && box(now).bottom <= box(plan).top + 1 ? now.querySelector('b').textContent.replace(/\s+/g, ' ').trim() : '',
+        minFont: Math.min(...plates.map(p => Number.parseFloat(getComputedStyle(p).fontSize) * box(p).width / p.offsetWidth)),
       }
-      return false
+    })
+    for (const [w, h, phrase, product, view] of [
+      [390, 844, LATE, 'a', { deviceScaleFactor: 2, isMobile: true, hasTouch: true }],
+      [1100, 900, LATE_LG, 'b', { deviceScaleFactor: 1 }],
+      [800, 1024, LATE_MD, 'a', { deviceScaleFactor: 2, hasTouch: true }],
+    ]) {
+      const narrow = await browser.newContext({ viewport: { width: w, height: h }, ...view, storageState: await ctx.storageState() })
+      await narrow.addInitScript(WATCH)
+      const pg = await narrow.newPage()
+      pg.on('pageerror', e => errors.push(`${w}: ${e.message}`))
+      pg.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`${w}: ${m.text()}`))
+      psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
+        SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: phrase, pg: pathOf(product), p: ids.products[product] })
+      await pg.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+      check(await lineIs(pg, /^Чистильщик разбирает 1 новый запрос$/), `${w}: Главный будит Чистильщика: «${await textOf(pg.locator('[data-testid=library-line]'))}»`)
+      await pg.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'work', BOT('cleaner'), { timeout: 15000 }).catch(() => {})
+      const look = await tidy(pg)
+      check(look.side <= 0 && !look.over.length && !look.cut.length && !look.out.length, `${w}: без горизонтальной прокрутки (${look.side}), таблички не налезают (${look.over.join(', ')}), ничего не обрезано (${[...look.cut, ...look.out].join(', ')})`)
+      check(look.under && look.now === 'Сейчас: Чистильщик разбирает 1 новый запрос', `${w}: под зданием — «${look.now}» и доска`)
+      check(look.minFont >= 11.5, `${w}: подписи полок читаются: ${look.minFont.toFixed(1)} px`)
+      const above = await underHeader(pg)
+      check(Math.abs(above.off) <= 2 && above.over, `${w}: прокрутили — шапка поверх библиотеки: ${JSON.stringify(above)}`)
+      await shot(pg, `library-${w}`)
+      check(await settled(pg) && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: phrase }) === 'ok' && await plan(pg) === DONE, `${w}: новый запрос проверен — годный: ${await plan(pg)}`)
+      await narrow.close()
     }
-    check(await waitFor(() => pulses.length > 0, 8000), `вернулись — пульс снова идёт (${pulses.length})`)
-    const reread = await waitFor(() => reads.some(r => r.startsWith('/api/admin/ai-agent/drafts?quiet=1')) && reads.includes('/api/admin/ai-knowledge'), 15000)
-    check(reread && await planSettled(), `вернулись — обход заново, со свежими знаниями и черновиками (${reads.join(', ')})`)
 
-    // 8) телефон: роботы столбиком, облако справа; провод — по левому краю
-    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, storageState: await ctx.storageState() })
-    const p2 = await phone.newPage()
-    p2.on('pageerror', e => errors.push(`390: ${e.message}`))
-    p2.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`390: ${m.text()}`))
-    // Новый запрос в последнем наливе — у Чистильщика снова работа: видно провод на телефоне
-    psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
-      SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE, pg: pathOf('a'), p: ids.products.a })
-    await p2.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-    const woke = await p2.waitForFunction(([m, c]) => document.querySelector(m)?.dataset.target === 'cleaner' && document.querySelector(c)?.dataset.mood === 'clean', [MAIN, BOT('cleaner')], { timeout: 30000 }).then(() => true, () => false)
-    const wirePhone = await p2.locator('[data-testid=ak-team-wire]').first().getAttribute('d').catch(() => null)
-    check(woke && /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/.test(wirePhone ?? ''), `телефон: Главный будит Чистильщика, провод — по левому краю: ${wirePhone}`)
-    const hitsPhone = await crossings(p2)
-    check(hitsPhone?.length === 0, `телефон: провод ничего не перечёркивает: ${hitsPhone?.join(', ')}`)
-    const layout = await p2.evaluate(() => {
-      const li = [...document.querySelectorAll('[data-testid=ak-team-robot]')]
-      return {
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        side: li.every((r) => {
-          const bot = r.querySelector('svg.ak-robot').getBoundingClientRect()
-          const cloud = r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect()
-          return bot.right <= cloud.left + 1 && cloud.right <= window.innerWidth
-        }),
-        column: li.every((r, i) => i === 0 || r.getBoundingClientRect().top >= li[i - 1].getBoundingClientRect().bottom),
-        mainAbove: document.querySelector('[data-testid=ak-team-main]').getBoundingClientRect().bottom <= li[0].getBoundingClientRect().top,
-      }
-    })
-    check(layout.overflow <= 0 && layout.side && layout.column && layout.mainAbove, `телефон: без горизонтальной прокрутки (${layout.overflow}), Главный сверху, роботы столбиком, облако справа от робота: ${JSON.stringify(layout)}`)
-    if (SHOTS)
-      await p2.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-390.png` })
-    const phoneDone = await p2.waitForFunction(() => document.querySelector('[data-testid=ak-team-step][data-step=clean]')?.dataset.status === 'done', null, { timeout: 30000 }).then(() => true, () => false)
-    check(phoneDone && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE }) === 'ok', 'новый запрос проверен — годный')
-    await phone.close()
-
-    // 8б) ноутбук поуже (1100, lg): Главный слева, команда столбиком справа — две колонки сжимали облака
-    // и ломали провод; провод — из-под ног Главного, по зазору между колонками, в бок тому, кого будят
-    const narrow = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1, storageState: await ctx.storageState() })
-    const p4 = await narrow.newPage()
-    p4.on('pageerror', e => errors.push(`1100: ${e.message}`))
-    p4.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`1100: ${m.text()}`))
-    psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
-      SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE_LG, pg: pathOf('b'), p: ids.products.b })
-    await p4.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-    const wokeLg = await p4.waitForFunction(([m, c]) => document.querySelector(m)?.dataset.target === 'cleaner' && document.querySelector(c)?.dataset.mood === 'clean', [MAIN, BOT('cleaner')], { timeout: 30000 }).then(() => true, () => false)
-    const wireLg = await p4.locator('[data-testid=ak-team-wire]').first().getAttribute('d').catch(() => null)
-    check(wokeLg && /^M \d+ \d+ V \d+ H \d+ V \d+ H \d+$/.test(wireLg ?? ''), `1100: Главный будит Чистильщика, провод — из-под ног, по зазору между колонками, в бок роботу: ${wireLg}`)
-    const hitsLg = await crossings(p4)
-    check(hitsLg?.length === 0, `1100: провод ничего не перечёркивает: ${hitsLg?.join(', ')}`)
-    const lg = await p4.evaluate(() => {
-      const li = [...document.querySelectorAll('[data-testid=ak-team-robot]')]
-      const path = document.querySelector('[data-testid=ak-team-wire]')
-      const box = path?.ownerSVGElement.getBoundingClientRect()
-      // Конец пути — проходом по командам: у «… V y H x» два последних числа — это y и x, а не x и y
-      const tokens = path?.getAttribute('d').match(/[MHV]|-?\d+(?:\.\d+)?/g) ?? []
-      let x = 0
-      let y = 0
-      for (let i = 0; i < tokens.length;) {
-        const cmd = tokens[i++]
-        if (cmd === 'M') {
-          x = Number(tokens[i++])
-          y = Number(tokens[i++])
-        }
-        else if (cmd === 'H') {
-          x = Number(tokens[i++])
-        }
-        else if (cmd === 'V') {
-          y = Number(tokens[i++])
-        }
-      }
-      const bot = li[0].querySelector('svg.ak-robot').getBoundingClientRect()
-      const end = box ? { x: box.left + x, y: box.top + y } : null
-      return {
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        side: li.every(r => r.querySelector('svg.ak-robot').getBoundingClientRect().right <= r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect().left + 1),
-        column: li.every((r, i) => i === 0 || r.getBoundingClientRect().top >= li[i - 1].getBoundingClientRect().bottom),
-        mainLeft: document.querySelector('[data-testid=ak-team-main]').getBoundingClientRect().right <= li[0].getBoundingClientRect().left,
-        end: !!end && end.x >= bot.left && end.x <= bot.left + bot.width / 2 && end.y >= bot.top + bot.height * 0.3 && end.y <= bot.top + bot.height * 0.8,
-        // конец провода относительно робота Чистильщика и размер робота
-        endAt: end && [Math.round(end.x - bot.left), Math.round(end.y - bot.top), Math.round(bot.width), Math.round(bot.height)].join(','),
-      }
-    })
-    check(lg.overflow <= 0 && lg.side && lg.column && lg.mainLeft && lg.end, `1100: без горизонтальной прокрутки (${lg.overflow}), Главный слева, роботы столбиком, облако справа от робота, провод — в бок Чистильщику: ${JSON.stringify(lg)}`)
-    if (SHOTS)
-      await p4.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-1100.png` })
-    const lgDone = await p4.waitForFunction(() => document.querySelector('[data-testid=ak-team-step][data-step=clean]')?.dataset.status === 'done', null, { timeout: 30000 }).then(() => true, () => false)
-    check(lgDone && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE_LG }) === 'ok', '1100: новый запрос проверен — годный')
-    await narrow.close()
-
-    // 8в) планшет и узкое окно (800, md: 768–1023, 8.12.2026): Главный сверху, роботы столбиком,
-    // облако справа; провод — по левому краю, как на телефоне. До этого раскладка проверялась только расчётом
-    const tablet = await browser.newContext({ viewport: { width: 800, height: 1024 }, deviceScaleFactor: 2, hasTouch: true, storageState: await ctx.storageState() })
-    const p5 = await tablet.newPage()
-    p5.on('pageerror', e => errors.push(`800: ${e.message}`))
-    p5.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`800: ${m.text()}`))
-    psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
-      SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE_MD, pg: pathOf('a'), p: ids.products.a })
-    await p5.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-    const wokeMd = await p5.waitForFunction(([m, c]) => document.querySelector(m)?.dataset.target === 'cleaner' && document.querySelector(c)?.dataset.mood === 'clean', [MAIN, BOT('cleaner')], { timeout: 30000 }).then(() => true, () => false)
-    const wireMd = await p5.locator('[data-testid=ak-team-wire]').first().getAttribute('d').catch(() => null)
-    check(wokeMd && /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/.test(wireMd ?? ''), `800: Главный будит Чистильщика, провод — по левому краю: ${wireMd}`)
-    const hitsMd = await crossings(p5)
-    check(hitsMd?.length === 0, `800: провод ничего не перечёркивает: ${hitsMd?.join(', ')}`)
-    const md = await p5.evaluate(() => {
-      const li = [...document.querySelectorAll('[data-testid=ak-team-robot]')]
-      const main = document.querySelector('[data-testid=ak-team-main]').getBoundingClientRect()
-      return {
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        side: li.every((r) => {
-          const bot = r.querySelector('svg.ak-robot').getBoundingClientRect()
-          const cloud = r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect()
-          return bot.right <= cloud.left + 1 && cloud.right <= window.innerWidth
-        }),
-        column: li.every((r, i) => i === 0 || r.getBoundingClientRect().top >= li[i - 1].getBoundingClientRect().bottom),
-        mainAbove: main.bottom <= li[0].getBoundingClientRect().top,
-        // Облака роботов — не уже облака на телефоне: место у столбика есть
-        cloudMin: Math.round(Math.min(...li.map(r => r.querySelector('[data-testid=ak-team-cloud]').getBoundingClientRect().width))),
-      }
-    })
-    check(md.overflow <= 0 && md.side && md.column && md.mainAbove && md.cloudMin >= 250, `800: без горизонтальной прокрутки (${md.overflow}), Главный сверху, роботы столбиком, облако справа от робота: ${JSON.stringify(md)}`)
-    if (SHOTS)
-      await p5.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-800.png` })
-    const mdDone = await p5.waitForFunction(() => document.querySelector('[data-testid=ak-team-step][data-step=clean]')?.dataset.status === 'done', null, { timeout: 30000 }).then(() => true, () => false)
-    check(mdDone && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE_MD }) === 'ok', '800: новый запрос проверен — годный')
-    await tablet.close()
-
-    // 9) «уменьшить движение» — роботы стоят, искры нет
-    const still = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce', storageState: await ctx.storageState() })
-    const p3 = await still.newPage()
-    await p3.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-    await p3.locator('[data-testid=ak-team] svg.ak-robot').first().waitFor({ timeout: 30000 })
-    const moving = () => [...document.querySelectorAll('[data-testid=ak-team] *')].map(e => getComputedStyle(e).animationName).filter(n => n !== 'none')
+    // 9) «уменьшить движение» — роботы стоят, ничего не бежит; работа при этом идёт и видна
+    const moving = () => [...document.querySelectorAll('[data-testid=library] *')].map(e => getComputedStyle(e).animationName).filter(n => n !== 'none')
     const animOn = await page.evaluate(moving)
-    const anim = await p3.evaluate(moving)
-    check(animOn.length > 0 && anim.length === 0 && await p3.locator('[data-testid=ak-team-spark]').count() === 0, `при «уменьшить движение» анимаций нет (${anim.slice(0, 5).join(', ')}); обычно — есть (${animOn.length})`)
+    psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
+      SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE_STILL, pg: pathOf('a'), p: ids.products.a })
+    const still = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce', storageState: await ctx.storageState() })
+    await still.addInitScript(WATCH)
+    const p3 = await still.newPage()
+    hold('clean')
+    try {
+      await p3.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+      const at = () => p3.locator(BOT('cleaner')).evaluate(e => ({ mood: e.dataset.mood, ...e.getBoundingClientRect().toJSON() }))
+      check(await lineIs(p3, /^Чистильщик разбирает 1 новый запрос$/) && await p3.waitForFunction(sel => document.querySelector(sel)?.dataset.mood === 'work', BOT('cleaner'), { timeout: 5000 }).then(() => true, () => false), '«уменьшить движение»: чистка идёт — Чистильщик у полки')
+      const a = await at()
+      await p3.waitForTimeout(700)
+      const b = await at()
+      const anim = await p3.evaluate(moving)
+      check(animOn.length > 0 && anim.length === 0 && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5, `…и ничего не бежит: анимаций ${anim.length} (${anim.slice(0, 5).join(', ')}); обычно — ${animOn.length}`)
+      await shot(p3, 'library-still-1366')
+    }
+    finally {
+      gate.clean?.open()
+    }
+    check(await settled(p3), '«уменьшить движение»: обход закончен')
     await still.close()
     await ctx.close()
   }

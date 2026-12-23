@@ -7,13 +7,15 @@
  * Что проверяется:
  * - обход Главного идёт с любой страницы админки, а не только с «Прокачать ИИ»;
  *   там — по лёгкой сводке, без тяжёлых знаний и списка черновиков;
- * - на настоящем шаге его робот идёт к месту работы и в облаке — правда;
- * - на «Прокачать ИИ» роботы дома, в «Команде агентов»; место работы ниже экрана —
- *   плашка у края, по ней страница листается туда;
+ * - на настоящем шаге его робот идёт к месту работы и в облаке — правда: те же
+ *   числа, что в базе;
+ * - на «Прокачать ИИ» у роботов своя сцена — «Библиотека» (23.12.2026): гуляющих и
+ *   кнопки, которая их прячет, там нет, ушли со страницы — роботы снова на полу, и
+ *   начатая работа идёт дальше. Сама сцена — в check-admin-ai-team.mjs;
  * - пульс: 5 с на «Прокачать ИИ», минута на остальных;
  * - клики проходят сквозь роботов; на кассе и у покупателей их нет;
- * - «Спрятать роботов» помнится, работа при этом идёт; «Уменьшить движение» —
- *   роботы стоят в «Команде агентов»;
+ * - «Спрятать роботов» помнится, работа при этом идёт; «Уменьшить движение» — по
+ *   админке не ходят, стоят в своих сценах;
  * - 1366, 800 и 390: пол — низ экрана правее меню, на телефоне — край нижнего меню.
  *
  * Google и модель — подставные (как в check-admin-ai-team.mjs); всё убирается в finally.
@@ -409,15 +411,35 @@ async function main() {
     const light = log.slice(t1).filter(r => r.method === 'GET' && r.path === '/api/admin/ai-agent/facts')
     check(heavy.length === 0 && light.length > 0, `на «Продажах» — лёгкая сводка (${light.length}), тяжёлых знаний и списка черновиков нет (${heavy.map(r => r.path).join(', ')})`)
 
-    // 2) облака после обхода — то же, что «Команда агентов»: собрать, что говорят, и сверить на «Прокачать ИИ».
+    // 2) облака после обхода — правда: те же числа, что в базе. До 23.12 их сверяли с «Командой агентов»
+    // на «Прокачать ИИ»; теперь там «Библиотека», и что робот думает сам по себе, видно только здесь.
     // Пока идёт обход, Главный говорит о нём — ждать, пока замолчит
     check(await waitTrue(() => page.locator('[data-testid=robots-cloud][data-robot=main]').isHidden(), 15000), 'обход кончился — Главный замолчал')
-    const said = new Map()
-    for (const t0 = Date.now(); Date.now() - t0 < 22000 && said.size < 2; await sleep(250)) {
-      for (const c of await page.locator('[data-testid=robots-cloud]').evaluateAll(els => els.filter(e => e.offsetParent !== null || getComputedStyle(e).display !== 'none').map(e => [e.dataset.robot, e.textContent.replace(/\s+/g, ' ').trim()])))
-        said.set(c[0], c[1])
+    const num = sql => Number(psql(sql))
+    const ru = n => n.toLocaleString('ru-RU').replace(/\s/g, ' ')
+    const known = num(`SELECT count(DISTINCT phrase) FROM public.ai_knowledge_phrases WHERE refresh_id = (SELECT max(id) FROM public.ai_knowledge_refreshes);`)
+    const hiddenStops = num(`SELECT count(*) FROM public.ai_knowledge_rules WHERE kind = 'stop' AND source <> 'owner';`)
+    const pending = num(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'pending';`)
+    const [withVolume, counted] = psql(`SELECT count(*) FILTER (WHERE search_volume IS NOT NULL) || '|' || count(*) FROM public.product_search_volume;`).split('|').map(Number)
+    check(known === 4 && hiddenStops === 1 && pending === 3, `в базе после обхода: запросов ${known}, спрятано ${hiddenStops}, черновиков ${pending}`)
+    const TRUTH = {
+      main: `Главный: Я знаю ${known} запроса из Google, ${mcInstalled ? '1 товар из «Покупок», ' : ''}0 ваших правил, 0 образцов.`,
+      cleaner: `Чистильщик: Проверены все запросы: ${known}, в «Не использовать» убрал ${hiddenStops}`,
+      counter: `Счётчик спроса: ${withVolume ? `У ${ru(withVolume)} из ${ru(counted)} товаров есть цифра спроса` : 'Цифр спроса нет — Писатель смотрит на показы в Google'}`,
+      checker: 'Проверяющий: Проверять нечего — жду одобренных текстов',
+      writer: `Писатель: Жду вас: ${pending} черновика на одобрении`,
     }
-    check(said.size > 0, `сами по себе роботы говорят: ${[...said.values()].join(' | ')}`)
+    const said = new Map()
+    /** Слушать, что роботы говорят сами по себе (раз в 6–10 с — кто-то один) */
+    const listen = async (ms, enough = 5) => {
+      for (const t0 = Date.now(); Date.now() - t0 < ms && said.size < enough; await sleep(250)) {
+        for (const c of await page.locator('[data-testid=robots-cloud]').evaluateAll(els => els.filter(e => e.offsetParent !== null || getComputedStyle(e).display !== 'none').map(e => [e.dataset.robot, e.textContent.replace(/\s+/g, ' ').trim()])))
+          said.set(c[0], c[1])
+      }
+    }
+    const lies = () => [...said].filter(([id, text]) => text !== TRUTH[id]).map(([id, text]) => `${text} ≠ ${TRUTH[id]}`)
+    await listen(22000, 2)
+    check(said.size > 0 && lies().length === 0, `сами по себе роботы говорят правду — числа из базы: ${lies().join(' | ') || [...said.values()].join(' | ')}`)
     // Ходят: за 3 с кто-то сдвинулся; бывают на полу, в меню, в разделах
     const seen = { spots: new Set(), modes: new Set(), moved: 0 }
     {
@@ -435,89 +457,71 @@ async function main() {
     check(seen.moved >= 2, `роботы ходят: за 12 с сдвинулись ${seen.moved}`)
     check(seen.spots.has('floor') && (seen.spots.has('nav') || seen.modes.has('inside')), `гуляют по полу и прыгают по меню: места ${[...seen.spots].join(', ')}, режимы ${[...seen.modes].join(', ')}`)
 
-    // 3) «Прокачать ИИ» — переход по меню: роботы идут домой, в «Команду агентов»
+    // 3) «Прокачать ИИ» — переход по меню: там у роботов своя сцена, «Библиотека»
     const pulsesFrom = () => log.filter(r => r.path === '/api/admin/ai-agent/team')
-    await page.locator('[data-testid=admin-sidebar] a[href="/admin/ai-knowledge"]').click()
-    await page.waitForURL(`${BASE}/admin/ai-knowledge`)
-    await page.locator('[data-testid=ak-team]').waitFor({ timeout: 30000 })
-    const home = await waitTrue(async () => (await robots(page)).every(r => r.mode === 'home'), 20000)
-    check(home, `на «Прокачать ИИ» все дома: ${(await robots(page)).map(r => `${r.id}:${r.mode}`).join(', ')}`)
-    const homeGap = () => page.evaluate(() => [...document.querySelectorAll('[data-testid=robots-bot]')].map((e) => {
-      const r = e.getBoundingClientRect()
-      const h = document.querySelector(`[data-robot-home="${e.dataset.robot}"]`)?.getBoundingClientRect()
-      return h ? { id: e.dataset.robot, dx: Math.round((r.left + r.width / 2) - (h.left + h.width / 2)), dy: Math.round(r.bottom - h.bottom), dw: Math.round(r.width - h.width) } : { id: e.dataset.robot, none: true }
-    }))
-    const fits = gaps => gaps.every(h => !h.none && Math.abs(h.dx) <= 1 && Math.abs(h.dy) <= 1 && Math.abs(h.dw) <= 1)
-    let atHome = await homeGap()
-    for (const t0 = Date.now(); !fits(atHome) && Date.now() - t0 < 10000; atHome = await homeGap())
-      await sleep(250)
-    check(fits(atHome), `каждый — на своём месте в команде: ${JSON.stringify(atHome)}`)
-    const teamHidden = await page.locator('[data-testid=ak-team] svg.ak-robot').evaluateAll(els => els.map(e => getComputedStyle(e).visibility))
-    check(teamHidden.length === 5 && teamHidden.every(v => v === 'hidden'), `свои роботы команды спрятаны — их место заняли ходячие: ${teamHidden.join(',')}`)
-    // Что говорили на «Продажах» — то же думает робот в команде
-    const thinks = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-testid=ak-team-robot]')].map(li => [li.dataset.robot, li.querySelector('[data-testid=ak-team-think]').textContent.replace(/\s+/g, ' ').trim()])
-      .concat([['main', document.querySelector('[data-testid=ak-team-main] [data-testid=ak-team-think]').textContent.replace(/\s+/g, ' ').trim()]])))
-    const NAMES = { main: 'Главный', cleaner: 'Чистильщик', counter: 'Счётчик спроса', checker: 'Проверяющий', writer: 'Писатель' }
-    const wrong = [...said].filter(([id, text]) => text !== `${NAMES[id]}: ${thinks[id]}`)
-    check(wrong.length === 0, `облака на «Продажах» = облака команды: ${wrong.map(([id, t]) => `${t} ≠ ${thinks[id]}`).join(' | ') || [...said.values()].join(' | ')}`)
+    const goMenu = async (path) => {
+      await page.evaluate(() => scrollTo(0, 0))
+      await page.locator(`[data-testid=admin-sidebar] a[href="${path}"]`).click()
+      await page.waitForURL(`${BASE}${path}`)
+    }
+    /** Роботы «Библиотеки», которые сейчас в зале; гости с закупа спрятаны (disabled) */
+    const inLibrary = pg => pg.locator('[data-testid=library-robot]').evaluateAll(els => els.filter(e => !e.disabled).map(e => `${e.dataset.robot}:${e.dataset.mood}`).join(' '))
+    const FIVE = 'main:calm cleaner:sleep counter:sleep checker:sleep writer:happy'
+    // «Уменьшить движение» — по макету стоят у своих полок, а не спят
+    const FIVE_STILL = 'main:calm cleaner:calm counter:calm checker:calm writer:happy'
+    const walkers = pg => pg.locator('[data-testid=admin-robots], [data-testid=admin-robots-toggle]').count()
+    await goMenu('/admin/ai-knowledge')
+    await page.locator('[data-testid=library]').waitFor({ timeout: 30000 })
+    check(await waitTrue(async () => await inLibrary(page) === FIVE, 20000), `на «Прокачать ИИ» пятеро — в «Библиотеке»: ${await inLibrary(page)}`)
+    check(await walkers(page) === 0, `гуляющих роботов и кнопки, которая их прячет, на странице нет: ${await walkers(page)}`)
     if (SHOTS)
-      await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/robots-home-1366.png` })
+      await page.locator('[data-testid=library]').screenshot({ path: `${SHOTS}/robots-library-1366.png` })
     const p0 = pulsesFrom().length
     await page.waitForTimeout(12000)
     check(pulsesFrom().length - p0 >= 2, `на «Прокачать ИИ» пульс частый: за 12 с — ${pulsesFrom().length - p0}`)
 
-    // 4) настоящая работа ниже экрана: Чистильщик идёт к «Что ИИ знает о запросах», плашка у края
+    // 4) ушли со страницы посреди настоящей работы: Чистильщик в «Библиотеке» работал — на «Товарах»
+    // он за тем же делом, у пункта меню или на полу, а закончил — гуляет
     psql(`INSERT INTO public.ai_knowledge_phrases (source, phrase, page, page_kind, product_id, impressions, clicks, position, refresh_id)
       SELECT 'search_console', :'ph', :'pg', 'product', :'p', 40, 0, 12, max(id) FROM public.ai_knowledge_refreshes;`, { ph: LATE, pg: pathOf('a'), p: ids.products.a })
     hold('clean')
     try {
       await page.reload({ waitUntil: 'load' })
-      const atKnown = await settledRobot(page, 'cleaner', r => r.mode === 'work' && r.spot === 'ak-known', 30000)
-      const known = await page.locator('[data-testid=ak-known]').evaluate(e => e.getBoundingClientRect().toJSON())
-      const w = atKnown?.w ?? 60
-      const wantX = Math.max(known.left + w / 2 + 8, known.right - 24 - w / 2)
-      check(!!atKnown && Math.abs(atKnown.y - (known.top + 2)) < 2 && Math.abs(atKnown.x - wantX) < 2, `Чистильщик — на краю «Что ИИ знает о запросах»: ноги ${atKnown && Math.round(atKnown.x)},${atKnown && Math.round(atKnown.y)}; ждали ${Math.round(wantX)},${Math.round(known.top + 2)}`)
-      // Плашка — когда самого робота не видно: он целиком ниже экрана
-      const below = !!atKnown && atKnown.top > 900
-      const marker = page.locator('[data-testid=robots-marker][data-robot=cleaner]')
-      if (below) {
-        const shown = await marker.waitFor({ timeout: 5000 }).then(() => true, () => false)
-        check(shown && sp(await marker.textContent()) === '↓ Чистильщик — в «Что ИИ знает о запросах»' && await marker.getAttribute('data-dir') === 'down', `место ниже экрана — плашка у края: «${shown ? sp(await marker.textContent()) : ''}»`)
-        if (SHOTS)
-          await page.screenshot({ path: `${SHOTS}/robots-marker-1366.png` })
-        const y0 = await page.evaluate(() => scrollY)
-        await marker.click()
-        const scrolled = await waitTrue(() => page.evaluate(() => {
-          const r = document.querySelector('[data-testid=ak-known]').getBoundingClientRect()
-          return r.top >= 0 && r.top < innerHeight - 40
-        }), 5000)
-        const bot = await settledRobot(page, 'cleaner', r => r.mode === 'work', 5000)
-        check(scrolled && await page.evaluate(() => scrollY) > y0 && !!bot && bot.top >= 0 && bot.y <= 900, `плашка листает к месту работы — Чистильщик виден: ${bot && Math.round(bot.top)}…${bot && Math.round(bot.y)}`)
-        check(await marker.count() === 0, 'место на экране — плашки нет')
-        if (SHOTS)
-          await page.screenshot({ path: `${SHOTS}/robots-clean-1366.png` })
-      }
-      else {
-        check(await marker.count() === 0, 'место работы на экране — плашки нет')
-      }
+      check(await waitTrue(async () => (await inLibrary(page)).includes('cleaner:work'), 20000), `новый запрос — Чистильщик в «Библиотеке» взялся за дело: ${await inLibrary(page)}`)
+      await goMenu('/admin/products')
+      const busy = await settledRobot(page, 'cleaner', r => r.mode === 'work' && r.task === 'clean', 15000)
+      check(!!busy && ['nav', 'floor'].includes(busy.spot) && busy.top >= 0 && busy.y <= 900, `ушли на «Товары» — Чистильщик и там за делом, виден: ${JSON.stringify(busy)}`)
+      const cloud = sp(await page.locator('[data-testid=robots-cloud][data-robot=cleaner]').textContent().catch(() => ''))
+      check(cloud.startsWith('Чистильщик: Разбираю '), `облако — про ту же чистку: «${cloud}»`)
+      check(await waitTrue(async () => await walkers(page) === 2, 5000), 'на «Товарах» гуляющие роботы и кнопка вернулись')
+      if (SHOTS)
+        await page.screenshot({ path: `${SHOTS}/robots-clean-1366.png` })
     }
     finally {
       gate.clean?.open()
     }
-    const back = await settledRobot(page, 'cleaner', r => r.mode === 'home', 40000)
-    check(!!back && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE }) === 'ok', 'почистил — вернулся домой')
+    const rested = await waitTrue(async () => (await robotOf(page, 'cleaner'))?.task === '', 40000)
+    check(rested && psql(`SELECT verdict FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE }) === 'ok', 'почистил — снова гуляет, запрос проверен')
+    await goMenu('/admin/ai-knowledge')
+    check(await waitTrue(async () => await inLibrary(page) === FIVE && await walkers(page) === 0, 30000), `вернулись — пятеро снова в «Библиотеке», гуляющих нет: ${await inLibrary(page)}`)
 
-    // 5) ушли с «Прокачать ИИ» — роботы из дома на пол, пульс — раз в минуту
-    await page.evaluate(() => scrollTo(0, 0))
-    await page.locator('[data-testid=admin-sidebar] a[href="/admin/products"]').click()
-    await page.waitForURL(`${BASE}/admin/products`)
+    // 5) ушли с «Прокачать ИИ» — роботы на полу, пульс — раз в минуту
+    await goMenu('/admin/products')
     const tLeft = Date.now()
     const p1 = pulsesFrom().length
-    const left = await waitTrue(async () => (await robots(page)).every(r => r.mode !== 'home'), 8000)
-    check(left, `ушли — роботы вышли из дома: ${(await robots(page)).map(r => `${r.id}:${r.mode}`).join(', ')}`)
-    await page.waitForTimeout(25000 - (Date.now() - tLeft))
+    const left = await waitTrue(async () => {
+      const rs = await robots(page)
+      return rs.length === 5 && rs.every(r => r.mode !== 'home' && r.task === '')
+    }, 8000)
+    check(left, `ушли — все пятеро гуляют: ${(await robots(page)).map(r => `${r.id}:${r.mode}`).join(', ')}`)
+    // Поздний запрос положен мимо почты: сводка берёт число запросов из записи о наливе — оно прежнее
+    const before5 = [...said.keys()]
+    said.clear()
+    await listen(25000 - (Date.now() - tLeft), 6)
     check(pulsesFrom().length === p1, `на «Товарах» пульс редкий: за 25 с — ${pulsesFrom().length - p1}`)
-    await page.waitForTimeout(66000 - (Date.now() - tLeft))
+    await listen(66000 - (Date.now() - tLeft), 6)
+    check(said.size >= 2 && lies().length === 0, `минута на «Товарах» — облака по-прежнему правда: ${lies().join(' | ') || [...said.values()].join(' | ')}`)
+    check(new Set([...before5, ...said.keys()]).size >= 3, `за всё время говорили разные роботы: ${[...new Set([...before5, ...said.keys()])].join(', ')}`)
     const minute = pulsesFrom().length - p1
     check(minute >= 1 && minute <= 2, `…и раз в минуту идёт: за 66 с — ${minute}`)
     if (SHOTS)
@@ -545,18 +549,21 @@ async function main() {
     await page.waitForTimeout(2500)
     check(await page.locator('[data-testid=admin-robots]').count() === 0 && await page.locator('[data-testid=admin-robots-toggle]').count() === 0, 'на «Оффлайн кассе» роботов нет')
 
-    // 8) «Уменьшить движение» — по админке не ходят, стоят в команде
+    // 8) «Уменьшить движение» — по админке не ходят, стоят в своих сценах
     {
       const still = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce', storageState: await ctx.storageState() })
       const sp1 = await still.newPage()
       watchPage(sp1, 'reduce')
       await sp1.goto(`${BASE}/admin/products`, { waitUntil: 'load' })
       await sp1.waitForTimeout(2500)
-      check(await sp1.locator('[data-testid=admin-robots]').count() === 0 && await sp1.locator('[data-testid=admin-robots-toggle]').count() === 0, '«уменьшить движение»: по админке роботы не ходят, кнопки нет')
+      check(await walkers(sp1) === 0, '«уменьшить движение»: по админке роботы не ходят, кнопки нет')
       await sp1.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-      await sp1.locator('[data-testid=ak-team] svg.ak-robot').first().waitFor({ timeout: 30000 })
-      const vis = await sp1.locator('[data-testid=ak-team] svg.ak-robot').evaluateAll(els => els.map(e => getComputedStyle(e).visibility))
-      check(vis.length === 5 && vis.every(v => v === 'visible') && await sp1.locator('[data-robot-home]').count() === 0, `…а в «Команде агентов» стоят все пятеро: ${vis.join(',')}`)
+      check(await waitTrue(async () => await inLibrary(sp1) === FIVE_STILL, 30000) && await walkers(sp1) === 0, `…а в «Библиотеке» все пятеро: ${await inLibrary(sp1)}`)
+      await sp1.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load' })
+      const crew = sp1.locator('[data-testid=buy-team] svg.ak-robot')
+      await crew.first().waitFor({ timeout: 30000 })
+      const vis = await crew.evaluateAll(els => els.map(e => getComputedStyle(e).visibility))
+      check(vis.length === 4 && vis.every(v => v === 'visible') && await sp1.locator('[data-robot-home]').count() === 0, `…и в «Команде закупа» стоят все четверо, Главный — свой: ${vis.join(',')}`)
       await still.close()
     }
 
@@ -591,10 +598,9 @@ async function main() {
       if (SHOTS)
         await pg.screenshot({ path: `${SHOTS}/robots-products-${w}.png` })
       await pg.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
-      const homeW = await waitTrue(async () => (await robots(pg)).every(r => r.mode === 'home'), 30000)
-      check(homeW, `${w}: на «Прокачать ИИ» все дома`)
+      check(await waitTrue(async () => await inLibrary(pg) === FIVE, 30000) && await walkers(pg) === 0, `${w}: на «Прокачать ИИ» пятеро — в «Библиотеке», гуляющих нет: ${await inLibrary(pg)}`)
       if (SHOTS)
-        await pg.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/robots-home-${w}.png` })
+        await pg.locator('[data-testid=library]').screenshot({ path: `${SHOTS}/robots-library-${w}.png` })
       await c.close()
     }
     await ctx.close()

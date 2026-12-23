@@ -63,8 +63,8 @@ export interface TeamFacts {
   demand: { due: boolean, products: number, withVolume: number } | null
   /** Итоги: пора проверить, ждут 4 недели, ближайший день, ключ Search Console, последний «поднял»; null — миграции нет */
   results: { due: number, waiting: number, nextDay: string | null, key: boolean, lastBetter: { name: string, at: string } | null } | null
-  /** Черновики; null — миграции нет. queue null — длина очереди неизвестна (лёгкая сводка): решит сервер */
-  writer: { key: boolean, spentUsd: number, budgetUsd: number, today: number, perDay: number, pending: number, queue: number | null, next: AgentNextPage | null, failing: boolean } | null
+  /** Черновики; null — миграции нет. queue null — длина очереди неизвестна (лёгкая сводка): решит сервер. globalOut — кончился общий бюджет ИИ */
+  writer: { key: boolean, spentUsd: number, budgetUsd: number, globalOut: boolean, today: number, perDay: number, pending: number, queue: number | null, next: AgentNextPage | null, failing: boolean } | null
   /** Что лежит на складе — облако Главного */
   know: { phrases: number, shopping: number | null, rules: number, examples: number }
   /** Сбои сегодня по роботам (журнал агента) */
@@ -88,7 +88,7 @@ export interface TeamLight {
   cleanup: { total: number, left: 0 | null, hidden: number } | null
   demand: { products: number, withVolume: number } | null
   results: { waiting: number, nextDay: string | null, key: boolean, lastBetter: { name: string, at: string } | null } | null
-  writer: { key: boolean, spentUsd: number, budgetUsd: number, perDay: number } | null
+  writer: { key: boolean, spentUsd: number, budgetUsd: number, globalOut: boolean, perDay: number } | null
   know: TeamFacts['know']
   pulse: AgentTeamPulse | null
 }
@@ -167,7 +167,7 @@ function nextMonthFirst(now: Date): string {
 const newPhrases = (v: number) => `${n(v)} ${plural(v, 'новый запрос', 'новых запроса', 'новых запросов')}`
 const ofTexts = (v: number) => `${n(v)} ${plural(v, 'текста', 'текстов', 'текстов')}`
 const drafts = (v: number) => `${n(v)} ${plural(v, 'черновик', 'черновика', 'черновиков')}`
-const writerOut = (w: NonNullable<TeamFacts['writer']>) => w.spentUsd >= w.budgetUsd
+const writerOut = (w: NonNullable<TeamFacts['writer']>) => w.globalOut || w.spentUsd >= w.budgetUsd
 
 export function teamSteps(): TeamStep[] {
   return TEAM_STEPS.map(s => ({ id: s.id, status: 'wait', note: null }))
@@ -222,7 +222,7 @@ export function teamWork(f: TeamFacts, id: TeamStepId): { has: boolean, why: str
       if (!w.key)
         return { has: false, why: 'нет ключа ИИ' }
       if (writerOut(w))
-        return { has: false, why: 'бюджет на месяц кончился' }
+        return { has: false, why: w.globalOut ? 'общий бюджет ИИ кончился' : 'бюджет на месяц кончился' }
       if (w.failing)
         return { has: false, why: 'модель сегодня сбоила' }
       if (w.today >= w.perDay)
@@ -236,12 +236,14 @@ export function teamWork(f: TeamFacts, id: TeamStepId): { has: boolean, why: str
 
 const DRAFTS_LINK = { to: '/admin/ai-drafts', text: 'Открыть «На одобрение»' }
 const MODELS_LINK = { to: '/admin/ai', text: 'Открыть «Модели ИИ»' }
+/** Общий бюджет ИИ (23.12.2026) — один на все сервисы сайта: задаёт и пополняет его владелец */
+export const AI_BUDGET_OUT = { think: 'Общий бюджет ИИ кончился', next: 'Проснусь, когда бюджет пополнится', link: { to: '/admin/services', text: 'Открыть «Платные сервисы»' } }
 
 function robot(id: TeamRobotId, mood: TeamMood, label: string, think: string, next: string, failed: boolean, link?: TeamRobot['link']): TeamRobot {
   return { id, name: TEAM_ROBOTS[id].name, job: TEAM_ROBOTS[id].job, mood, label, think, next, failed, ...(link ? { link } : {}) }
 }
 
-function cleaner(f: TeamFacts): TeamRobot {
+function cleaner(f: TeamFacts, now: Date): TeamRobot {
   const c = f.cleanup
   const failed = f.failed.cleaner > 0
   if (!c)
@@ -253,6 +255,10 @@ function cleaner(f: TeamFacts): TeamRobot {
   const unchecked = c.left === null ? 'После налива есть непроверенные запросы' : `Непроверенных запросов: ${n(c.left)}`
   if ((c.left === null || c.left > 0) && f.writer && !f.writer.key)
     return robot('cleaner', 'sleep', 'спит', `${unchecked} — без ключа ИИ их не разобрать`, 'Проснусь, когда появится ключ на «Модели ИИ»', failed, MODELS_LINK)
+  if ((c.left === null || c.left > 0) && f.writer?.globalOut)
+    return robot('cleaner', 'sleep', 'спит', `${unchecked}. ${AI_BUDGET_OUT.think} — разобрать нечем`, AI_BUDGET_OUT.next, failed, AI_BUDGET_OUT.link)
+  if ((c.left === null || c.left > 0) && f.writer && writerOut(f.writer))
+    return robot('cleaner', 'sleep', 'спит', `${unchecked}. Деньги на ${monthOf(now)} кончились — разобрать нечем`, `Проснусь ${nextMonthFirst(now)}`, failed)
   if (c.left === null || c.left > 0)
     return robot('cleaner', 'ready', 'ждёт очереди', unchecked, 'Почищу, когда Главный разбудит', failed)
   return robot('cleaner', 'sleep', 'спит', c.total ? `Проверены все запросы: ${n(c.total)}, в «Не использовать» убрал ${n(c.hidden)}` : 'Запросов ещё нет — жду налива', 'Проснусь, когда Главный нальёт новые запросы', failed)
@@ -297,6 +303,8 @@ function writer(f: TeamFacts, now: Date): TeamRobot {
     return robot('writer', 'type', 'пишет', `Пишу ${Math.min(w.today + 1, w.perDay)}-й черновик из ${w.perDay} за сегодня`, 'Готовый — к вам на одобрение', failed)
   if (!w.key)
     return robot('writer', 'sleep', 'спит', 'Нет ключа ИИ — без него не пишу', 'Проснусь, когда появится ключ на «Модели ИИ»', failed, MODELS_LINK)
+  if (w.globalOut)
+    return robot('writer', 'sleep', 'спит', `${AI_BUDGET_OUT.think} — писать не на что`, AI_BUDGET_OUT.next, failed, AI_BUDGET_OUT.link)
   if (writerOut(w))
     return robot('writer', 'sleep', 'спит', `Деньги на ${monthOf(now)} кончились: ${usd(w.spentUsd)} из ${usd(w.budgetUsd)}`, `Проснусь ${nextMonthFirst(now)}`, failed)
   if (w.failing)
@@ -366,6 +374,6 @@ function main(f: TeamFacts, steps: readonly TeamStep[], now: Date): TeamMain {
 export function teamView(f: TeamFacts, steps: readonly TeamStep[], now = new Date()): TeamView {
   return {
     main: main(f, steps, now),
-    agents: [cleaner(f), counter(f), checker(f, now), writer(f, now)],
+    agents: [cleaner(f, now), counter(f), checker(f, now), writer(f, now)],
   }
 }
