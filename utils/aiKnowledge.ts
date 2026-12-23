@@ -422,13 +422,13 @@ export type AkPanel
       lists: Record<AkScope, AkEntity[]>
       rules: AkRule[]
       stops: AkRule[]
-      /** «Спрос на рынке»: фраз в базе и фраз с числом поисков */
-      demand: { phrases: number, withVolume: number }
+      /** «Спрос на рынке»: фраз в базе и фраз с числом поисков; top — самые большие числа, на корешки папок в «Библиотеке» */
+      demand: { phrases: number, withVolume: number, top?: number[] }
       /** Чистка запросов агентом (4.12.2026); null — миграции 20261204120000 нет */
       cleanup?: AkCleanupState | null
-      /** Схема «Как это работает»: тексты агента в пути (7.12.2026); null — миграции черновиков нет */
+      /** Дорога текста в «Библиотеке»: тексты агента в пути (7.12.2026); null — миграции черновиков нет */
       flow?: AkFlow | null
-      /** Канистра Merchant Center (7.12.2026): последний налив; null — не наливали; 'not-installed' — миграции 20261207140000 нет */
+      /** Труба Merchant Center (7.12.2026): последний налив; null — не наливали; 'not-installed' — миграции 20261207140000 нет */
       merchant?: AkMerchantInfo | null | 'not-installed'
       /** Налив старше суток или его нет, а ключ есть — страница нальёт сама */
       merchantStale?: boolean

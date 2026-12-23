@@ -13,16 +13,16 @@ import { COUNCIL_SEAT_SET } from '@/utils/council'
  *
  * Слой поверх админки: клики проходят сквозь роботов, окна и уведомления — выше
  * (z-40 против z-50). Ходьба — для вида, облака — правда из обхода Главного
- * (useAgentWork): что робот думает, то и в «Команде агентов».
+ * (useAgentWork): что робот думает, то и в «Библиотеке» на «Прокачать ИИ».
  * - Работы нет — гуляют по низу экрана, прыгают по пунктам меню, заходят в
  *   разделы и выходят, изображают дело своей роли. На телефоне — по верхнему
  *   краю нижнего меню и в его кнопки.
  * - Работа идёт (настроение робота в обходе рабочее — и в этой вкладке, и по
- *   пульсу из других) — робот бежит к месту работы. На «Прокачать ИИ» — к
- *   канистрам, складу и дороге; на остальных — к пункту «Прокачать ИИ» в меню,
- *   если он виден, иначе работает, где стоит.
- * - На «Прокачать ИИ» дом — «Команда агентов». Страницу роботы не листают: место
- *   работы выше или ниже экрана отмечает плашка у края, по ней страница листается.
+ *   пульсу из других) — робот бежит к пункту «Прокачать ИИ» в меню, если он
+ *   виден, иначе работает, где стоит.
+ * - На «Умном закупе» Главный дома — в «Команде закупа» (AkTeam).
+ * - На самой «Прокачать ИИ» (с 23.12.2026) и на «Совете» слоя нет: там у роботов
+ *   своя сцена (layouts/Admin.vue, ownScene).
  * - Идёт совет (21.12.2026, «Совет», шаг 4) — его участники (Главный, Счётчик,
  *   Проверяющий) идут в пункт меню «Совет» и сидят там, пункт светится; на
  *   телефоне — в кнопку «Меню». Это важнее работы: владелец выбрал, что работа
@@ -45,7 +45,7 @@ const DRAFTS = '/admin/ai-drafts'
 /** Ниже md — телефон: бокового меню нет, внизу меню высотой 64 */
 const PHONE_BELOW = 768
 const BAR = 64
-/** Ниже этой линии — шапка админки: место работы над ней не видно */
+/** Выше этой линии — шапка админки: робота там не видно */
 const HEADER = 64
 
 // Главный один на всех (11.12.2026): пока будит закуп — его облака про закуп
@@ -59,7 +59,7 @@ interface BotUi {
   face: 1 | -1
   mode: Mode
   task: TeamStepId | null
-  /** Где стоит — для стража: floor, nav, home или data-testid места работы */
+  /** Где стоит — для стража: floor, nav, home или council */
   spot: string
   cloud: boolean
 }
@@ -84,11 +84,10 @@ interface Bot {
   cloudUntil: number
   /** Пункт меню, в который зашёл, — подсвечен, пока робот внутри */
   inside: Element | null
+  /** Пункт меню, у которого работает */
   spotEl: Element | null
-  spotAt: Surface | null
-  where: string
 }
-const bots: Bot[] = ui.map(u => ({ ui: u, el: null, cloudEl: null, glowEl: null, x: -200, y: -200, s: 1, on: () => null, motion: null, gen: 0, cloudUntil: 0, inside: null, spotEl: null, spotAt: null, where: '' }))
+const bots: Bot[] = ui.map(u => ({ ui: u, el: null, cloudEl: null, glowEl: null, x: -200, y: -200, s: 1, on: () => null, motion: null, gen: 0, cloudUntil: 0, inside: null, spotEl: null }))
 const bot = (id: Id) => bots.find(b => b.ui.id === id)!
 
 function setRef(kind: 'el' | 'cloudEl' | 'glowEl', i: number, el: unknown) {
@@ -100,8 +99,8 @@ function setRef(kind: 'el' | 'cloudEl' | 'glowEl', i: number, el: unknown) {
 let vw = 1366
 let vh = 900
 let phone = false
-/** Для разметки: размер робота и телефон ли (для движка — vw, vh, phone без реактивности) */
-const size = reactive({ w: 60, h: 86, phone: false })
+/** Для разметки: размер робота (для движка — vw, vh, phone без реактивности) */
+const size = reactive({ w: 60, h: 86 })
 function measureViewport() {
   vw = window.innerWidth
   vh = window.innerHeight
@@ -111,7 +110,6 @@ function measureViewport() {
     size.w = w
     // Поле нового робота (CouncilRobot, 22.12.2026) — 160 × 230
     size.h = Math.round(w * 23 / 16)
-    size.phone = phone
   }
 }
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b)
@@ -183,10 +181,9 @@ function underBar(el: Element): Surface {
 // ---------- дом и места работы ----------
 
 /**
- * Дом — место робота в сцене команды на открытой странице: на «Прокачать ИИ»
- * у всех пятерых, на «Умном закупе» (11.12.2026) — у Главного. Место
- * отмечает сама сцена (AkTeam, data-robot-home) — и прячет своего робота:
- * без похода домой там стояла бы дыра
+ * Дом — место робота в сцене команды на открытой странице: на «Умном закупе»
+ * (11.12.2026) — у Главного. Место отмечает сама сцена (AkTeam,
+ * data-robot-home) — и прячет своего робота: без похода домой там стояла бы дыра
  */
 function homeOf(id: Id): Element | null {
   const el = document.querySelector(`[data-robot-home="${id}"]`)
@@ -199,44 +196,8 @@ function homeAt(el: Element): Surface {
   }
 }
 
-interface Place { el: Element, key: string, where: string, at: Surface, face?: 1 | -1 }
-/** right — справа от канистры (трубка Главного — к ней), left — слева, top — на верхнем краю */
-function place(testid: string, where: string, stand: 'right' | 'left' | 'top'): Place | null {
-  const el = document.querySelector(`[data-testid="${testid}"]`)
-  if (!el || !shown(el))
-    return null
-  const at: Surface = () => {
-    const r = shown(el)
-    if (!r)
-      return null
-    const w = size.w
-    const x = stand === 'right' ? r.right + w * 0.4 : stand === 'left' ? r.left - w * 0.4 : Math.max(r.left + w / 2 + 8, r.right - 24 - w / 2)
-    return { x: clamp(x, w / 2 + 4, vw - w / 2 - 4), y: stand === 'top' ? r.top + 2 : r.bottom, s: 1 }
-  }
-  return { el, key: testid, where, at, face: stand === 'top' ? undefined : 1 }
-}
-function knowledgePlace(task: TeamStepId): Place | null {
-  const flow = () => place('ak-flow', 'у «Как это работает»', 'top')
-  switch (task) {
-    case 'pour': {
-      const note = work.steps.value.find(s => s.id === 'pour')?.note ?? ''
-      const merchantOnly = note.includes('Merchant') && !note.includes('Search Console')
-      return (merchantOnly ? place('ak-can-merchant-body', 'у канистры Merchant Center', 'right') : place('ak-can-gsc-body', 'у канистры Search Console', 'right')) ?? flow()
-    }
-    case 'clean':
-      return place('ak-known', 'в «Что ИИ знает о запросах»', 'top')
-    case 'demand':
-      return place('ak-can-dfs-body', 'у канистры DataForSEO', 'left') ?? flow()
-    case 'results':
-      return place('ak-step-6', 'у шага «Итог»', 'top') ?? flow()
-    case 'drafts':
-      return place('ak-step-3', 'у шага «ИИ пишет черновик»', 'top') ?? flow()
-  }
-}
-function navPlace(): Place | null {
-  const el = navItems().find(e => e.getAttribute('href') === KNOWLEDGE)
-  return el ? { el, key: 'nav', where: '', at: perch(el) } : null
-}
+/** Место работы — пункт «Прокачать ИИ» в меню; null — его не видно */
+const workPlace = () => navItems().find(e => e.getAttribute('href') === KNOWLEDGE) ?? null
 
 // ---------- часы, ожидания, движение ----------
 
@@ -450,7 +411,6 @@ async function supervise(b: Bot, g: number) {
 async function idle(b: Bot, g: number) {
   b.ui.mode = b.ui.mode === 'inside' ? 'inside' : 'idle'
   b.spotEl = null
-  b.spotAt = null
   if (b.ui.id === 'main' && work.busy.value)
     return supervise(b, g)
   const r = Math.random()
@@ -468,7 +428,6 @@ async function stayHome(b: Bot, g: number, el: Element) {
   b.ui.mode = 'home'
   b.ui.spot = 'home'
   b.spotEl = null
-  b.spotAt = null
   b.cloudUntil = 0
   const p = homeAt(el)()
   if (p && Math.hypot(p.x - b.x, p.y - b.y) + Math.abs(p.s - b.s) * 50 > 3) {
@@ -486,23 +445,19 @@ async function stayHome(b: Bot, g: number, el: Element) {
 }
 
 async function doWork(b: Bot, g: number) {
-  const task = b.ui.task!
   await emerge(b, g)
   b.ui.mode = 'work'
-  const pl = route.path === KNOWLEDGE ? knowledgePlace(task) : navPlace()
-  b.spotEl = pl?.el ?? null
-  b.spotAt = pl?.at ?? null
-  b.where = pl?.where ?? ''
-  b.ui.spot = pl?.key ?? 'floor'
-  if (pl) {
-    const p = pl.at()!
+  const el = workPlace()
+  b.spotEl = el
+  b.ui.spot = el ? 'nav' : 'floor'
+  if (el) {
+    const at = perch(el)
+    const p = at()!
     b.ui.mood = walkMood(b)
     if (Math.abs(p.y - b.y) < 30 && Math.abs(p.s - b.s) < 0.1)
-      await move(b, g, pl.at, { speed: 170, walk: 'run' })
+      await move(b, g, at, { speed: 170, walk: 'run' })
     else
-      await move(b, g, pl.at, { dur: clamp(0.5 + Math.hypot(p.x - b.x, p.y - b.y) / 1200, 0.5, 1.3), arc: 50 })
-    if (pl.face)
-      b.ui.face = pl.face
+      await move(b, g, at, { dur: clamp(0.5 + Math.hypot(p.x - b.x, p.y - b.y) / 1200, 0.5, 1.3), arc: 50 })
   }
   else {
     await toFloor(b, g)
@@ -518,7 +473,6 @@ const atCouncil = (b: Bot) => work.atCouncil.value && COUNCIL_SEAT_SET.has(b.ui.
 /** Ушёл на совет: в пункт меню «Совет» (телефон — в «Меню») и сидит там, пока совет идёт */
 async function attend(b: Bot, g: number) {
   b.spotEl = null
-  b.spotAt = null
   b.cloudUntil = 0
   b.ui.spot = 'council'
   const door = phone
@@ -593,7 +547,7 @@ watch(() => work.atCouncil.value, () => bots.filter(b => COUNCIL_SEAT_SET.has(b.
 // Другая страница — другие опоры: дом, места работы, пол
 watch(() => route.path, () => bots.forEach(interrupt))
 
-// ---------- лист черновика летит к «Вы одобряете» ----------
+// ---------- лист черновика летит к «На одобрение» ----------
 
 const sheet = ref(0)
 const sheetEl = ref<HTMLElement | null>(null)
@@ -603,7 +557,7 @@ watch(() => work.steps.value.find(s => s.id === 'drafts')?.status, (s, was) => {
   if (s !== 'done' || was !== 'run')
     return
   const w = bot('writer')
-  const target = route.path === KNOWLEDGE ? document.querySelector('[data-testid="ak-step-4"]') : navItems().find(e => e.getAttribute('href') === DRAFTS) ?? null
+  const target = navItems().find(e => e.getAttribute('href') === DRAFTS) ?? null
   sheetFly = {
     fx: w.x,
     fy: w.y - size.h * w.s * 0.6,
@@ -617,45 +571,14 @@ watch(() => work.steps.value.find(s => s.id === 'drafts')?.status, (s, was) => {
   sheet.value++
 })
 
-// ---------- плашки у края: работа выше или ниже экрана ----------
-
-interface Marker { id: Id, dir: 'up' | 'down', text: string }
-const markers = ref<Marker[]>([])
-let markerSig = ''
+/** Дом появился (страница дочитала своё) — домой; место работы пропало — заново */
 function scan() {
-  const list: Marker[] = []
   for (const b of bots) {
-    // Дом появился (страница дочитала знания) — домой; место работы появилось или пропало — заново
     if (!b.ui.task && b.ui.mode !== 'home' && homeOf(b.ui.id))
       interrupt(b)
-    else if (b.ui.mode === 'work' && (b.spotEl ? !shown(b.spotEl) : route.path === KNOWLEDGE && !!knowledgePlace(b.ui.task!)))
+    else if (b.ui.mode === 'work' && b.spotEl && !shown(b.spotEl))
       interrupt(b)
-    if (b.ui.mode !== 'work' || !b.spotAt || route.path !== KNOWLEDGE)
-      continue
-    const p = b.spotAt()
-    if (!p)
-      continue
-    if (p.y < HEADER + 8)
-      list.push({ id: b.ui.id, dir: 'up', text: `${b.ui.name} — ${b.where}` })
-    else if (p.y - size.h * p.s > vh - (phone ? BAR : 0))
-      list.push({ id: b.ui.id, dir: 'down', text: `${b.ui.name} — ${b.where}` })
   }
-  const sig = list.map(m => `${m.id}:${m.dir}:${m.text}`).join('|')
-  if (sig !== markerSig) {
-    markerSig = sig
-    markers.value = list
-  }
-}
-const up = computed(() => markers.value.filter(m => m.dir === 'up'))
-const down = computed(() => markers.value.filter(m => m.dir === 'down'))
-/** Долистать так, чтобы место робота встало на 60 % высоты экрана: у длинного раздела край — сверху, а не за экраном */
-function goTo(id: Id) {
-  const b = bot(id)
-  const p = b.spotAt?.()
-  if (p)
-    window.scrollBy({ top: p.y - vh * 0.6, behavior: 'smooth' })
-  else
-    b.spotEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 // ---------- облака ----------
@@ -835,43 +758,13 @@ onBeforeUnmount(() => {
       >
         <span class="font-semibold">{{ b.name }}:</span> {{ robotOf(b.id).think }}
       </div>
-      <!-- Лист черновика летит к «Вы одобряете» -->
+      <!-- Лист черновика летит к «На одобрение» -->
       <div v-if="sheet" :key="sheet" ref="sheetEl" class="absolute left-0 top-0" data-testid="robots-sheet">
         <svg viewBox="0 0 18 24" class="h-6 w-[18px] drop-shadow-md">
           <path d="M 1 1 H 12 L 17 6 V 23 H 1 Z" class="fill-white stroke-slate-400" stroke-width="1.2" />
           <path d="M 4 9 H 14 M 4 13 H 14 M 4 17 H 11" class="stroke-violet-400" stroke-width="1.4" stroke-linecap="round" />
         </svg>
       </div>
-    </div>
-
-    <!-- Плашки у края: где работает робот, если это место выше или ниже экрана. По нажатию — туда -->
-    <div v-if="up.length" class="absolute inset-x-0 flex flex-wrap justify-center gap-2 px-4" :style="{ top: `${HEADER + 8}px` }">
-      <button
-        v-for="m in up"
-        :key="m.id"
-        type="button"
-        class="pointer-events-auto rounded-full border bg-background px-3 py-1.5 text-xs font-medium shadow-md hover:bg-muted"
-        data-testid="robots-marker"
-        :data-robot="m.id"
-        :data-dir="m.dir"
-        @click="goTo(m.id)"
-      >
-        ↑ {{ m.text }}
-      </button>
-    </div>
-    <div v-if="down.length" class="absolute inset-x-0 flex flex-wrap justify-center gap-2 px-4" :style="{ bottom: `${(size.phone ? BAR : 0) + size.h + 12}px` }">
-      <button
-        v-for="m in down"
-        :key="m.id"
-        type="button"
-        class="pointer-events-auto rounded-full border bg-background px-3 py-1.5 text-xs font-medium shadow-md hover:bg-muted"
-        data-testid="robots-marker"
-        :data-robot="m.id"
-        :data-dir="m.dir"
-        @click="goTo(m.id)"
-      >
-        ↓ {{ m.text }}
-      </button>
     </div>
   </div>
 </template>

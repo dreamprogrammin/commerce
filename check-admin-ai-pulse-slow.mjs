@@ -62,7 +62,8 @@ try {
     on conflict (key) do update set value = excluded.value;`)
   log.push('--- налили в другой вкладке')
   await page.waitForTimeout(40000)
-  const n = log.filter(l => l.includes('GET /api/admin/ai-knowledge')).length
+  // Ровно этот адрес: рядом живёт /api/admin/ai-knowledge/buyer-words, его чтение — не знания
+  const n = log.filter(l => l.endsWith('GET /api/admin/ai-knowledge')).length
   // Налив дошёл до страницы: знания с новым doneAt — второе и последнее чтение
   const fresh = log.some(l => l.includes('knowledge state=ok') && !l.includes(`doneAt=${before}`) && !l.includes('doneAt=undefined') && !l.includes('doneAt=null'))
   ok = n === 2 && fresh
