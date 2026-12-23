@@ -71,6 +71,18 @@ describe('есть ли работа у робота', () => {
     expect(buyMoneyOut({ spentUsd: 1, budgetUsd: 10, globalOut: true })).toBe(true)
   })
 
+  it('чей бюджет кончился — своими словами: закупа — до первого числа, общий — пока не пополнят (23.12.2026)', () => {
+    const work = { channels: { ...facts().channels!, due: 2 }, assess: { queries: 5, guess: 0 }, describe: { candidates: 3, today: 0, perDay: 5, failing: false, pending: 0 } }
+    const own = facts({ ...work, money: { spentUsd: 10, budgetUsd: 10, globalOut: false } })
+    const shared = facts({ ...work, money: { spentUsd: 1, budgetUsd: 10, globalOut: true } })
+    for (const id of ['collect', 'assess', 'describe'] as const)
+      expect(buyWork(shared, id)).toEqual({ has: false, why: 'общий бюджет ИИ кончился' })
+    for (const r of buyView(own, buySteps()).agents)
+      expect(r).toMatchObject({ mood: 'sleep', think: 'Бюджет закупа на месяц кончился', next: 'Проснусь первого числа' })
+    for (const r of buyView(shared, buySteps()).agents)
+      expect(r).toMatchObject({ mood: 'sleep', think: 'Общий бюджет ИИ кончился', next: 'Проснусь, когда бюджет пополнится', link: { to: '/admin/services' } })
+  })
+
   it('оценщик и DataForSEO: раз в день и только когда есть непроверенные фразы', () => {
     expect(buyWork(facts({ demand: { key: true, unchecked: 120, pending: false, today: false, lastAt: null } }), 'demand').has).toBe(true)
     expect(buyWork(facts({ demand: { key: true, unchecked: 120, pending: false, today: true, lastAt: null } }), 'demand'))

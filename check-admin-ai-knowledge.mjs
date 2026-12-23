@@ -10,6 +10,10 @@
  *
  * Тексты для сайта с запросами сайта и правилами — в check-admin-supplier-offers.mjs.
  *
+ * «Библиотека» (23.12.2026) — вместо канистр, склада и «Команды агентов»: здесь трубы,
+ * таблички, дорога и панели полок сверяются с базой, кнопки на полках жмутся на
+ * настоящем сервере. Сам обход, роботы и узкие экраны — в check-admin-ai-team.mjs.
+ *
  * Агент, шаг 1 (4.12.2026) — чистка запросов после обновления: правила без ИИ
  * и подставная модель Anthropic (127.0.0.1:8788, сервер — с
  * AI_STUB_URL=http://127.0.0.1:8788). Ключ ИИ страж кладёт в Vault сам.
@@ -307,7 +311,6 @@ function plural(n, one, few, many) {
 }
 const shows = n => `${ru(n)} ${plural(n, 'показ', 'показа', 'показов')}`
 const phrases = n => `${ru(n)} ${plural(n, 'запрос', 'запроса', 'запросов')}`
-const dm = d => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`))
 function day(d, n) {
   const x = new Date(`${d}T00:00:00Z`)
   x.setUTCDate(x.getUTCDate() + n)
@@ -423,11 +426,37 @@ async function main() {
       throw new Error(`вход: ${loginError}`)
     const toast = title => page.locator('[data-sonner-toast] [data-title]').filter({ hasText: new RegExp(`^${title}$`) })
     const textOf = async loc => sp(await loc.textContent())
-    // Обход команды на «Прокачать ИИ» закончен: все пять шагов отмечены
+    // Обход в «Библиотеке» закончен: все пять строк доски отмечены, никто не работает
     const teamSettled = () => page.waitForFunction(() => {
-      const s = [...document.querySelectorAll('[data-testid=ak-team-step]')]
-      return s.length === 5 && s.every(e => e.dataset.status !== 'wait' && e.dataset.status !== 'run') && !document.querySelector('[data-testid=ak-team-running]')
+      const s = [...document.querySelectorAll('[data-testid=library-plan] li[data-step]')]
+      return s.length === 5 && s.every(e => ['done', 'skip', 'fail'].includes(e.dataset.status))
+        && ['waiting', 'done', 'failed'].includes(document.querySelector('[data-testid=library-board]')?.dataset.mode)
+        && !document.querySelector('[data-testid=library-robot][data-mood=work]')
     }, null, { timeout: 60000 }).then(() => true, () => false)
+    const lib = name => page.locator(`[data-testid=library-${name}]`)
+    const says = async () => `«${await textOf(lib('pill'))}», «${await textOf(lib('line'))}»`
+    const plan = () => lib('plan').locator('li[data-step]').evaluateAll(els => els.map(e => `${e.dataset.step}:${e.dataset.status}`).join(' '))
+    const tube = id => page.locator(`[data-testid=library-tube][data-tube=${id}]`)
+    /** Горит ли лампа свежести у трубы: 1 — только что налили, 0 — почты не было */
+    const lamp = id => tube(id).locator('.lb-lamp').evaluate(e => Number(e.style.getPropertyValue('--lit')))
+    /** Число на табличке полки */
+    const plate = async id => textOf(page.locator(`[data-testid=library-plate][data-shelf=${id}] b`))
+    const road = () => lib('road').locator('small').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()))
+    /** Карточка трубы или робота: открыть, прочитать, закрыть */
+    const cardOf = async (target) => {
+      await target.click()
+      await lib('card').waitFor({ timeout: 5000 })
+      return {
+        text: await textOf(lib('card')),
+        came: await lib('card').locator('.lb-came').count() ? await textOf(lib('card').locator('.lb-came')) : '',
+        deeds: await lib('card').locator('li').evaluateAll(els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())),
+        pour: await lib('pour').count() ? await lib('pour').isEnabled() : null,
+      }
+    }
+    const shut = async () => {
+      await page.keyboard.press('Escape')
+      await lib('card').waitFor({ state: 'detached', timeout: 5000 })
+    }
     // Уведомления sonner (правый нижний угол) на ~4 с закрывают кнопки колонки правил — ждать, пока уйдут
     // Под курсором sonner ставит таймер на паузу — мышь увести
     const toastsGone = async () => {
@@ -473,10 +502,21 @@ async function main() {
     check(await page.locator('[data-testid=ak-refresh]').isDisabled(), 'без ключа «Обновить» не нажать')
     check(stubLog.queries.length === 0, 'без ключа к Google не ходили')
     if (mcInstalled) {
-      check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'нет ключа' && stubLog.merchant.length === 0, `без ключа канистра Merchant — «нет ключа», к Merchant не ходили: «${await textOf(page.locator('[data-testid=ak-can-merchant-note]'))}»`)
+      check(stubLog.merchant.length === 0, 'без ключа к Merchant не ходили')
       const mcNoKey = await api('/api/admin/ai-knowledge/merchant', adminToken, {})
       check(mcNoKey.status === 409 && (mcNoKey.json?.message ?? '').includes('тем же ключом'), `налить Merchant без ключа — 409 «${mcNoKey.json?.message}»`)
     }
+
+    // «Библиотека» без ключа: почты нет и не будет — труба закрыта, это сбой, а не «Первый день»
+    check(await teamSettled(), 'без ключа обход закончен')
+    check(await says() === '«Сбой», «Почта не приходит: нужен ключ Search Console»' && (await plan()).startsWith('pour:fail '), `библиотека без ключа: ${await says()}; ${await plan()}`)
+    check((await textOf(tube('gsc'))).endsWith('Нужен ключ Search Console') && await textOf(tube('merchant')) === 'Merchant Centerпочты ещё не было' && await lamp('merchant') === 0, `трубы без ключа: «${await textOf(tube('gsc'))}», «${await textOf(tube('merchant'))}»`)
+    for (const id of ['gsc', 'merchant']) {
+      const c = await cardOf(tube(id))
+      check(c.came === 'Нужен ключ Search Console' && c.pour === false, `карточка трубы ${id}: «${c.came}», «Налить свежее» не нажать (${c.pour})`)
+      await shut()
+    }
+    check(await lib('main').count() === 0 && await plate('phrases') === '0', 'полки пустые, главной кнопки у библиотеки нет: наливать нечем')
 
     // 5) ключ — через карточку «Сайт в Google»; открытие раздела обновляет знания само
     const key = await api('/api/admin/search-console/key', adminToken, { file: GOOD.file })
@@ -494,7 +534,7 @@ async function main() {
     await page.locator('[data-testid=ak-list]').waitFor({ timeout: 20000 })
     check((await textOf(page.locator('[data-testid=ak-updated]'))).startsWith('Обновлено '), 'над разделом — когда обновлено')
 
-    // 5а) схема «Как это работает» (7.12.2026): канистры, склад, дорога — цифры те же, что в базе
+    // 5а) «Библиотека» на настоящих ответах: трубы, таблички, дорога — цифры те же, что в базе
     {
       const flowSeed = psql(`INSERT INTO public.ai_agent_drafts (page_kind, product_id, page, status, before, after, impressions, position, model, decided_at)
         VALUES ('product', :'p', '/catalog/products/flow-a', 'pending', '{}', '{"description": "<p>Черновик схемы</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', NULL),
@@ -502,93 +542,79 @@ async function main() {
         RETURNING id;`, { p: ids.product }).split('\n').filter(Boolean)
       try {
         await page.reload({ waitUntil: 'networkidle' })
-        await page.locator('[data-testid=ak-flow]').waitFor({ timeout: 20000 })
+        check(await teamSettled(), 'обход закончен')
         const panel = (await api('/api/admin/ai-knowledge', adminToken)).json
         check(panel?.flow && panel.flow.pending === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'pending';`)) && panel.flow.approved === Number(psql(`SELECT count(*) FROM public.ai_agent_drafts WHERE status = 'approved';`)), `в ответе — тексты в пути, как в базе: ${JSON.stringify(panel?.flow && { pending: panel.flow.pending, approved: panel.flow.approved, waiting: panel.flow.waiting })}`)
-        check(await textOf(page.locator('[data-testid=ak-can-gsc-value]')) === '8 запросов' && (await textOf(page.locator('[data-testid=ak-can-gsc-note]'))).startsWith('налито '), `канистра Search Console — сколько налито и когда: «${await textOf(page.locator('[data-testid=ak-can-gsc-value]'))}», «${await textOf(page.locator('[data-testid=ak-can-gsc-note]'))}»`)
-        check(await page.locator('[data-testid=ak-can-gsc-level]').getAttribute('data-level') === '100', 'только что налили — канистра полная')
+        check(/^Search Consoleсегодня, \d\d:\d\d$/.test(await textOf(tube('gsc'))) && await lamp('gsc') > 0.95, `труба Search Console — когда пришла почта, лампа горит: «${await textOf(tube('gsc'))}», ${await lamp('gsc')}`)
         if (!mcInstalled)
-          check(await textOf(page.locator('[data-testid=ak-can-merchant-note]')) === 'нужна миграция' && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '0', 'Merchant Center без миграции — пустая, «нужна миграция»')
-        const dfsValue = await textOf(page.locator('[data-testid=ak-can-dfs-value]'))
-        check(panel.demand.withVolume ? dfsValue.startsWith(panel.demand.withVolume.toLocaleString('ru-RU')) : (dfsValue === '—' && await textOf(page.locator('[data-testid=ak-can-dfs-note]')) === 'не оплачено — цифр нет'), `DataForSEO — по цифрам «Спроса» (${panel.demand.withVolume} с числом): «${dfsValue}»`)
-        const shelf = async id => textOf(page.locator(`[data-testid=ak-shelf-${id}-count]`))
-        check(await shelf('phrases') === '8' && await shelf('rules') === String(panel.rules.length) && await shelf('stops') === String(panel.stops.length) && await shelf('approved') === String(panel.flow.approved) && await shelf('examples') === String(panel.flow.verdicts.better), `полки склада — как в базе: запросы ${await shelf('phrases')}, правила ${await shelf('rules')}/${panel.rules.length}, не использовать ${await shelf('stops')}/${panel.stops.length}, одобрено ${await shelf('approved')}/${panel.flow.approved}`)
-        check(await textOf(page.locator('[data-testid=ak-step-4-badge]')) === `ждут: ${panel.flow.pending}` && await page.locator('[data-testid=ak-step-4-dots] [data-testid=ak-dot]').count() === Math.min(panel.flow.pending, 12), `шаг 4 — ждут одобрения и точки: «${await textOf(page.locator('[data-testid=ak-step-4-badge]'))}»`)
-        const ourDot = page.locator('[data-testid=ak-step-5-dots] [data-testid=ak-dot][aria-label*="день 10 из 33"]')
-        check(await ourDot.count() >= 1, 'шаг 5 — одобренный 10 дней назад: «день 10 из 33»')
-        await ourDot.first().click()
-        check((await textOf(page.locator('[data-testid=ak-dot-line]'))).includes('на сайте, день 10 из 33; итог '), `точка нажата — что за текст и когда итог: «${await textOf(page.locator('[data-testid=ak-dot-line]'))}»`)
+          check(await textOf(tube('merchant')) === 'Merchant Centerпочты ещё не было' && await lamp('merchant') === 0, 'Merchant Center без миграции — почты не было, лампа погасла')
+        const dfsText = await textOf(tube('dfs'))
+        check(dfsText === `DataForSEO${panel.demand.withVolume ? `${panel.demand.withVolume} из ${panel.demand.phrases} фраз с цифрой` : 'цифр ещё нет'}`, `DataForSEO — по цифрам «Спроса» (${panel.demand.withVolume} с числом): «${dfsText}»`)
+        check(panel.demand.top.length === Math.min(22, panel.demand.withVolume) && panel.demand.top.every((v, i, a) => !i || a[i - 1] >= v), `на корешках «Цифр спроса» — самые большие числа, до 22: ${panel.demand.top.length}`)
+        const plates = Object.fromEntries(await Promise.all(['phrases', 'shopping', 'demand', 'rules', 'stops', 'examples', 'approved'].map(async id => [id, await plate(id)])))
+        const want = { phrases: '8', shopping: mcInstalled ? '2' : '0', demand: ru(panel.demand.withVolume), rules: String(panel.rules.length), stops: String(panel.stops.length), examples: String(panel.flow.verdicts.better), approved: String(panel.flow.approved) }
+        check(JSON.stringify(plates) === JSON.stringify(want), `таблички полок — как в базе: ${JSON.stringify(plates)}`)
+        const steps = await road()
+        check(steps.includes(`ждут: ${panel.flow.pending}`) && steps.includes(`в пути: ${panel.flow.waiting}`) && await textOf(lib('tray').locator('b')) === String(panel.flow.pending), `дорога и лоток — сколько ждёт одобрения и сколько на сайте: ${steps.join(' | ')}`)
+        // Закладка на книге — день, когда текст одобрили: 10 дней назад
+        const [y, m, d] = day(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), -10).split('-').map(Number)
+        const ribbon = `${d} ${['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'][m - 1]}`
+        const book = await textOf(page.locator('[data-key=shelf-approved]'))
+        check(book.includes(ribbon), `на закладке одобренного текста — день одобрения (${ribbon} ${y}): «${book}»`)
 
-        // Команда агентов (7.12.2026; робот склада — теперь Главный в ней): ключа ИИ ещё нет — Писатель спит
-        // и зовёт на «Модели ИИ», Чистильщик не обещает разобрать то, что разбирает только модель
-        check(await teamSettled(), 'обход команды закончен')
-        const writer = page.locator('[data-testid=ak-team-robot][data-robot=writer]')
-        const cleaner = page.locator('[data-testid=ak-team-robot][data-robot=cleaner]')
-        const think = loc => textOf(loc.locator('[data-testid=ak-team-think]'))
-        check(await writer.getAttribute('data-mood') === 'sleep' && await think(writer) === 'Нет ключа ИИ — без него не пишу' && await writer.locator('[data-testid=ak-team-link][href="/admin/ai"]').count() === 1, `Писатель без ключа ИИ — спит и зовёт на «Модели ИИ»: ${await writer.getAttribute('data-mood')}, «${await think(writer)}»`)
-        check(await cleaner.getAttribute('data-mood') === 'sleep' && await think(cleaner) === 'Непроверенных запросов: 3 — без ключа ИИ их не разобрать', `Чистильщик без ключа ИИ: «${await think(cleaner)}»`)
-        const mainSays = await think(page.locator('[data-testid=ak-team-main]'))
-        check(mainSays.startsWith('Я знаю 8 запросов из Google, ') && mainSays.endsWith(`${panel.rules.length} ${{ 0: 'ваших правил', 1: 'ваше правило' }[panel.rules.length] ?? '?'}, 0 образцов.`), `Главный — что знает: «${mainSays}»`)
-        check(await page.locator('[data-testid=ak-robot]').count() === 0, 'на складе отдельного робота нет')
-
-        await page.locator('[data-testid=ak-can-gsc]').click()
-        check(await textOf(page.locator('[data-testid=ak-source-gsc-line]')) === `8 запросов по 7 страницам за ${dm(start)} — ${dm(end)}`, `канистра нажата — откуда запросы: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
-        check(await page.locator('[data-testid=ak-can-pour]').isVisible(), 'в канистре — кнопка «Налить свежее»')
-        await page.locator('[data-testid=ak-shelf-rules]').click()
-        check(await page.locator('[data-testid=ak-can-detail]').count() === 0 && (await textOf(page.locator('[data-testid=ak-shelf-detail]'))).includes('Пишете только вы'), 'полка нажата — пояснение полки вместо канистры')
-        await page.locator('[data-testid=ak-shelf-go]').click()
-        const scrolled = await page.waitForFunction(() => {
-          // К верху — если страница позволяет; короткая — прокручена до конца, раздел целиком виден под шапкой (64 px)
-          const t = document.getElementById('ak-rules')?.getBoundingClientRect().top
-          const atEnd = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight
-          return t !== undefined && t >= 64 && (t < 200 || (atEnd && t < innerHeight - 100))
-        }, null, { timeout: 5000 }).then(() => true, () => false)
-        check(scrolled, `«Показать ниже» — прокрутка к «Правилам», шапка не закрывает: top ${await page.evaluate(() => [Math.round(document.getElementById('ak-rules')?.getBoundingClientRect().top), scrollY, innerHeight, document.documentElement.scrollHeight].join(' / '))}`)
+        // Ключа ИИ ещё нет — писать некому: сбой у Писателя и куда за ключом; Чистильщик ждёт модель — в карточке ниже
+        check(await says() === '«Сбой», «Писатель не пишет: нужен ключ модели»' && (await plan()).endsWith('drafts:fail'), `без ключа ИИ: ${await says()}; ${await plan()}`)
+        check(await lib('board').locator('a[href="/admin/ai"]').count() === 1, 'рядом — ссылка на «Модели ИИ»')
+        check((await textOf(lib('say'))).startsWith('Нет ключа ИИ — без него не пишу'), `облако Писателя: «${await textOf(lib('say'))}»`)
+        const mainCard = await cardOf(page.locator('[data-testid=library-robot][data-robot=main]'))
+        check(mainCard.deeds.some(t => t.endsWith('Почта из Google: 8 запросов по 7 страницам, новых — 8')), `карточка Главного — что пришло из Google: ${mainCard.deeds.join(' | ')}`)
+        await shut()
+        const gscCard = await cardOf(tube('gsc'))
+        check(/^Почта пришла: сегодня, \d\d:\d\d$/.test(gscCard.came) && gscCard.pour === true, `карточка трубы — когда пришла почта и «Налить свежее»: «${gscCard.came}»`)
+        await shut()
+        const dfsCard = await cardOf(tube('dfs'))
+        check(dfsCard.pour === null && await lib('card').locator('a[href="/admin/demand"]').count() === 1, 'у платной трубы кнопки налива нет — ссылка на «Спрос»')
+        await shut()
         if (SHOTS)
-          await page.locator('[data-testid=ak-flow]').screenshot({ path: `${SHOTS}/ak-flow-1366.png` })
-        await page.locator('[data-testid=ak-flow-toggle]').click()
-        await page.reload({ waitUntil: 'networkidle' })
-        await page.locator('[data-testid=ak-flow]').waitFor({ timeout: 20000 })
-        check(await page.locator('[data-testid=ak-cans]').count() === 0, 'свёрнутая схема остаётся свёрнутой после перезагрузки')
-        await page.locator('[data-testid=ak-flow-toggle]').click()
-        await page.locator('[data-testid=ak-cans]').waitFor()
+          await page.locator('[data-testid=library]').screenshot({ path: `${SHOTS}/library-1366.png` })
       }
       finally {
         psql(`DELETE FROM public.ai_agent_drafts WHERE id = ANY(string_to_array(:'ids', ',')::bigint[]);`, { ids: flowSeed.join(',') })
       }
     }
 
-    // 5б) канистра Merchant Center (7.12.2026): налилась сама при открытии, кнопкой — ещё раз, отказ Google — причина
+    // 5б) труба Merchant Center: налилась сама при открытии, кнопкой — ещё раз, отказ Google — причина
     if (mcInstalled) {
-      await page.waitForFunction(() => document.querySelector('[data-testid=ak-can-merchant-value]')?.textContent.includes('товар'), null, { timeout: 30000 })
       const m1 = (await api('/api/admin/ai-knowledge', adminToken)).json?.merchant
       check(m1?.products === 2 && m1.impressions === 450 && m1.clicks === 3 && m1.notEligible === 1, `налилось само при открытии: чужой товар мимо, показы сложены, недопущенный посчитан: ${JSON.stringify(m1 && { products: m1.products, impressions: m1.impressions, clicks: m1.clicks, notEligible: m1.notEligible })}`)
       const perfQuery = stubLog.merchant.find(qy => qy.includes('product_performance_view')) ?? ''
       const mcEnd = day(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), -2)
       check(perfQuery.endsWith(`BETWEEN '${day(mcEnd, -90)}' AND '${mcEnd}'`), `окно Merchant — 91 день по позавчера: «${perfQuery}»`)
       check(psql(`SELECT string_agg(impressions || '/' || clicks || '/' || coalesce(status, '-'), ',' ORDER BY impressions DESC) FROM public.ai_merchant_products WHERE refresh_id = (SELECT max(id) FROM public.ai_merchant_refreshes);`) === '400/1/ELIGIBLE,50/2/NOT_ELIGIBLE_OR_DISAPPROVED', 'в базе — товар × показы, клики, статус')
-      check(await textOf(page.locator('[data-testid=ak-can-merchant-value]')) === '2 товара' && (await textOf(page.locator('[data-testid=ak-can-merchant-note]'))).startsWith('налито ') && await page.locator('[data-testid=ak-can-merchant-level]').getAttribute('data-level') === '100', `канистра Merchant — полная, «2 товара», когда налито: «${await textOf(page.locator('[data-testid=ak-can-merchant-note]'))}»`)
-      check(await textOf(page.locator('[data-testid=ak-shelf-shopping-count]')) === '2', 'полка «Товары в «Покупках»» — 2')
-      await page.locator('[data-testid=ak-can-merchant]').click()
-      check(await textOf(page.locator('[data-testid=ak-merchant-line]')) === `450 показов и 3 клика в «Покупках» за ${dm(day(mcEnd, -90))} — ${dm(mcEnd)}; не допущено к показу — 1`, `канистра нажата — что налито: «${await textOf(page.locator('[data-testid=ak-merchant-line]'))}»`)
+      check(/^Merchant Centerсегодня, \d\d:\d\d$/.test(await textOf(tube('merchant'))) && await lamp('merchant') > 0.95 && await plate('shopping') === '2', `труба Merchant — когда пришла почта, лампа горит, на полке — 2: «${await textOf(tube('merchant'))}», ${await lamp('merchant')}`)
+      const mainCard = await cardOf(page.locator('[data-testid=library-robot][data-robot=main]'))
+      check(mainCard.deeds.some(t => t.endsWith('Почта Merchant Center: 2 товара, 450 показов в «Покупках», не допущено к показу — 1')), `карточка Главного — что пришло из Merchant Center: ${mainCard.deeds.join(' | ')}`)
+      await shut()
+      const card = await cardOf(tube('merchant'))
+      check(/^Почта пришла: сегодня, \d\d:\d\d\. Не допущено к показу — 1$/.test(card.came), `карточка трубы — когда пришла и сколько не допущено: «${card.came}»`)
       const calls = stubLog.merchant.length
       const pours = Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`))
-      await page.locator('[data-testid=ak-merchant-pour]').click()
-      check(await page.waitForFunction(() => document.querySelector('[data-testid=ak-team-main]')?.dataset.mood === 'drink', null, { timeout: 5000 }).then(() => true, () => false), 'наливают — Главный пьёт данные')
+      await lib('pour').click()
+      check(await page.waitForFunction(() => document.querySelector('[data-testid=library-robot][data-robot=main]')?.dataset.mood === 'work' && document.querySelector('[data-testid=library-pill]')?.textContent.trim() === 'Идёт почта', null, { timeout: 5000 }).then(() => true, () => false), `наливают кнопкой — Главный принимает почту: ${await says()}`)
       await toast('Налито из Merchant Center').waitFor({ timeout: 30000 })
       check(stubLog.merchant.length === calls + 2 && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, 'кнопка — ещё один налив, отдельной строкой')
       stubState.mcAccess = false
       await toastsGone()
-      await page.locator('[data-testid=ak-merchant-pour]').click()
+      await lib('pour').click()
       await toast('Не налилось').waitFor({ timeout: 30000 })
       const deny = sp(await page.locator('[data-sonner-toast]').filter({ hasText: 'Не налилось' }).locator('[data-description]').textContent())
-      check(deny.includes('нет доступа к Merchant Center') && deny.includes('Люди и доступ') && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, `Google не пускает — что сделать, канистра прежняя: «${deny}»`)
+      check(deny.includes('нет доступа к Merchant Center') && deny.includes('Люди и доступ') && Number(psql(`SELECT count(*) FROM public.ai_merchant_refreshes;`)) === pours + 1, `Google не пускает — что сделать, полка прежняя: «${deny}»`)
+      check(await plate('shopping') === '2', 'на табличке — прежние 2 товара')
       stubState.mcAccess = true
       // Отказ — нарочно
       failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '400 /api/admin/ai-knowledge/merchant'))
       await toastsGone()
-      if (SHOTS)
-        await page.locator('[data-testid=ak-flow]').screenshot({ path: `${SHOTS}/ak-merchant-1366.png` })
+      await shut()
       check((await api('/api/admin/ai-knowledge/merchant', buyerToken, {})).status === 403, 'налить Merchant покупателю — 403')
     }
 
@@ -723,10 +749,10 @@ async function main() {
     check(stubLog.queries.length === 1, 'обновлено меньше суток назад — само не обновляется')
     await page.locator('[data-testid=ak-refresh]').click()
     await toast('Знания обновлены из Search Console').waitFor({ timeout: 30000 })
-    if (!await page.locator('[data-testid=ak-source-gsc-line]').isVisible())
-      await page.locator('[data-testid=ak-can-gsc]').click()
-    await page.waitForFunction(() => document.querySelector('[data-testid=ak-source-gsc-line]')?.textContent.includes('новых с прошлого раза'), null, { timeout: 20000 })
-    check((await textOf(page.locator('[data-testid=ak-source-gsc-line]'))).endsWith('новых с прошлого раза — 1'), `второе обновление — один новый запрос: «${await textOf(page.locator('[data-testid=ak-source-gsc-line]'))}»`)
+    check(await teamSettled(), 'после обновления обход закончен')
+    const fresh = await cardOf(page.locator('[data-testid=library-robot][data-robot=main]'))
+    check(/Почта из Google: \d+ запрос\S* по \d+ страниц\S*, новых — 1$/.test(fresh.deeds[0] ?? ''), `второе обновление — один новый запрос: «${fresh.deeds[0]}»`)
+    await shut()
     const kept = psql(`SELECT (first_seen = current_date - 30) || '|' || (last_seen = current_date) || '|' || impressions FROM public.ai_knowledge_phrases WHERE page = :'p' AND phrase = 'толокар';`, { p: `/catalog/${ROOT}/${CHILD}` })
     check(kept === 'true|true|400', `знакомый запрос — первое знакомство прежнее, показы новые: ${kept}`)
     check(psql(`SELECT (refresh_id < (SELECT max(id) FROM public.ai_knowledge_refreshes))::text FROM public.ai_knowledge_phrases WHERE phrase = 'толкалки';`) === 'true', 'пропавший запрос остался в базе со старым обновлением')
@@ -781,28 +807,22 @@ async function main() {
     check(leftToast === 'Агент проверил 1 запросМусора не нашёл', `открыли с ключом — непроверенные дочищены сами: «${leftToast}»`)
     check(aiLog.calls.length === 1 && aiLog.calls[0].model === 'claude-haiku-5-5' && aiLog.calls[0].format === 'json_schema' && aiLog.calls[0].system.startsWith('Ты помогаешь детскому магазину') && aiLog.calls[0].list.join() === 'игрушки алматы', `модель — Haiku по умолчанию, со схемой; ей — только то, что без неё не решить: ${JSON.stringify(aiLog.calls)}`)
     await page.locator('[data-testid=ak-agent-checked]').filter({ hasText: 'проверены' }).waitFor({ timeout: 20000 })
-    // Команда с ключом: свежий итог «поднял» — Проверяющий радуется, образец — в знаниях Главного
+    // С ключом: текст поднял страницу — он на полке «Образцы» и в конце дороги
     check(await teamSettled(), 'с ключом — обход команды закончен')
     if (psql(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'ai_agent_drafts' AND column_name = 'result_at';`) === '1') {
-      const checker = page.locator('[data-testid=ak-team-robot][data-robot=checker]')
       const better = psql(`INSERT INTO public.ai_agent_drafts (page_kind, product_id, page, status, before, after, impressions, position, model, decided_at, result, result_verdict, result_at)
         VALUES ('product', :'p', '/catalog/products/robot', 'approved', '{}', '{"description": "<p>Поднял</p>"}', 10, 12, 'anthropic/claude-sonnet-5-5', now() - interval '40 days', '{}', 'better', now() - interval '1 day') RETURNING id;`, { p: ids.product }).split('\n')[0]
       try {
         await page.reload({ waitUntil: 'networkidle' })
         check(await teamSettled(), 'после перезагрузки обход закончен')
-        const said = await textOf(checker.locator('[data-testid=ak-team-think]'))
-        const knows = await textOf(page.locator('[data-testid=ak-team-main] [data-testid=ak-team-think]'))
-        check(await checker.getAttribute('data-mood') === 'happy' && said === `Ура! Страница «${PRODUCT_NAME}» поднялась в Google — текст в образцы` && knows.endsWith(', 1 образец.'), `итог «поднял» вчера — Проверяющий радуется: ${await checker.getAttribute('data-mood')}, «${said}»; Главный: «${knows}»`)
-        if (SHOTS)
-          await page.locator('[data-testid=ak-team]').screenshot({ path: `${SHOTS}/ak-team-happy-1366.png` })
+        check(await plate('examples') === '1' && await plate('approved') === '1' && (await road()).at(-1) === 'поднял 1 · без изменений 0 · хуже 0', `текст поднял страницу — он в «Образцах» и в итоге дороги: образцов ${await plate('examples')}, «${(await road()).at(-1)}»`)
       }
       finally {
         psql(`DELETE FROM public.ai_agent_drafts WHERE id = :'id';`, { id: better })
       }
       await page.reload({ waitUntil: 'networkidle' })
       check(await teamSettled(), 'итог убран — обход закончен')
-      const m = await checker.getAttribute('data-mood')
-      check(m !== 'happy', `итога нет — Проверяющий не радуется: ${m}`)
+      check(await plate('examples') === '0' && (await road()).at(-1) === 'пока нет', `итога нет — «Образцы» пустые: ${await plate('examples')}, «${(await road()).at(-1)}»`)
     }
     // Новое обновление — в нём мусор
     stubState.rows = ROWS_3
@@ -854,6 +874,158 @@ async function main() {
     check(broke.json?.off === 'budget' && broke.json?.hiddenAuto === 1 && broke.json?.checked === 1 && broke.json?.more === false && aiLog.calls.length === 2, `бюджет агента $10 кончился — правила сработали, модель не звали: ${broke.text}`)
     check(psql(`SELECT summary FROM public.ai_agent_log ORDER BY id DESC LIMIT 1;`) === 'Чистка запросов: проверено 1 запрос, правилами убрано 1, ИИ не спрашивали — кончился бюджет агента на месяц', `в журнале — почему без ИИ: ${psql(`SELECT summary FROM public.ai_agent_log ORDER BY id DESC LIMIT 1;`)}`)
 
+    // Общий бюджет ИИ (23.12.2026): свой расход агента мал, а модель не зовут — страница говорит почему и куда идти.
+    // На бою так и вышло 19–23 декабря: «План выполнен», а Писатель стоял
+    psql(`DELETE FROM public.ai_agent_log WHERE summary = 'проба: потрачено до края';
+INSERT INTO public.ai_settings (key, value) VALUES ('ai_budget', jsonb_build_object('usd', 0.01, 'since', to_char(now() AT TIME ZONE 'Asia/Almaty', 'YYYY-MM-DD'), 'resetDay', null));`)
+    stubState.rows = [...ROWS_3, q('нереальный запрос проба', u('/'), 5, 0, 30), q('найди на озоне', u('/'), 5, 0, 30), q('закажи на озоне', u('/'), 5, 0, 30)]
+    await api('/api/admin/ai-knowledge/refresh', adminToken, {})
+    const shared = await api('/api/admin/ai-knowledge/cleanup', adminToken, {})
+    const said = psql(`SELECT summary FROM public.ai_agent_log WHERE task = 'cleanup' ORDER BY id DESC LIMIT 1;`)
+    check(shared.json?.off === 'budget' && aiLog.calls.length === 2 && said === 'Чистка запросов: проверено 1 запрос, правилами убрано 1, ИИ не спрашивали — кончился общий бюджет ИИ', `общий бюджет кончился — модель не звали, в журнале — какой именно: ${shared.text} · «${said}»`)
+    await toastsGone()
+    await page.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+    check(await teamSettled(), 'общий бюджет: обход закончен')
+    check(await lib('board').getAttribute('data-mode') === 'failed' && await says() === '«Сбой», «Писатель не пишет: общий бюджет ИИ кончился»', `библиотека не говорит «План выполнен»: ${await says()}`)
+    const pay = lib('board').getByRole('link', { name: 'Открыть «Платные сервисы»' })
+    check(await pay.getAttribute('href') === '/admin/services', 'ссылка — туда, где бюджет пополняют')
+    check((await plan()).includes('drafts:fail') && aiLog.calls.length === 2, `в плане у Писателя — крестик, модель не звали: ${await plan()}`)
+    check(/^\$0,\d\d из \$10,00$/.test(await textOf(lib('money').locator('b'))) && (await textOf(lib('money-out'))).startsWith('Но кончился общий бюджет ИИ'), `рядом с расходом — почему стоят: «${await textOf(lib('money'))}»`)
+    if (SHOTS)
+      await page.locator('[data-testid=library]').screenshot({ path: `${SHOTS}/library-shared-budget-1366.png` })
+    psql(`DELETE FROM public.ai_settings WHERE key = 'ai_budget';
+INSERT INTO public.ai_agent_log (task, status, summary, cost_usd) VALUES ('cleanup', 'done', 'проба: потрачено до края', 9.85);`)
+
+    // 13в) полки «Библиотеки» (23.12.2026): правки прямо с полки — те же, что в карточках ниже, на настоящем сервере
+    {
+      const LATE = 'толокар детский'
+      const RULE = 'Пиши коротко: до трёх абзацев'
+      const RULE_2 = 'Пиши коротко: до двух абзацев'
+      const shelf = (id, pg = page) => pg.locator(`[data-testid=library-shelf][data-shelf=${id}]`)
+      const openShelf = async (id) => {
+        await toastsGone()
+        await shelf(id).click()
+        await page.locator(`[data-testid=library-panel][data-shelf=${id}]`).waitFor({ timeout: 5000 })
+      }
+      const closeShelf = async (id) => {
+        await page.keyboard.press('Escape')
+        await lib('panel').waitFor({ state: 'detached', timeout: 5000 })
+        check(await shelf(id).evaluate(e => e === document.activeElement), `Esc закрывает полку «${id}», фокус — снова на ней`)
+      }
+      const inDb = kind => Number(psql(`SELECT count(*) FROM public.ai_knowledge_rules WHERE kind = :'k';`, { k: kind }))
+      const plateIs = (id, n) => page.waitForFunction(([id, n]) => document.querySelector(`[data-testid=library-plate][data-shelf=${id}] b`)?.textContent.trim() === n, [id, String(n)], { timeout: 10000 }).then(() => true, () => false)
+      /** Уведомление появилось и влезло: заголовок и описание не срезаны */
+      const told = async (title, pg = page) => {
+        const t = pg.locator('[data-sonner-toast]').filter({ has: pg.locator('[data-title]', { hasText: title }) }).first()
+        const shown = await t.waitFor({ timeout: 10000 }).then(() => true, () => false)
+        return shown && await t.locator('[data-title], [data-description]').evaluateAll(els => els.every(e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1))
+      }
+
+      await page.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+      check(await teamSettled(), 'полки: обход закончен')
+      const stops0 = inDb('stop')
+
+      // «Запросы из Google» → «Не использовать»
+      await openShelf('phrases')
+      await lib('phrase').first().waitFor({ timeout: 10000 })
+      const groups = await lib('group').evaluateAll(els => els.map(e => `${e.querySelector('span').textContent.trim()}:${e.getAttribute('aria-expanded')}`))
+      check(groups.join() === (await entities()).map((e, i) => `${e.name}:${!i}`).join(), `полка «Запросы» — те же разделы, что в карточке ниже, первый раскрыт: ${groups.join(', ')}`)
+      const row = lib('phrase').filter({ hasText: LATE })
+      await row.getByRole('button', { name: `Не использовать «${LATE}»` }).click()
+      check(await told(`«${LATE}» — ИИ больше не увидит`), 'с полки — «Не использовать»: уведомление, не обрезано')
+      check(await row.count() === 0 && psql(`SELECT source || '|' || (created_by = :'a') FROM public.ai_knowledge_rules WHERE kind = 'stop' AND text = :'t';`, { a: adminId, t: LATE }) === 'owner|true', 'запрос с полки ушёл, в базе — «Не использовать», убрал владелец')
+      check(await plateIs('stops', stops0 + 1) && await page.locator('[data-testid=ak-stop]', { hasText: LATE }).count() === 1, `на табличке — на один больше (${await plate('stops')}), карточка ниже его тоже показала`)
+      await lib('tab').filter({ hasText: 'Товары' }).click()
+      await lib('phrase').first().waitFor({ timeout: 10000 })
+      check((await lib('group').allTextContents()).some(t => t.includes(PRODUCT_NAME)), 'вкладка «Товары» — свои запросы')
+      if (SHOTS)
+        await page.screenshot({ path: `${SHOTS}/library-phrases-1366.png` })
+      await closeShelf('phrases')
+
+      // «Не использовать» → «Вернуть»; у убранного агентом — причина
+      await openShelf('stops')
+      const first = lib('stop').first()
+      check((await textOf(first)).startsWith(`${LATE}убрали вы`) && await lib('stop').count() === stops0 + 1, `полка «Не использовать» — свежие первыми, с причиной: «${await textOf(first)}»`)
+      check((await textOf(lib('stop').filter({ hasText: 'на каспи найди' }))).includes('чужой магазин'), 'у убранного агентом — его причина')
+      await first.getByRole('button', { name: `Вернуть «${LATE}»` }).click()
+      check(await told(`«${LATE}» вернули — ИИ снова его видит`), '«Вернуть» — уведомление, не обрезано')
+      check(await plateIs('stops', stops0) && inDb('stop') === stops0 && psql(`SELECT verdict || ':' || checked_by FROM public.ai_knowledge_checks WHERE phrase = :'p';`, { p: LATE }) === 'returned:owner', `вернули — запрос снова в знаниях, агент его не спрячет; на табличке ${await plate('stops')}`)
+      if (SHOTS)
+        await page.screenshot({ path: `${SHOTS}/library-stops-1366.png` })
+      await closeShelf('stops')
+
+      // «Ваши правила»: повтор, добавить, изменить, отмена, удалить со вторым нажатием
+      await openShelf('rules')
+      check(await lib('rule').count() === 1, 'полка «Ваши правила» — правило из карточки ниже')
+      const add = lib('rule-add')
+      const fresh = lib('panel').getByLabel('Новое правило')
+      await add.click()
+      check(await fresh.evaluate(e => e === document.activeElement), '«Добавить правило» — поле открылось, можно сразу писать')
+      await fresh.fill('Пиши «толокар», а не «каталка»')
+      await add.click()
+      check(await told('Такое правило уже есть') && await fresh.inputValue() === 'Пиши «толокар», а не «каталка»' && inDb('rule') === 1, 'повтор правила — «Такое правило уже есть», написанное не пропало')
+      failedResponses.splice(0, failedResponses.length, ...failedResponses.filter(r => r !== '409 /api/admin/ai-knowledge/rules'))
+      await fresh.fill(RULE)
+      await toastsGone()
+      await add.click()
+      await lib('rule').nth(1).waitFor({ timeout: 10000 })
+      check(await textOf(lib('rule').nth(1).locator('> span').first()) === RULE && await fresh.count() === 0 && inDb('rule') === 2 && await plateIs('rules', 2), `правило добавлено, поле закрылось, на табличке ${await plate('rules')}`)
+      const field = lib('panel').getByLabel('Правило', { exact: true })
+      await lib('panel').getByRole('button', { name: `Изменить правило «${RULE}»` }).click()
+      await field.fill('Передумали')
+      await lib('panel').getByRole('button', { name: 'Отмена' }).click()
+      check(await field.count() === 0 && await textOf(lib('rule').nth(1).locator('> span').first()) === RULE, '«Отмена» — правило прежнее')
+      await lib('panel').getByRole('button', { name: `Изменить правило «${RULE}»` }).click()
+      check(await field.inputValue() === RULE, 'снова «Изменить» — в поле само правило, а не брошенная правка')
+      await field.fill(RULE_2)
+      await lib('panel').getByRole('button', { name: 'Сохранить' }).click()
+      await field.waitFor({ state: 'detached', timeout: 10000 })
+      check(psql(`SELECT text FROM public.ai_knowledge_rules WHERE kind = 'rule' ORDER BY id DESC LIMIT 1;`) === RULE_2 && await textOf(lib('rule').nth(1).locator('> span').first()) === RULE_2, 'правило поправлено — и в базе, и на полке')
+      if (SHOTS)
+        await page.screenshot({ path: `${SHOTS}/library-rules-1366.png` })
+      await lib('panel').getByRole('button', { name: `Удалить правило «${RULE_2}»` }).click()
+      const sure = lib('panel').getByRole('button', { name: 'Точно убрать?' })
+      check(await sure.count() === 1 && inDb('rule') === 2, 'удалить правило — со вторым нажатием')
+      await sure.click()
+      check(await plateIs('rules', 1) && inDb('rule') === 1 && await lib('rule').count() === 1, `правило убрано: в базе ${inDb('rule')}, на табличке ${await plate('rules')}`)
+
+      // Ушли по меню с открытой полкой: страница ждёт в KeepAlive, а панель не остаётся поверх чужой
+      await page.locator('[data-testid=admin-sidebar] a[href="/admin/products"]').click()
+      await page.waitForURL(`${BASE}/admin/products`)
+      await page.waitForTimeout(500)
+      check(await lib('panel').count() === 0, 'ушли на «Товары» — полка закрылась')
+      await page.goBack()
+      await lib('board').waitFor({ timeout: 20000 })
+      await page.waitForTimeout(500)
+      check(await lib('panel').count() === 0, 'вернулись — полка закрыта')
+
+      // Телефон: полка снизу, нажатая — над ней и не под шапкой, кнопки работают
+      const small = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, storageState: await ctx.storageState() })
+      const p3 = await small.newPage()
+      p3.on('console', m => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && !m.text().includes('[nuxt-gtag]') && errors.push(`390: ${m.text()}`))
+      await p3.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+      await p3.waitForFunction(() => ['waiting', 'done', 'failed'].includes(document.querySelector('[data-testid=library-board]')?.dataset.mode), null, { timeout: 60000 })
+      await shelf('stops', p3).tap()
+      const sheet = p3.locator('[data-testid=library-panel]')
+      await sheet.waitFor({ timeout: 5000 })
+      await p3.waitForTimeout(900)
+      const at = await p3.evaluate(() => {
+        const box = q => document.querySelector(q).getBoundingClientRect()
+        const [s, p, plate] = [box('[data-testid=library-shelf][data-shelf=stops]'), box('[data-testid=library-panel]'), box('[data-testid=library-plate][data-shelf=stops]')]
+        const hit = document.elementFromPoint(plate.left + plate.width / 2, plate.top + plate.height / 2)
+        return { plate: Math.round(plate.top), shelf: Math.round(s.top), panel: Math.round(p.top), bottom: Math.round(p.bottom), side: document.documentElement.scrollWidth - innerWidth, seen: !!hit && !hit.closest('header') }
+      })
+      check(at.plate >= 56 && at.plate < at.panel && at.seen && at.bottom <= 845 && at.side <= 0, `телефон: нажатая полка видна над панелью, шапка её не закрывает: ${JSON.stringify(at)}`)
+      await sheet.getByRole('button', { name: 'Вернуть «найди на озоне»' }).tap()
+      check(await told('«найди на озоне» вернули — ИИ снова его видит', p3) && inDb('stop') === stops0 - 1, 'телефон: «Вернуть» работает, уведомление не обрезано')
+      if (SHOTS)
+        await p3.screenshot({ path: `${SHOTS}/library-stops-390.png` })
+      await p3.locator('.lb-shade').tap({ position: { x: 195, y: 80 } })
+      await sheet.waitFor({ state: 'detached', timeout: 5000 })
+      check(await sheet.count() === 0, 'телефон: нажали мимо — полка закрылась')
+      await small.close()
+    }
+
     // 14) большой сайт: больше 25 000 строк — Google страницами, база — одной транзакцией
     stubState.rows = 'big'
     const t0 = Date.now()
@@ -869,6 +1041,19 @@ async function main() {
     check(bigPanel.status === 200 && bigProduct?.phrases === BIG && bigPanel.text.length < 20_000, `раздел читает все 25 001 строку страницами по 1000, ответ маленький: ${bigProduct?.phrases} запросов, ${bigPanel.text.length} байт, ${panelMs} мс`)
     const bigScope = await api(`/api/admin/ai-knowledge/scope?scope=product&id=${ids.product}`, adminToken)
     check(bigScope.json?.phrases?.length === 1000 && bigScope.json?.total === BIG, `все запросы товара — первые 1000 из ${bigScope.json?.total}`)
+
+    // Полка на большом сайте: сервер отдаёт первую тысячу — так и сказано, а не «все»
+    await page.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
+    await lib('board').waitFor({ timeout: 30000 })
+    await page.waitForFunction(() => document.querySelector('[data-testid=library-board]')?.dataset.mode !== 'loading', null, { timeout: 30000 })
+    await toastsGone()
+    await page.locator('[data-testid=library-shelf][data-shelf=phrases]').click()
+    await lib('phrase').first().waitFor({ timeout: 20000 })
+    const more = lib('panel').locator('.lb-more')
+    check(await lib('phrase').count() === 40 && await textOf(more) === `Показать первые ${sp(ru(1000))} из ${sp(ru(BIG))}`, `длинный список — 40 строк и «${await textOf(more)}»`)
+    await more.click()
+    check(await page.waitForFunction(() => document.querySelectorAll('[data-testid=library-phrase]').length === 1000, null, { timeout: 10000 }).then(() => true, () => false), `показать первую тысячу — строк ${await lib('phrase').count()}`)
+    await page.keyboard.press('Escape')
 
     // 15) ключ наружу не уходит
     const leak = [...bodies, ...apiBodies].filter(b => b.includes('PRIVATE KEY') || b.includes('private_key'))
@@ -894,7 +1079,7 @@ finally {
     restoreKnowledge()
     psql(`DELETE FROM public.ai_knowledge_phrases; DELETE FROM public.ai_knowledge_refreshes; DELETE FROM public.ai_knowledge_rules;
 DELETE FROM public.ai_knowledge_checks; DELETE FROM public.ai_agent_log; DELETE FROM public.ai_usage_daily;
-DELETE FROM public.ai_agent_drafts; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';
+DELETE FROM public.ai_agent_drafts; DELETE FROM public.product_search_volume; DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease' OR key = 'ai_budget';
 DELETE FROM vault.secrets WHERE name IN ('search_console_key', 'ai_key_anthropic');
 DO $$ BEGIN IF to_regclass('public.ai_merchant_refreshes') IS NOT NULL THEN DELETE FROM public.ai_merchant_refreshes WHERE true; END IF; END $$;
 DELETE FROM public.products WHERE slug IN (:'p', :'k');

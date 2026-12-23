@@ -7,6 +7,7 @@ import { resultDueDay } from './aiAgentResults'
  * знаний, ниже дорога одного текста с живыми цифрами.
  *
  * Здесь — дорога: где сейчас тексты агента (ждут одобрения, ждут итога, итог).
+ * С 23.12.2026 её и свежесть данных показывает «Библиотека» (libraryFacts.ts).
  */
 
 export type AkFlowVerdict = 'better' | 'same' | 'worse' | 'no-data'
@@ -51,9 +52,6 @@ export interface AkFlow {
   resultsInstalled: boolean
 }
 
-/** Сколько точек рисовать на шаге; остальные — «+N» */
-export const AK_FLOW_DOTS = 12
-
 const DAY = 86_400_000
 const almatyDayOf = (d: Date) => new Date(d.getTime() + 5 * 3600_000).toISOString().slice(0, 10)
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY)
@@ -95,8 +93,8 @@ export function akFlow(rows: AkFlowRow[], opts: { today: number, perDay: number,
 }
 
 /**
- * Уровень канистры Search Console — свежесть: полная сразу после налива, за
- * 7 дней опускается до четверти и дальше не ниже. Сколько запросов — число под ней.
+ * Свежесть данных Google — лампа у трубы в «Библиотеке»: полная сразу после
+ * налива, за 7 дней опускается до четверти и дальше не ниже.
  */
 export function akFreshLevel(at: string | null | undefined, now = new Date()): number {
   if (!at)

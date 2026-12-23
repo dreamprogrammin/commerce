@@ -231,10 +231,10 @@ async function draftHistory(db: SupabaseClient) {
 }
 
 /** Расход агента и общий бюджет ИИ: можно ли звать модель */
-export async function moneyLeft(db: SupabaseClient, now: Date): Promise<{ ok: boolean, spentUsd: number }> {
+export async function moneyLeft(db: SupabaseClient, now: Date): Promise<{ ok: boolean, spentUsd: number, globalOut: boolean }> {
   const [spentUsd, global] = await Promise.all([agentSpent(db, now), writerBudget(db, '', now)])
   const globalOut = global?.budgetUsd != null && global.spentUsd != null && global.spentUsd >= global.budgetUsd
-  return { ok: spentUsd < AGENT_BUDGET_USD && !globalOut, spentUsd }
+  return { ok: spentUsd < AGENT_BUDGET_USD && !globalOut, spentUsd, globalOut }
 }
 
 async function todayCount(db: SupabaseClient, now: Date): Promise<number> {
@@ -369,7 +369,7 @@ async function writeOne(db: SupabaseClient, adminId: string | null, now: Date): 
     return result(fails.count ? 'failing' : 'empty')
   const money = await moneyLeft(db, now)
   if (!money.ok) {
-    await logSkipOnce(db, now, 'Черновики: не писал — кончился бюджет агента на месяц', adminId)
+    await logSkipOnce(db, now, `Черновики: не писал — кончился ${money.globalOut ? 'общий бюджет ИИ' : 'бюджет агента на месяц'}`, adminId)
     return result('budget')
   }
   let claude
@@ -570,6 +570,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date(), opt
     queue: queue.length,
     spentUsd: money.spentUsd,
     budgetUsd: AGENT_BUDGET_USD,
+    globalOut: money.globalOut,
     key,
     demand: demand.installed ? { refreshedAt: demand.refreshedAt, products: demand.byProduct.size, withVolume: demand.withVolume } : null,
     results,
@@ -628,7 +629,7 @@ export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Prom
 }
 
 /**
- * Схема «Как это работает» на «Прокачать ИИ» (7.12.2026): где сейчас тексты
+ * Дорога текста в «Библиотеке» на «Прокачать ИИ» (7.12.2026): где сейчас тексты
  * агента. Без проверки итогов и очереди — только чтение: страница знаний
  * открывается часто, а пересчёт очереди тяжёлый. null — черновиков ещё нет (миграция).
  */

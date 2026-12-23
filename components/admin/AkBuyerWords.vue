@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { BuyerWord, BuyerWordSource } from '@/utils/buyerWords'
-import { adminFetch } from '@/utils/adminFetch'
+import { useBuyerWords } from '@/composables/admin/useBuyerWords'
 import { plural } from '@/utils/restockOrder'
 
 /*
@@ -9,9 +9,7 @@ import { plural } from '@/utils/restockOrder'
  * видно, что накоплено по каждому виду товара: Описатель берёт это в текст,
  * даже когда на DataForSEO нет денег.
  */
-type Panel = { state: 'ok', kinds: { kind: string, words: BuyerWord[] }[] } | { state: 'not-installed' }
-
-const { data, error } = useAsyncData('admin-ai-buyer-words', () => adminFetch<Panel>('/api/admin/ai-knowledge/buyer-words'), { server: false })
+const { data, error } = useBuyerWords()
 const kinds = computed(() => data.value?.state === 'ok' ? data.value.kinds : [])
 const open = ref<string | null>(null)
 const LIMIT = 20

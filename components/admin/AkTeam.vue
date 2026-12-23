@@ -43,6 +43,11 @@ import { COUNCIL_SEAT_SET } from '@/utils/council'
  * Чистильщик и Писатель в совете не сидят — остаются. Работа идёт как шла
  * (владелец выбрал так): роботы только нарисованы на совете.
  */
+/*
+ * 23.12.2026 — на «Прокачать ИИ» вместо этой сцены «Библиотека Ухтышки»
+ * (components/admin/Library.vue, макет Claude Design). Здесь осталась только
+ * «Команда закупа» на «Умном закупе».
+ */
 type RobotId = TeamRobotId | BuyAgentId
 const props = withDefaults(defineProps<{
   view: TeamView<RobotId, string>

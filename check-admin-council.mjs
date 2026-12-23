@@ -211,6 +211,23 @@ function awayState(page, team = '') {
     }
   }, team)
 }
+/** «Библиотека» на «Прокачать ИИ» (23.12.2026): кто в зале, у чьего места табличка «на совете» */
+function libraryState(page) {
+  return page.evaluate(() => {
+    const flat = e => e?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+    const bots = [...document.querySelectorAll('[data-testid=library-robot]')]
+    const link = document.querySelector('[data-testid=library-board] a[href="/admin/council"]')
+    return {
+      mode: document.querySelector('[data-testid=library-board]')?.dataset.mode ?? '',
+      pill: flat(document.querySelector('[data-testid=library-pill]')),
+      line: flat(document.querySelector('[data-testid=library-line]')),
+      here: bots.filter(e => !e.disabled).map(e => e.dataset.robot),
+      signs: [...document.querySelectorAll('[data-testid=library] .lb-away')].map(flat),
+      link: flat(link),
+      walkers: document.querySelectorAll('[data-testid=admin-robots], [data-testid=admin-robots-toggle]').length,
+    }
+  })
+}
 async function waitFor(fn, test, timeout = 20000) {
   const until = Date.now() + timeout
   let v = null
@@ -400,7 +417,10 @@ COMMIT;
     psql(`UPDATE public.ai_council_meetings SET status = 'cancelled' WHERE id = ${meeting.id};`)
     await p.reload({ waitUntil: 'load' })
     const missed = await waitTable(p, st => st.phase === 'idle')
-    check(missed?.order === SEAT_ORDER && !missed.late.length && /^Совет \d+ \S+ не состоялся$/.test(missed.line) && await p.locator('[data-testid=council-gather]').isEnabled() && await p.locator('[data-testid=council-report]').count() === 7, `последний не состоялся — роботы за столом: «${missed?.pill}», «${missed?.line}»`)
+    // Кнопка оживает, когда протокол дочитан: на занятой машине это позже стола
+    const canGather = await waitFor(() => p.locator('[data-testid=council-gather]').isEnabled(), Boolean, 10000)
+    const reports = await p.locator('[data-testid=council-report]').count()
+    check(missed?.order === SEAT_ORDER && !missed.late.length && /^Совет \d+ \S+ не состоялся$/.test(missed.line) && canGather && reports === 7, `последний не состоялся — роботы за столом: «${missed?.pill}», «${missed?.line}», опоздавших ${missed?.late.length}, докладов ${reports}, собрать ${canGather ? 'можно' : 'нельзя'}`)
     if (SHOTS) {
       const small = await open({ width: 390, height: 844 })
       await waitTable(small.page, st => st.phase === 'idle')
@@ -487,6 +507,17 @@ COMMIT;
     await waitFor(turnsNow, v => v === '2|true')
     await new Promise(r => setTimeout(r, 4000))
     check(await turnsNow() === '2|true' && !ai.calls.some(c => c.who === 'assessor'), `ушли на другую страницу — совет на паузе: Продавец договорил, Оценщика не спросили (${await turnsNow()})`)
+    // Облачка пишет наблюдатель в самой странице: ответ Продавца показывают ещё до «Продолжить», опрос снаружи его проскакивал
+    await t.evaluate(() => {
+      const seen = window.__bubbles = []
+      const note = () => {
+        const b = document.querySelector('[data-testid=council-bubble]')
+        const id = b && `${b.dataset.speaker}:${b.dataset.kind}`
+        if (id && seen.at(-1) !== id)
+          seen.push(id)
+      }
+      new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-speaker', 'data-kind'] })
+    })
     await menu('/admin/council').click()
     await t.locator('[data-testid=council-table]').waitFor({ timeout: 15000 })
     // Оценщик: модель падает — пауза с причиной и «Продолжить»
@@ -503,14 +534,11 @@ COMMIT;
     check(midTurns === '2', `реплик до сбоя — 2 (${midTurns}), неудачная не засчитана`)
     await t.locator('[data-testid=council-resume]').click()
     // Сервер договорил, а сцена ещё играет: облачка идут очередью, итог вперёд не выдаём
-    const seen = new Set()
     const phases = []
     let early = false
     let ideas = null
     let plan = null
     const asks = await waitTable(t, (st) => {
-      if (st.bubble)
-        seen.add(`${st.bubble.speaker}:${st.bubble.kind}`)
       if (phases.at(-1) !== st.phase)
         phases.push(st.phase)
       early ||= st.phase !== 'ask' && st.verdict
@@ -521,7 +549,10 @@ COMMIT;
       return st.phase === 'ask'
     }, 90000)
     check(phases.join() === 'talk,ideas,agree,ask' && !early, `кадры по порядку, итог — только в конце: ${phases.join(' → ')}`)
-    check(['seller:answer', 'host:question', 'assessor:answer', 'host:note'].every(k => seen.has(k)), `облачки по очереди, ни одно не проскочило: ${[...seen].join(', ')}`)
+    const bubbles = await t.evaluate(() => window.__bubbles)
+    // Порядок разговора: каждое следующее — после предыдущего
+    const inTurn = ['seller:answer', 'host:question', 'assessor:answer', 'host:note'].reduce((from, k) => from < 0 ? -1 : bubbles.indexOf(k, from) + 1 || -1, 0) > 0
+    check(inTurn, `облачки по очереди, ни одно не проскочило: ${bubbles.join(', ')}`)
     check(ideas?.ideas[0].votes === 1 && !ideas.ideas[0].weak && ideas.ideas[1].votes === 0 && ideas.ideas[1].weak && ideas.moods.seller === 'happy' && ideas.moods.reader === 'calm' && ideas.line === 'Предлагаем идеи и голосуем', `идеи: «за» — тот, чей факт, перенесённая бледнеет (${JSON.stringify(ideas?.ideas)})`)
     check(plan?.ideas.length === 1 && plan.ideas[0].row && plan.ideas[0].text === '1Напомнить о корзинах' && plan.talks.join() === 'main' && plan.line === 'Договорились: 1 дело на сегодня', `вывод: «Договорились», на столе — план (${JSON.stringify(plan?.ideas)}, «${plan?.line}»)`)
     check(/^Совет ждёт вас · \d\d:\d\d$/.test(asks?.pill) && asks.line === 'Нужно ваше решение: 1 дело на сегодня' && asks.talks.join() === 'main' && !asks.bubble && !asks.typing, `Главный говорит владельцу: «${asks?.pill}», «${asks?.line}»`)
@@ -731,24 +762,42 @@ COMMIT;
     // 8б) шаг 4: пока совет идёт — места участников пустые, табличка «На совете»
     const live = `UPDATE public.ai_council_meetings SET status = 'running', started_at = now(), last_turn_at = now() WHERE id = ${fourth.json.id};`
     psql(live)
-    const ak = await open({ width: 1366, height: 900 }, '/admin/ai-knowledge', { teams: true })
-    const akAway = await waitFor(() => awayState(ak.page), st => st.away.length === 3 && ['main', 'counter', 'checker'].every(id => st.walkers[id] === 'council:inside'), 30000)
-    check(akAway?.away.join() === 'main,counter,checker' && akAway.here.join() === 'cleaner,writer', `«Прокачать ИИ»: ушли Главный, Счётчик, Проверяющий; Чистильщик и Писатель на месте (${JSON.stringify(akAway && { away: akAway.away, here: akAway.here })})`)
-    check(akAway?.signs.length === 3 && akAway.signs.every(t => /:\/admin\/council:На совете$/.test(t)), `на пустых местах — табличка «На совете» со ссылкой на совет (${akAway?.signs.join(' | ')})`)
-    check(akAway?.thinks.every(t => t === 'Ушёл на совет') && akAway.labels.every(t => t === 'на совете'), 'в облаке — «Ушёл на совет», подпись — «на совете»')
-    check(['main', 'counter', 'checker'].every(id => akAway?.walkers[id] === 'council:inside'), `гуляющие участники — в пункте «Совет» (${JSON.stringify(akAway?.walkers)})`)
-    if (SHOTS) {
-      const team = ak.page.locator('[data-testid=ak-team-main]').locator('xpath=ancestor::section[1]')
-      await team.evaluate(e => e.scrollIntoView({ block: 'start' }))
-      await ak.page.evaluate(() => window.scrollBy(0, -90))
-      await ak.page.screenshot({ path: `${SHOTS}/away-ai-knowledge-1366.png` })
+    // «Прокачать ИИ» — «Библиотека»: в зале двое, у пустых мест — таблички, наверху — ссылка на совет
+    for (const vp of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {
+      const ak = await open(vp, '/admin/ai-knowledge', { teams: true })
+      const during = await waitFor(() => libraryState(ak.page), st => st.mode === 'council', 30000)
+      check(during?.pill === 'Идёт совет' && during.line === 'Главный, Счётчик спроса и Проверяющий на совете' && during.here.join() === 'cleaner,writer', `«Прокачать ИИ» ${vp.width}: ушли Главный, Счётчик, Проверяющий; Чистильщик и Писатель на месте (${JSON.stringify(during && { pill: during.pill, here: during.here })})`)
+      check(during?.signs.length === 3 && during.signs.every(t => /^на совете$/i.test(t)) && during.link === 'Смотреть совет →', `${vp.width}: у трёх пустых мест — «на совете», наверху — ссылка на совет (${during?.signs.join(' | ')}; «${during?.link}»)`)
+      check(during?.walkers === 0, `${vp.width}: гуляющих роботов на странице нет`)
+      const fits = await ak.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('[data-testid=library] .lb-away')].every(e => e.getBoundingClientRect().left >= 0 && e.getBoundingClientRect().right <= window.innerWidth + 0.5))
+      check(fits, `${vp.width}: таблички в экране, вбок не прокручивается`)
+      if (SHOTS)
+        await ak.page.locator('[data-testid=library]').screenshot({ path: `${SHOTS}/away-ai-knowledge-${vp.width}.png` })
+      // Совет брошен дольше 5 минут — роботы возвращаются (пульс «Прокачать ИИ» — раз в 5 с)
+      psql(`UPDATE public.ai_council_meetings SET started_at = now() - interval '10 minutes', last_turn_at = now() - interval '6 minutes' WHERE id = ${fourth.json.id};`)
+      const back = await waitFor(() => libraryState(ak.page), st => st.mode !== 'council' && st.here.length === 5, 30000)
+      check(back?.here.length === 5 && !back.signs.length && !back.link, `${vp.width}: совет брошен — пятеро снова в библиотеке (${JSON.stringify(back && { mode: back.mode, here: back.here })})`)
+      await ak.ctx.close()
+      psql(live)
     }
-    // Совет брошен дольше 5 минут — роботы возвращаются (пульс «Прокачать ИИ» — раз в 5 с)
+    // Гуляющие по админке участники — в пункте «Совет», а брошен совет — выходят
+    const sales = await open({ width: 1366, height: 900 }, '/admin/products', { teams: true })
+    const sat = await waitFor(() => awayState(sales.page), st => ['main', 'counter', 'checker'].every(id => st.walkers[id] === 'council:inside'), 70000)
+    /** Пульс здесь — раз в минуту, а вернулись на вкладку браузера — сразу */
+    const lookBack = pg => pg.evaluate(async () => {
+      for (const v of ['hidden', 'visible']) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v })
+        document.dispatchEvent(new Event('visibilitychange'))
+        await new Promise(r => setTimeout(r, 100))
+      }
+    })
+    check(['main', 'counter', 'checker'].every(id => sat?.walkers[id] === 'council:inside'), `гуляющие участники — в пункте «Совет» (${JSON.stringify(sat?.walkers)})`)
     psql(`UPDATE public.ai_council_meetings SET started_at = now() - interval '10 minutes', last_turn_at = now() - interval '6 minutes' WHERE id = ${fourth.json.id};`)
-    const back = await waitFor(() => awayState(ak.page), st => !st.away.length && !Object.values(st.walkers).some(w => w.startsWith('council')), 30000)
-    check(back && !back.away.length && !back.signs.length, `совет брошен — места снова заняты (${JSON.stringify(back && { away: back.away, here: back.here })})`)
-    check(back && !Object.values(back.walkers).some(w => w.startsWith('council')), `гуляющие вышли из «Совета» (${JSON.stringify(back?.walkers)})`)
-    await ak.ctx.close()
+    await lookBack(sales.page)
+    // Вышел — виден; постоять у пункта «Совет» перед прогулкой он может
+    const out = await waitFor(() => awayState(sales.page), st => !Object.values(st.walkers).includes('council:inside'), 70000)
+    check(out && Object.keys(out.walkers).length === 5 && !Object.values(out.walkers).includes('council:inside'), `совет брошен — гуляющие вышли из «Совета» (${JSON.stringify(out?.walkers)})`)
+    await sales.ctx.close()
     // «Умный закуп»: команда закупа — Главный и трое, все на совете
     psql(live)
     for (const vp of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {

@@ -9,7 +9,7 @@ import { aiLeased, MC_POUR_LEASE } from './aiLease'
 import { googleStubBase, ScAccessError, searchConsoleKey, searchConsoleToken } from './searchConsole'
 
 /**
- * «Прокачать ИИ», канистра Merchant Center (7.12.2026): Merchant API тем же
+ * «Прокачать ИИ», труба Merchant Center (7.12.2026): Merchant API тем же
  * сервисным аккаунтом, что Search Console (ключ в Vault), — только чтение
  * отчётов, scope `content`. Миграция 20261207140000_ai_knowledge_merchant.
  */
@@ -103,7 +103,7 @@ async function pourMerchant(db: SupabaseClient, adminId: string, key: ScKeyFile,
   ])
   const rows = mcRows(perf, statuses)
   if (!rows.length)
-    throw createError({ statusCode: 502, message: 'Merchant Center не вернул ни одного товара — канистра оставлена прежней' })
+    throw createError({ statusCode: 502, message: 'Merchant Center не вернул ни одного товара — знания оставлены прежними' })
   const { data, error } = await db.rpc('ai_merchant_save', { p_user: adminId, p_window_start: w.start, p_window_end: w.end, p_rows: rows })
   if (merchantNotInstalled(error))
     throw createError({ statusCode: 409, message: 'Сначала миграция 20261207140000 (CI «Миграции Supabase», APPLY)' })

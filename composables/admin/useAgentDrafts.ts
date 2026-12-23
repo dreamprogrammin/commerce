@@ -97,8 +97,12 @@ export function useAgentDrafts(key: string, opts: { auto?: boolean, lazy?: boole
         toast.info('Очередь пуста', { description: 'Нет страниц на 8–25 месте с 30 показами и больше, которые можно переписать' })
       else if (manual && last?.off === 'failing')
         toast.warning('Сегодня модель сбоила', { description: 'Агент продолжит завтра — что случилось, видно в журнале «Агент сегодня»' })
-      if (last?.off === 'budget')
-        toast.warning('Бюджет агента на месяц кончился', { description: 'Черновики не пишутся до следующего месяца' })
+      if (last?.off === 'budget') {
+        if (state.value?.globalOut)
+          toast.warning('Общий бюджет ИИ кончился', { description: 'Черновики не пишутся. Пополнить — «Платные сервисы»' })
+        else
+          toast.warning('Бюджет агента на месяц кончился', { description: 'Черновики не пишутся до следующего месяца' })
+      }
       if (last?.off === 'key')
         toast.warning('Нет ключа Anthropic', { description: 'Задайте его на странице «Модели ИИ»' })
       if (last?.error)

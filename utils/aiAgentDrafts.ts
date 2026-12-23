@@ -352,6 +352,8 @@ export interface AgentDraftsState {
   queue: number
   spentUsd: number
   budgetUsd: number
+  /** Кончился общий бюджет ИИ из «Платных сервисов» (23.12.2026): модель не зовёт никто, даже если свой расход агента мал */
+  globalOut: boolean
   /** Ключ Anthropic есть — иначе агент не пишет */
   key: boolean
   /** Спрос товаров (шаг 4): когда пересчитан и сколько товаров с цифрой; null — миграции 20261206120000 нет */

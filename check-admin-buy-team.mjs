@@ -249,6 +249,82 @@ DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';`, { ch: ids.channel ?
     await fetch(`${SUPA}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: serviceHeaders }).catch(() => {})
 }
 
+/**
+ * Провод Главного к тому, кого он будит: путь, где кончается и что перечёркивает. Перечёркивать
+ * нельзя ничего — ни текст, ни облака, ни планшет (7.12.2026: на 1366 он шёл по подписи Главного и
+ * по имени Проверяющего). Каждый отрезок пути — с подложкой 6 px — против строк текста сцены и
+ * рамок облаков; роботы не в счёт — провод от ног одного к ногам другого. До 23.12.2026 — в
+ * check-admin-ai-team.mjs: на «Прокачать ИИ» вместо этой сцены теперь библиотека.
+ */
+async function wireOf(pg, id) {
+  return pg.evaluate((robot) => {
+    const team = document.querySelector('[data-testid=buy-team]')
+    const path = team.querySelector('[data-testid=ak-team-wire]')
+    if (!path)
+      return null
+    const box = path.ownerSVGElement.getBoundingClientRect()
+    const tokens = path.getAttribute('d').match(/[MHV]|-?\d+(?:\.\d+)?/g) ?? []
+    const segs = []
+    let x = 0
+    let y = 0
+    for (let i = 0; i < tokens.length;) {
+      const cmd = tokens[i++]
+      if (cmd === 'M') {
+        x = Number(tokens[i++])
+        y = Number(tokens[i++])
+      }
+      else if (cmd === 'H') {
+        const nx = Number(tokens[i++])
+        segs.push([x, y, nx, y])
+        x = nx
+      }
+      else if (cmd === 'V') {
+        const ny = Number(tokens[i++])
+        segs.push([x, y, x, ny])
+        y = ny
+      }
+    }
+    const pad = 3
+    const rects = segs.map(([x1, y1, x2, y2]) => ({ l: box.left + Math.min(x1, x2) - pad, r: box.left + Math.max(x1, x2) + pad, t: box.top + Math.min(y1, y2) - pad, b: box.top + Math.max(y1, y2) + pad }))
+    const hit = b => rects.some(r => r.l < b.right && r.r > b.left && r.t < b.bottom && r.b > b.top)
+    const out = []
+    const walker = document.createTreeWalker(team, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = n.textContent.replace(/\s+/g, ' ').trim()
+      if (!text || n.parentElement.closest('svg'))
+        continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      if ([...range.getClientRects()].some(hit))
+        out.push(`«${text.slice(0, 40)}»`)
+    }
+    for (const el of team.querySelectorAll('[data-testid=ak-team-cloud], [data-testid=ak-team-plan]')) {
+      if (hit(el.getBoundingClientRect()))
+        out.push(el.dataset.testid)
+    }
+    const li = [...team.querySelectorAll('[data-testid=ak-team-robot]')]
+    const rect = e => e.getBoundingClientRect()
+    const bots = li.map(e => rect(e.querySelector('svg.ak-robot')))
+    const clouds = li.map(e => rect(e.querySelector('[data-testid=ak-team-cloud]')))
+    const main = rect(team.querySelector('[data-testid=ak-team-main]'))
+    const bot = bots[li.findIndex(e => e.dataset.robot === robot)]
+    return {
+      d: path.getAttribute('d'),
+      crosses: out,
+      sparks: team.querySelectorAll('[data-testid=ak-team-spark]').length,
+      // Конец провода относительно робота, в долях: 0 — левый край и макушка, 1 — правый край и ступни
+      end: [(box.left + x - bot.left) / bot.width, (box.top + y - bot.top) / bot.height].map(v => Math.round(v * 100) / 100),
+      row: Math.max(...bots.map(b => b.top)) - Math.min(...bots.map(b => b.top)) <= 1,
+      column: li.every((e, i) => i === 0 || rect(e).top >= rect(li[i - 1]).bottom),
+      side: bots.every((b, i) => b.right <= clouds[i].left + 1 && clouds[i].right <= innerWidth),
+      mainLeft: main.right <= rect(li[0]).left,
+      mainAbove: main.bottom <= rect(li[0]).top,
+      cloudMin: Math.round(Math.min(...clouds.map(c => c.width))),
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    }
+  }, id)
+}
+
 async function main() {
   await new Promise(r => web.listen(3199, '127.0.0.1', r))
   await new Promise(r => aiStub.listen(8788, '127.0.0.1', r))
@@ -351,8 +427,12 @@ async function main() {
     const robots = await page.locator(`${TEAM} [data-testid=ak-team-robot]`).evaluateAll(els => els.map(e => e.dataset.robot))
     check(robots.join() === 'reader,assessor,describer', `«Команда закупа»: ${robots.join(', ')}`)
     check(sp(await page.locator(`${TEAM} h2`).textContent()) === 'Команда закупа', 'заголовок «Команда закупа»')
-    // Будит Описателя недолго: ждать начинаем сразу, проверяем после места Главного
-    const woke = page.waitForSelector(`${TEAM} [data-testid=ak-team-main][data-target=describer]`, { timeout: 60000 }).then(() => true, () => false)
+    // Будит Описателя недолго, а waitForSelector смотрит раз в полсекунды: кого будит — пишет наблюдатель в самой странице
+    await page.evaluate((sel) => {
+      const main = document.querySelector(sel)
+      const seen = window.__woke = [main.dataset.target]
+      new MutationObserver(() => seen.push(main.dataset.target)).observe(main, { attributes: true, attributeFilter: ['data-target'] })
+    }, `${TEAM} [data-testid=ak-team-main]`)
     // Главный один на обе команды: ходит по админке, а здесь его дом — в сцене не дыра
     const mainHome = async (pg = page) => pg.evaluate(() => {
       const bot = document.querySelector('[data-testid=robots-bot][data-robot=main]')
@@ -370,10 +450,10 @@ async function main() {
     const hidden = await page.locator(`${TEAM} svg.ak-robot`).evaluateAll(els => els.map(e => `${e.closest('[data-robot-home]') ? 'дом' : 'свой'}:${getComputedStyle(e).visibility}`))
     check(hidden.join() === 'дом:hidden,свой:visible,свой:visible,свой:visible', `в сцене спрятан только Главный, трое закупа стоят: ${hidden.join(', ')}`)
 
-    // Главный будит Описателя — облако и цель
-    check(await woke, 'Главный будит Описателя')
     await page.waitForFunction(sel => [...document.querySelectorAll(`${sel} [data-testid=ak-team-step]`)].every(s => s.dataset.status !== 'run' && s.dataset.status !== 'wait'), TEAM, { timeout: 90000 })
       .catch(() => {})
+    const woke = (await page.evaluate(() => window.__woke)).filter(Boolean)
+    check(woke.at(-1) === 'describer', `Главный будит Описателя: ${woke.join(' → ')}`)
     const plan = await page.locator(`${TEAM} [data-testid=ak-team-step]`).evaluateAll(els => els.map(e => `${e.dataset.step}:${e.dataset.status}:${e.querySelector('[data-testid=ak-team-step-note]')?.textContent?.trim() ?? ''}`))
     console.log('     план:', plan.join(' · '))
     check(plan[0] === 'collect:skip:1 канал не собрался — повтор через 6 ч', `Читатель пропущен — один канал свежий, другой сбоил: ${plan[0]}`)
@@ -467,6 +547,67 @@ async function main() {
       }
       await small.close()
     }
+
+    // 7б) провод к тому, кого Главный будит, — во всех четырёх раскладках. Видно его только на ходу, поэтому
+    // сводка и шаги подставные: шаг стоит, пока не измерим. Будим крайнего и среднего: к среднему провод
+    // идёт под ногами или мимо первого. Разом: у каждой ширины своё окно, на сервер ничего не уходит
+    const facts = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
+    const LAYOUTS = [
+      // все в ряд, на одной высоте: из-под ног Главного, по зазору, по «полу» — к ногам
+      { w: 1366, h: 900, re: /^M \d+ \d+ V \d+ H \d+ V \d+ H \d+ V \d+$/, stands: r => r.row && r.mainLeft, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && y > 0.8 && y <= 1 },
+      // столбиком справа от Главного: по зазору между колонками — в бок корпуса
+      { w: 1100, h: 900, re: /^M \d+ \d+ V \d+ H \d+ V \d+ H \d+$/, stands: r => r.column && r.side && r.mainLeft, at: ([x, y]) => x >= 0 && x <= 0.5 && y >= 0.3 && y <= 0.8 },
+      // Главный сверху: по левому краю и промежутку над тем, кого будят, — к макушке
+      { w: 800, h: 1024, re: /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/, stands: r => r.column && r.side && r.mainAbove && r.cloudMin >= 250, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && Math.abs(y) < 0.15 },
+      { w: 390, h: 844, re: /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/, stands: r => r.column && r.side && r.mainAbove, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && Math.abs(y) < 0.15 },
+    ]
+    const storageState = await ctx.storageState()
+    await Promise.all([...LAYOUTS, { ...LAYOUTS[0], still: true }].map(async ({ w, h, re, stands, at, still }) => {
+      const name = still ? `${w}, «уменьшить движение»` : w
+      const c = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: still ? 'reduce' : 'no-preference', storageState })
+      const state = { ...facts, channels: { total: 1, due: 0, failing: 0, failNote: null, lastAt: new Date().toISOString() }, assess: { queries: 2, guess: 2 }, demand: null, serp: null, describe: { candidates: 1, today: 0, perDay: 5, failing: false, pending: 0 }, key: { read: true, write: true }, money: { spentUsd: 1, budgetUsd: 10, globalOut: false } }
+      const steps = Object.fromEntries(['assess', 'describe'].map((k) => {
+        let go
+        return [k, { wait: new Promise(r => (go = r)), go }]
+      }))
+      await c.route('**/api/admin/ai-agent/facts', r => r.fulfill({ json: { state: null } }))
+      await c.route('**/api/admin/buy-agent/facts', r => r.fulfill({ json: { state } }))
+      await c.route('**/api/admin/buy-agent/assess', async (r) => {
+        await steps.assess.wait
+        state.assess = { queries: 0, guess: 0 }
+        await r.fulfill({ json: { queries: 2, guess: 2, more: false } })
+      })
+      await c.route('**/api/admin/buy-agent/describe', async (r) => {
+        await steps.describe.wait
+        state.describe = { ...state.describe, candidates: 0 }
+        await r.fulfill({ json: { off: 'empty' } })
+      })
+      const p = await c.newPage()
+      p.on('pageerror', e => errors.push(`${name}: ${e.message}`))
+      try {
+        await p.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
+        for (const [step, id, who] of [['assess', 'assessor', 'Оценщика'], ['describe', 'describer', 'Описателя']]) {
+          const woken = await p.waitForSelector(`${TEAM}:has([data-testid=ak-team-main][data-target=${id}]) [data-testid=ak-team-wire]`, { state: 'attached', timeout: 30000 }).then(() => true, () => false)
+          await p.waitForTimeout(400)
+          const wire = woken ? await wireOf(p, id) : null
+          check(!!wire && re.test(wire.d) && at(wire.end) && stands(wire) && wire.overflow <= 0, `${name}: провод к роботу — Главный будит ${who}: ${wire ? `${wire.d}, конец ${wire.end.join(' и ')}` : 'провода нет'}`)
+          check(wire?.crosses.length === 0 && wire.sparks === (still ? 0 : 1), `${name}: ничего не перечёркивает (${wire?.crosses.join(', ')}), искр ${wire?.sparks}`)
+          if (SHOTS && !still)
+            await p.locator(TEAM).screenshot({ path: `${SHOTS}/buy-wire-${id}-${w}.png` })
+          if (still) {
+            const anim = await p.evaluate(sel => [...document.querySelectorAll(`${sel} *`)].map(e => getComputedStyle(e).animationName).filter(a => a !== 'none'), TEAM)
+            check(!anim.length, `${name}: в сцене ничего не бежит: ${anim.slice(0, 4).join(', ')}`)
+          }
+          steps[step].go()
+        }
+        check(await p.waitForFunction(sel => !document.querySelector(`${sel} [data-testid=ak-team-wire]`), TEAM, { timeout: 15000 }).then(() => true, () => false), `${name}: обход кончился — провода нет`)
+      }
+      finally {
+        steps.assess.go()
+        steps.describe.go()
+        await c.close()
+      }
+    }))
   }
   finally {
     await browser.close()

@@ -1,4 +1,5 @@
 import type { TeamMain, TeamMood, TeamRobot, TeamStep, TeamView } from './aiAgentTeam'
+import { AI_BUDGET_OUT } from './aiAgentTeam'
 import { narrowLevel, offerNarrow, queryLists } from './offerQueries'
 import { plural } from './restockOrder'
 
@@ -116,6 +117,8 @@ export function buyFailures(log: readonly { task: string, status: string }[]): R
 }
 
 export const buyMoneyOut = (m: BuyFacts['money']) => m.spentUsd >= m.budgetUsd || m.globalOut
+/** Почему модель не зовут — в заметку шага: свой бюджет закупа или общий на весь сайт */
+export const buyMoneyWhy = (m: BuyFacts['money'] | undefined) => m?.globalOut ? 'общий бюджет ИИ кончился' : 'бюджет закупа на месяц кончился'
 
 const n = (v: number) => v.toLocaleString('ru-RU')
 
@@ -136,7 +139,7 @@ export function buyWork(f: BuyFacts, id: BuyStepId): { has: boolean, why: string
       if (!f.key.read)
         return { has: false, why: 'нет ключа модели чтения' }
       if (money)
-        return { has: false, why: 'бюджет закупа на месяц кончился' }
+        return { has: false, why: buyMoneyWhy(f.money) }
       return { has: true, why: `${n(c.due)} ${plural(c.due, 'канал ждёт', 'канала ждут', 'каналов ждут')} сбора` }
     }
     case 'assess': {
@@ -147,7 +150,7 @@ export function buyWork(f: BuyFacts, id: BuyStepId): { has: boolean, why: string
       if (f.busy.assessing)
         return { has: false, why: 'разбирает другая вкладка' }
       if (money)
-        return { has: false, why: 'бюджет закупа на месяц кончился' }
+        return { has: false, why: buyMoneyWhy(f.money) }
       return { has: true, why: `${n(left)} ${plural(left, 'новинка ждёт', 'новинки ждут', 'новинок ждут')} запросов` }
     }
     case 'demand': {
@@ -194,7 +197,7 @@ export function buyWork(f: BuyFacts, id: BuyStepId): { has: boolean, why: string
       if (!f.key.write)
         return { has: false, why: 'нет ключа Anthropic' }
       if (money)
-        return { has: false, why: 'бюджет закупа на месяц кончился' }
+        return { has: false, why: buyMoneyWhy(f.money) }
       return { has: true, why: `${n(w.candidates)} ${plural(w.candidates, 'новинка', 'новинки', 'новинок')} с высоким спросом без текста` }
     }
   }
@@ -267,13 +270,17 @@ const MODELS_LINK = { to: '/admin/ai', text: 'Открыть «Модели ИИ
 const SUPPLIERS_LINK = { to: '/admin/suppliers', text: 'Открыть «Поставщики»' }
 const DEMAND_LINK = { to: '/admin/demand', text: 'Открыть «Спрос на рынке»' }
 export const BUY_TEXTS_LINK = { to: '/admin/ai-drafts#buy-texts', text: 'Открыть «На одобрение»' }
-const NO_MONEY = 'Бюджет закупа на месяц кончился'
-const NEXT_MONTH = 'Проснусь первого числа'
 
 function bot(id: BuyAgentId, mood: TeamMood, label: string, think: string, next: string, failed: boolean, link?: BuyRobot['link']): BuyRobot {
   return { id, name: BUY_ROBOTS[id].name, job: BUY_ROBOTS[id].job, mood, label, think, next, failed, ...(link ? { link } : {}) }
 }
 const stepOf = (steps: readonly BuyStep[], id: BuyStepId) => steps.find(s => s.id === id)
+/** Звать модель не на что. Бюджет закупа обновится первого числа, общий — когда его пополнит владелец */
+function broke(id: BuyAgentId, m: BuyFacts['money'], failed: boolean, link?: BuyRobot['link']): BuyRobot {
+  return m.globalOut
+    ? bot(id, 'sleep', 'спит', AI_BUDGET_OUT.think, AI_BUDGET_OUT.next, failed, link ?? AI_BUDGET_OUT.link)
+    : bot(id, 'sleep', 'спит', 'Бюджет закупа на месяц кончился', 'Проснусь первого числа', failed, link)
+}
 
 function reader(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   const c = f.channels
@@ -288,7 +295,7 @@ function reader(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   if (!f.key.read)
     return bot('reader', 'wait', 'ждёт ключ', 'Нечем читать фото постов — нет ключа модели', 'Ключ — на странице «Модели ИИ»', failed, MODELS_LINK)
   if (c.due && buyMoneyOut(f.money))
-    return bot('reader', 'sleep', 'спит', NO_MONEY, NEXT_MONTH, failed)
+    return broke('reader', f.money, failed)
   if (!c.due && c.failing) {
     const what = `${n(c.failing)} ${plural(c.failing, 'канал не собрался', 'канала не собрались', 'каналов не собрались')}`
     return bot('reader', 'wait', 'ждёт канал', c.failNote ? `${what}: ${c.failNote}` : what, 'Попробую снова через 6 ч после сбоя', failed, SUPPLIERS_LINK)
@@ -316,7 +323,7 @@ function assessor(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
     return bot('assessor', 'weigh', 'смотрит Google', looking?.status === 'run' && looking.note ? `Смотрю выдачу Google: ${looking.note}` : 'Смотрю, что Google показывает по ходовым фразам: магазины или статьи', 'Потом — Описателю: тексты по живой выдаче', failed)
   const left = a ? Math.max(a.queries, a.guess ?? 0) : 0
   if (left && buyMoneyOut(f.money))
-    return bot('assessor', 'sleep', 'спит', NO_MONEY, NEXT_MONTH, failed)
+    return broke('assessor', f.money, failed)
   if (left)
     return bot('assessor', 'ready', 'ждёт очереди', `${n(left)} ${plural(left, 'новинка ждёт', 'новинки ждут', 'новинок ждут')} запросов`, 'Подберу, когда Главный разбудит', failed)
   if (d?.pending)
@@ -350,7 +357,7 @@ function describer(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   if (!f.key.write)
     return bot('describer', 'wait', 'ждёт ключ', 'Пишет только Claude — нет ключа Anthropic', 'Ключ — на странице «Модели ИИ»', failed, MODELS_LINK)
   if (buyMoneyOut(f.money))
-    return bot('describer', 'sleep', 'спит', NO_MONEY, NEXT_MONTH, failed, link)
+    return broke('describer', f.money, failed, link)
   if (w.failing)
     return bot('describer', 'sleep', 'спит', 'Модель сегодня сбоила — не плачу за повтор', 'Попробую завтра', failed, link)
   if (w.today >= w.perDay)
