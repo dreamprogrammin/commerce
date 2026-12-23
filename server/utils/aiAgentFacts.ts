@@ -61,7 +61,7 @@ export async function agentLightFacts(db: SupabaseClient, now = new Date()): Pro
   const cleanDue = !!info && (!cleanedAt || info.at > cleanedAt)
   const better = results?.checked.find(r => r.verdict === 'better') ?? null
   // Пульса нет — нет черновиков на этой базе (миграция)
-  const writer = pulse ? { key: aiKey, spentUsd: money.spentUsd, budgetUsd: AGENT_BUDGET_USD, perDay: DRAFTS_PER_DAY } : null
+  const writer = pulse ? { key: aiKey, spentUsd: money.spentUsd, budgetUsd: AGENT_BUDGET_USD, globalOut: money.globalOut, perDay: DRAFTS_PER_DAY } : null
 
   return {
     gsc: { key: key === 'ok', stale: key === 'ok' && akPourStale(info?.at, now), at: info?.at ?? null },

@@ -18,7 +18,7 @@ function facts(over: Partial<TeamFacts> = {}): TeamFacts {
     cleanup: { total: 3151, left: 0, hidden: 37 },
     demand: { due: false, products: 180, withVolume: 45 },
     results: { due: 0, waiting: 3, nextDay: '2027-01-09', key: true, lastBetter: null },
-    writer: { key: true, spentUsd: 1.2, budgetUsd: 10, today: 2, perDay: 5, pending: 0, queue: 13, next: { kind: 'category', name: 'Машинки', page: '/catalog/mashinki', impressions: 509, position: 24.3, demand: 13200 }, failing: false },
+    writer: { key: true, spentUsd: 1.2, budgetUsd: 10, globalOut: false, today: 2, perDay: 5, pending: 0, queue: 13, next: { kind: 'category', name: 'Машинки', page: '/catalog/mashinki', impressions: 509, position: 24.3, demand: 13200 }, failing: false },
     know: { phrases: 3151, shopping: 58, rules: 3, examples: 1 },
     failed: { cleaner: 0, counter: 0, checker: 0, writer: 0 },
     busy: { pouring: false, cleaning: false, counting: false, checking: false, writing: false },
@@ -78,6 +78,8 @@ describe('teamWork — у кого есть работа', () => {
     expect(teamWork(facts(), 'drafts')).toEqual({ has: true, why: 'сегодня ещё 3 из 5' })
     expect(teamWork(writer({ key: false, today: 5 }), 'drafts')).toEqual({ has: false, why: 'нет ключа ИИ' })
     expect(teamWork(writer({ spentUsd: 10, today: 5 }), 'drafts')).toEqual({ has: false, why: 'бюджет на месяц кончился' })
+    // Общий бюджет ИИ (23.12.2026): свой расход мал, а писать не на что
+    expect(teamWork(writer({ globalOut: true, spentUsd: 0.3 }), 'drafts')).toEqual({ has: false, why: 'общий бюджет ИИ кончился' })
     expect(teamWork(writer({ failing: true, today: 5 }), 'drafts')).toEqual({ has: false, why: 'модель сегодня сбоила' })
     expect(teamWork(writer({ today: 5, queue: 0 }), 'drafts')).toEqual({ has: false, why: 'на сегодня всё: 5 из 5' })
     expect(teamWork(writer({ queue: 0 }), 'drafts')).toEqual({ has: false, why: 'очередь пуста' })
@@ -91,6 +93,7 @@ describe('teamView — роботы', () => {
     // Пишет и тогда, когда ключа уже нет: аренда на сервере — правда о том, что идёт сейчас
     expect(robot({ ...writer({ key: false }), busy: { ...facts().busy, writing: true } }, 'writer')).toMatchObject({ mood: 'type', label: 'пишет', think: 'Пишу 3-й черновик из 5 за сегодня', next: 'Готовый — к вам на одобрение' })
     expect(robot(writer({ spentUsd: 10 }), 'writer')).toMatchObject({ mood: 'sleep', think: 'Деньги на декабрь кончились: $10,00 из $10,00', next: 'Проснусь 1 января' })
+    expect(robot(writer({ globalOut: true, spentUsd: 0.3 }), 'writer')).toMatchObject({ mood: 'sleep', label: 'спит', think: 'Общий бюджет ИИ кончился — писать не на что', next: 'Проснусь, когда бюджет пополнится', link: { to: '/admin/services', text: 'Открыть «Платные сервисы»' } })
     expect(robot({ ...writer({ failing: true }), failed: { cleaner: 0, counter: 0, checker: 0, writer: 3 } }, 'writer')).toMatchObject({ mood: 'sleep', failed: true, think: 'Модель сегодня сбоила — больше не пробую', next: 'Продолжу завтра' })
     expect(robot(writer({ today: 5, pending: 4 }), 'writer')).toMatchObject({ mood: 'wait', label: 'ждёт вас', think: 'Жду вас: 4 черновика на одобрении', next: 'Завтра — следующие 5', link: { to: '/admin/ai-drafts' } })
     expect(robot(writer({ today: 5 }), 'writer')).toMatchObject({ mood: 'sleep', think: 'На сегодня всё: 5 из 5', next: 'Завтра — следующие 5' })
@@ -106,6 +109,9 @@ describe('teamView — роботы', () => {
     expect(robot(left, 'cleaner')).toMatchObject({ mood: 'ready', label: 'ждёт очереди', think: 'Непроверенных запросов: 120', next: 'Почищу, когда Главный разбудит' })
     // Правила уже прошли — остальное разбирает модель: без ключа не обещать «почищу»
     expect(robot({ ...left, writer: writer({ key: false }).writer }, 'cleaner')).toMatchObject({ mood: 'sleep', label: 'спит', think: 'Непроверенных запросов: 120 — без ключа ИИ их не разобрать', next: 'Проснусь, когда появится ключ на «Модели ИИ»', link: { to: '/admin/ai' } })
+    // Денег нет — то же самое: чьих, говорит прямо
+    expect(robot({ ...left, writer: writer({ globalOut: true }).writer }, 'cleaner')).toMatchObject({ mood: 'sleep', label: 'спит', think: 'Непроверенных запросов: 120. Общий бюджет ИИ кончился — разобрать нечем', next: 'Проснусь, когда бюджет пополнится', link: { to: '/admin/services' } })
+    expect(robot({ ...left, writer: writer({ spentUsd: 10 }).writer }, 'cleaner')).toMatchObject({ mood: 'sleep', label: 'спит', think: 'Непроверенных запросов: 120. Деньги на декабрь кончились — разобрать нечем', next: 'Проснусь 1 января' })
     expect(robot(facts(), 'cleaner')).toMatchObject({ mood: 'sleep', label: 'спит', failed: false, think: `Проверены все запросы: ${n(3151)}, в «Не использовать» убрал 37`, next: 'Проснусь, когда Главный нальёт новые запросы' })
     expect(robot(facts({ failed: { cleaner: 1, counter: 0, checker: 0, writer: 0 } }), 'cleaner').failed).toBe(true)
   })
