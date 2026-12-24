@@ -42,6 +42,12 @@ export async function groupWriterPhoto(src: File | string | null): Promise<{ typ
   }
 }
 
+/** Текст одного товара из формы — без вариантов (24.12.2026) */
+export async function writeFormText(from: GroupWriterInput): Promise<WrittenOfferProduct> {
+  const { photo, ...product } = from
+  return adminFetch<WrittenOfferProduct>('/api/admin/content-writer/form', { method: 'POST', body: { product, photo: await groupWriterPhoto(photo) } })
+}
+
 export async function writeGroupText(colors: string[], from: { offer: { id: string, item: number } } | { form: GroupWriterInput }): Promise<WrittenOfferProduct> {
   if ('offer' in from)
     return adminFetch<WrittenOfferProduct>('/api/admin/content-writer/group', { method: 'POST', body: { colors, offer: from.offer } })

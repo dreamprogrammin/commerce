@@ -195,6 +195,8 @@ async function loadBrief() {
     briefFailed.value = true
   }
 }
+/** Карточку Описателя ведёт страница: пост поставщика или текст на группу; у обычного товара — сама форма */
+const pageWriter = computed(() => Boolean(writer.value || (offer.value && draft.value?.name)))
 /** Лицо Описателя в карточке: ждёт, пишет, доволен; сбой — красная лампочка */
 const describerMood = computed(() => writer.value?.state === 'writing' ? 'work' : writer.value?.state === 'done' ? 'happy' : 'calm')
 
@@ -730,185 +732,6 @@ async function createVariants(payload: CreatePayload) {
         </CardContent>
       </Card>
 
-      <Card v-if="writer || (offer && draft?.name)" class="mb-8" data-testid="ai-writer">
-        <CardHeader class="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4">
-          <div class="row-span-2 w-[72px] sm:w-[88px]">
-            <AdminCouncilRobot
-              role="describer"
-              :mood="describerMood"
-              :move="writer?.state === 'writing' ? 'rock' : null"
-              :failed="writer?.state === 'error'"
-              detail="mini"
-              blink
-              data-testid="ai-writer-robot"
-              :data-mood="describerMood"
-            />
-          </div>
-          <CardTitle class="self-end">
-            Описатель
-          </CardTitle>
-          <CardDescription class="self-start">
-            <template v-if="!writer">
-              Напишу название, описание и SEO-описание, подберу раздел и бренд — обычно 10–30 секунд. Токены тратятся, только когда нажмёте «Сгенерировать»; ответ сохранится, и после перезагрузки страницы писать заново не придётся.
-            </template>
-            <template v-else-if="writer.state === 'writing'">
-              Пишу название и описание, подбираю раздел и бренд — обычно 10–30 секунд.
-            </template>
-            <template v-else-if="writer.state === 'done'">
-              {{ modelLabel(writer.result.model) }}{{ writer.result.photo ? ', по фото и подписи поста' : ', по подписи поста' }}. Проверьте тексты перед сохранением.
-            </template>
-            <template v-else>
-              Тексты не написаны — в форме то, что прочитано с фото.
-            </template>
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="space-y-3 text-sm">
-          <DescriberBrief v-if="writer?.state !== 'done' && (brief || !writer)" :brief="brief" :failed="briefFailed" />
-          <Button
-            v-if="!writer"
-            type="button"
-            size="sm"
-            data-testid="ai-writer-start"
-            @click="writeTexts"
-          >
-            <Sparkles class="mr-2 h-4 w-4" />
-            Сгенерировать
-          </Button>
-          <p v-else-if="writer.state === 'writing'" class="flex items-center gap-2 text-muted-foreground" data-testid="ai-writer-status">
-            <LoaderCircle class="w-4 h-4 animate-spin" />
-            Пишу…
-          </p>
-          <p v-else-if="writer.state === 'error'" class="text-destructive" data-testid="ai-writer-error">
-            {{ writer.message }}
-          </p>
-          <template v-else>
-            <p v-if="writer.result.savedAt" class="text-muted-foreground" data-testid="ai-writer-saved">
-              <template v-if="writer.restored">
-                Написано {{ savedWhen(writer.result.savedAt) }} — взято сохранённое, токены не потрачены.
-              </template>
-              <template v-else>
-                Ответ сохранён — после перезагрузки страницы он вернётся без новых трат.
-              </template>
-            </p>
-            <p v-if="writer.filled" data-testid="ai-writer-filled">
-              {{ writer.filled.length ? `Подставлено в форму: ${writer.filled.join(', ')}.` : 'Эти поля вы уже заполнили сами — ответ ИИ не подставлен.' }}
-            </p>
-            <p data-testid="ai-writer-category">
-              Раздел: {{ writer.result.category?.path ?? 'ИИ не подобрал — выберите в форме' }}
-            </p>
-            <p data-testid="ai-writer-brand">
-              Бренд:
-              <template v-if="writer.result.brand">
-                {{ writer.result.brand.name }}
-              </template>
-              <template v-else-if="writer.result.newBrand">
-                «{{ writer.result.newBrand }}» — такого на сайте нет
-              </template>
-              <template v-else>
-                на товаре не указан — оставлен пустым
-              </template>
-            </p>
-            <div v-if="writer.result.demand" data-testid="ai-writer-demand">
-              <template v-if="writer.result.demand.length && writerInText">
-                <template v-if="writerInText.used.length">
-                  <p>В тексте — запросы покупателей:</p>
-                  <ul class="list-disc pl-5 break-words" data-testid="ai-writer-in-text">
-                    <li v-for="p in writerInText.used" :key="p.phrase">
-                      «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
-                    </li>
-                  </ul>
-                </template>
-                <template v-if="writerInText.unused.length">
-                  <p class="text-amber-700">
-                    Не вошли в текст:
-                  </p>
-                  <ul class="list-disc pl-5 break-words text-amber-700" data-testid="ai-writer-not-in-text">
-                    <li v-for="p in writerInText.unused" :key="p.phrase">
-                      «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
-                    </li>
-                  </ul>
-                </template>
-              </template>
-              <template v-else-if="writer.result.demand.length">
-                <p>Отдано модели — запросы покупателей:</p>
-                <ul class="list-disc pl-5 break-words">
-                  <li v-for="p in writer.result.demand" :key="p.phrase">
-                    «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
-                  </li>
-                </ul>
-              </template>
-              <p v-else class="text-muted-foreground">
-                Спроса по этому товару нет — текст написан без запросов покупателей.
-              </p>
-            </div>
-            <div v-if="writer.result.site?.length" data-testid="ai-writer-site">
-              <p>По этим запросам Google уже показывает сайт:</p>
-              <ul class="list-disc pl-5 break-words">
-                <li v-for="p in writer.result.site" :key="p.phrase">
-                  «{{ p.phrase }}» — {{ formatShows(p.impressions) }}<template v-if="writer.result.inText && !writer.result.inText.includes(p.phrase)">
-                    — <span class="text-amber-700">не в тексте</span>
-                  </template>
-                </li>
-              </ul>
-            </div>
-            <p v-if="writerEyesLine" class="text-muted-foreground" data-testid="ai-writer-eyes">
-              {{ writerEyesLine }}
-            </p>
-            <p v-if="writer.result.rules" class="text-muted-foreground" data-testid="ai-writer-rules">
-              Правил из «Прокачать ИИ» учтено: {{ writer.result.rules }}
-            </p>
-            <ul v-if="writer.result.warnings.length" class="list-disc space-y-1 pl-5 text-amber-700" data-testid="ai-writer-warnings">
-              <li v-for="w in writer.result.warnings" :key="w">
-                {{ w }}
-              </li>
-            </ul>
-            <p v-if="writerUsage" class="text-muted-foreground" data-testid="ai-writer-usage">
-              <span class="block">{{ writerUsage.spent }}</span>
-              <template v-if="writerBudgetLines">
-                <span class="block">{{ writerBudgetLines.writer }}</span>
-                <span class="block font-medium text-foreground" data-testid="ai-writer-budget">{{ writerBudgetLines.left }}</span>
-                <span v-if="writerBudgetLines.cache" class="block text-xs">{{ writerBudgetLines.cache }}</span>
-              </template>
-              <span v-if="writerUsage.rate" class="block text-xs">{{ writerUsage.rate }}</span>
-            </p>
-          </template>
-
-          <div v-if="writer?.state === 'done' && writer.result.newBrand" class="space-y-2 rounded-md border p-3" data-testid="ai-brand">
-            <p v-if="createdBrand">
-              Бренд «{{ createdBrand.name }}» создан и выбран в форме.
-            </p>
-            <template v-else>
-              <p class="text-muted-foreground">
-                ИИ бренды в интернете не ищет — заполните бренд сами: в окне бренда есть кнопка «Промпт для нейросети» для его страницы.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="h-auto max-w-full whitespace-normal text-left"
-                data-testid="ai-brand-create"
-                @click="createNewBrand"
-              >
-                <Plus class="mr-2 h-4 w-4 shrink-0" />
-                Создать бренд «{{ writer.result.newBrand }}»
-              </Button>
-            </template>
-          </div>
-
-          <Button
-            v-if="writer && writer.state !== 'writing'"
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="ai-writer-retry"
-            @click="writeTexts"
-          >
-            <RefreshCw class="mr-2 h-4 w-4" />
-            {{ writer.state === 'error' ? 'Повторить' : 'Написать заново' }}
-          </Button>
-        </CardContent>
-      </Card>
-
       <Card v-if="offer" class="mb-8" data-testid="gold-on-save">
         <CardContent class="flex items-start gap-3 text-sm">
           <Checkbox
@@ -965,6 +788,7 @@ async function createVariants(payload: CreatePayload) {
         ref="productForm"
         :draft="draft"
         :ai-fill="aiFill"
+        :describer="!offerId && !asVariants"
         :stock-from-receipt="asVariants && offerId ? Math.max(variantsTotal, 1) : offerId ? Math.max(Math.round(Number(orderQuantity) || 0), 0) : 0"
         :stock-note="asVariants && offerId ? `Остаток придёт с приёмкой: у каждого варианта своё количество в заказ поставщику, всего ${variantsTotal}\u00A0шт.` : null"
         :create-label="asVariants ? `Завести ${variantCount} ${variantsWord(variantCount)}` : null"
@@ -988,6 +812,186 @@ async function createVariants(payload: CreatePayload) {
             :save-word="asVariants ? `Завести ${variantCount} ${variantsWord(variantCount)}` : 'Создать товар'"
             @confirm="confirmGroup"
           />
+        </template>
+        <template v-if="pageWriter" #describer>
+          <Card data-testid="ai-writer">
+            <CardHeader class="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4">
+              <div class="row-span-2 w-[72px] sm:w-[88px]">
+                <AdminCouncilRobot
+                  role="describer"
+                  :mood="describerMood"
+                  :move="writer?.state === 'writing' ? 'rock' : null"
+                  :failed="writer?.state === 'error'"
+                  detail="mini"
+                  blink
+                  data-testid="ai-writer-robot"
+                  :data-mood="describerMood"
+                />
+              </div>
+              <CardTitle class="self-end">
+                Описатель
+              </CardTitle>
+              <CardDescription class="self-start">
+                <template v-if="!writer">
+                  Напишу название, описание и SEO-описание, подберу раздел и бренд — обычно 10–30 секунд. Токены тратятся, только когда нажмёте «Сгенерировать»; ответ сохранится, и после перезагрузки страницы писать заново не придётся.
+                </template>
+                <template v-else-if="writer.state === 'writing'">
+                  Пишу название и описание, подбираю раздел и бренд — обычно 10–30 секунд.
+                </template>
+                <template v-else-if="writer.state === 'done'">
+                  {{ modelLabel(writer.result.model) }}{{ writer.result.photo ? ', по фото и подписи поста' : ', по подписи поста' }}. Проверьте тексты перед сохранением.
+                </template>
+                <template v-else>
+                  Тексты не написаны — в форме то, что прочитано с фото.
+                </template>
+              </CardDescription>
+            </CardHeader>
+            <CardContent class="space-y-3 text-sm">
+              <DescriberBrief v-if="writer?.state !== 'done' && (brief || !writer)" :brief="brief" :failed="briefFailed" />
+              <Button
+                v-if="!writer"
+                type="button"
+                size="sm"
+                data-testid="ai-writer-start"
+                @click="writeTexts"
+              >
+                <Sparkles class="mr-2 h-4 w-4" />
+                Сгенерировать
+              </Button>
+              <p v-else-if="writer.state === 'writing'" class="flex items-center gap-2 text-muted-foreground" data-testid="ai-writer-status">
+                <LoaderCircle class="w-4 h-4 animate-spin" />
+                Пишу…
+              </p>
+              <p v-else-if="writer.state === 'error'" class="text-destructive" data-testid="ai-writer-error">
+                {{ writer.message }}
+              </p>
+              <template v-else>
+                <p v-if="writer.result.savedAt" class="text-muted-foreground" data-testid="ai-writer-saved">
+                  <template v-if="writer.restored">
+                    Написано {{ savedWhen(writer.result.savedAt) }} — взято сохранённое, токены не потрачены.
+                  </template>
+                  <template v-else>
+                    Ответ сохранён — после перезагрузки страницы он вернётся без новых трат.
+                  </template>
+                </p>
+                <p v-if="writer.filled" data-testid="ai-writer-filled">
+                  {{ writer.filled.length ? `Подставлено в форму: ${writer.filled.join(', ')}.` : 'Эти поля вы уже заполнили сами — ответ ИИ не подставлен.' }}
+                </p>
+                <p data-testid="ai-writer-category">
+                  Раздел: {{ writer.result.category?.path ?? 'ИИ не подобрал — выберите в форме' }}
+                </p>
+                <p data-testid="ai-writer-brand">
+                  Бренд:
+                  <template v-if="writer.result.brand">
+                    {{ writer.result.brand.name }}
+                  </template>
+                  <template v-else-if="writer.result.newBrand">
+                    «{{ writer.result.newBrand }}» — такого на сайте нет
+                  </template>
+                  <template v-else>
+                    на товаре не указан — оставлен пустым
+                  </template>
+                </p>
+                <div v-if="writer.result.demand" data-testid="ai-writer-demand">
+                  <template v-if="writer.result.demand.length && writerInText">
+                    <template v-if="writerInText.used.length">
+                      <p>В тексте — запросы покупателей:</p>
+                      <ul class="list-disc pl-5 break-words" data-testid="ai-writer-in-text">
+                        <li v-for="p in writerInText.used" :key="p.phrase">
+                          «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
+                        </li>
+                      </ul>
+                    </template>
+                    <template v-if="writerInText.unused.length">
+                      <p class="text-amber-700">
+                        Не вошли в текст:
+                      </p>
+                      <ul class="list-disc pl-5 break-words text-amber-700" data-testid="ai-writer-not-in-text">
+                        <li v-for="p in writerInText.unused" :key="p.phrase">
+                          «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
+                        </li>
+                      </ul>
+                    </template>
+                  </template>
+                  <template v-else-if="writer.result.demand.length">
+                    <p>Отдано модели — запросы покупателей:</p>
+                    <ul class="list-disc pl-5 break-words">
+                      <li v-for="p in writer.result.demand" :key="p.phrase">
+                        «{{ p.phrase }}» — {{ formatSearches(p.volume) }}
+                      </li>
+                    </ul>
+                  </template>
+                  <p v-else class="text-muted-foreground">
+                    Спроса по этому товару нет — текст написан без запросов покупателей.
+                  </p>
+                </div>
+                <div v-if="writer.result.site?.length" data-testid="ai-writer-site">
+                  <p>По этим запросам Google уже показывает сайт:</p>
+                  <ul class="list-disc pl-5 break-words">
+                    <li v-for="p in writer.result.site" :key="p.phrase">
+                      «{{ p.phrase }}» — {{ formatShows(p.impressions) }}<template v-if="writer.result.inText && !writer.result.inText.includes(p.phrase)">
+                        — <span class="text-amber-700">не в тексте</span>
+                      </template>
+                    </li>
+                  </ul>
+                </div>
+                <p v-if="writerEyesLine" class="text-muted-foreground" data-testid="ai-writer-eyes">
+                  {{ writerEyesLine }}
+                </p>
+                <p v-if="writer.result.rules" class="text-muted-foreground" data-testid="ai-writer-rules">
+                  Правил из «Прокачать ИИ» учтено: {{ writer.result.rules }}
+                </p>
+                <ul v-if="writer.result.warnings.length" class="list-disc space-y-1 pl-5 text-amber-700" data-testid="ai-writer-warnings">
+                  <li v-for="w in writer.result.warnings" :key="w">
+                    {{ w }}
+                  </li>
+                </ul>
+                <p v-if="writerUsage" class="text-muted-foreground" data-testid="ai-writer-usage">
+                  <span class="block">{{ writerUsage.spent }}</span>
+                  <template v-if="writerBudgetLines">
+                    <span class="block">{{ writerBudgetLines.writer }}</span>
+                    <span class="block font-medium text-foreground" data-testid="ai-writer-budget">{{ writerBudgetLines.left }}</span>
+                    <span v-if="writerBudgetLines.cache" class="block text-xs">{{ writerBudgetLines.cache }}</span>
+                  </template>
+                  <span v-if="writerUsage.rate" class="block text-xs">{{ writerUsage.rate }}</span>
+                </p>
+              </template>
+
+              <div v-if="writer?.state === 'done' && writer.result.newBrand" class="space-y-2 rounded-md border p-3" data-testid="ai-brand">
+                <p v-if="createdBrand">
+                  Бренд «{{ createdBrand.name }}» создан и выбран в форме.
+                </p>
+                <template v-else>
+                  <p class="text-muted-foreground">
+                    ИИ бренды в интернете не ищет — заполните бренд сами: в окне бренда есть кнопка «Промпт для нейросети» для его страницы.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-auto max-w-full whitespace-normal text-left"
+                    data-testid="ai-brand-create"
+                    @click="createNewBrand"
+                  >
+                    <Plus class="mr-2 h-4 w-4 shrink-0" />
+                    Создать бренд «{{ writer.result.newBrand }}»
+                  </Button>
+                </template>
+              </div>
+
+              <Button
+                v-if="writer && writer.state !== 'writing'"
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="ai-writer-retry"
+                @click="writeTexts"
+              >
+                <RefreshCw class="mr-2 h-4 w-4" />
+                {{ writer.state === 'error' ? 'Повторить' : 'Написать заново' }}
+              </Button>
+            </CardContent>
+          </Card>
         </template>
       </ProductForm>
     </div>

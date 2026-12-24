@@ -635,12 +635,18 @@ export async function writerBrief(db: SupabaseClient, offerId: string, itemIndex
   const item = offer.items?.[itemIndex]
   if (!item?.name)
     throw createError({ statusCode: 409, message: 'ИИ ещё не прочитал этот товар' })
-  const [context, gold] = await Promise.all([
-    writerContext(db, stops => offerWriterDemand(db, offerId, itemIndex, offer, stops), true),
-    goldCounts(db),
-  ])
+  return briefOf(db, { name: item.name, article: item.article ?? null, form: false }, stops => offerWriterDemand(db, offerId, itemIndex, offer, stops))
+}
+
+/** То же для товара без поста — по вписанному в форму (24.12.2026) */
+export async function formWriterBrief(db: SupabaseClient, input: FormProductInput): Promise<WriterBrief> {
+  return briefOf(db, { name: input.name, article: input.article, form: true }, stops => formWriterDemand(db, input, stops))
+}
+
+async function briefOf(db: SupabaseClient, read: WriterBrief['read'], demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterBrief> {
+  const [context, gold] = await Promise.all([writerContext(db, demandOf, true), goldCounts(db)])
   return {
-    read: { name: item.name, article: item.article ?? null },
+    read,
     demand: demandPhrases(context.demand),
     serp: context.serp && { total: context.serp.total, shops: context.serp.shops },
     words: context.known,
@@ -651,8 +657,8 @@ export async function writerBrief(db: SupabaseClient, offerId: string, itemIndex
 }
 
 /**
- * Один текст на группу вариантов из формы товара, когда поста поставщика нет
- * (14.12.2026): данные — что владелец вписал в форму, фото — главное фото
+ * Текст товара из формы, когда поста поставщика нет: один на группу вариантов
+ * (14.12.2026) или на сам товар — цветов нет (24.12.2026): данные — что владелец вписал в форму, фото — главное фото
  * товара. Ничего не сохраняет: текст ложится в поля формы, «Сохранить» — одобрение.
  */
 export async function writeFormProduct(db: SupabaseClient, input: FormProductInput, colors: readonly string[], photo: { mediaType: PhotoType, data: string } | null): Promise<WrittenOfferProduct> {
@@ -664,11 +670,30 @@ export async function writeFormProduct(db: SupabaseClient, input: FormProductInp
     data: formProductData(input, colors),
     demandOf: stops => formWriterDemand(db, input, stops),
   })
-  result.colors = [...colors]
+  if (colors.length)
+    result.colors = [...colors]
   return result
 }
 
 export const isPhotoType = (t: string): t is PhotoType => (PHOTO_TYPES as readonly string[]).includes(t)
+
+const MAX_PHOTO_CHARS = 3_000_000
+const inputText = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
+
+/** Товар из тела запроса формы; без названия — null: писать не по чему */
+export function formProductInput(raw: unknown): FormProductInput | null {
+  const p = raw as Record<string, unknown> | undefined
+  const name = inputText(p?.name, 300)
+  return name ? { name, brand: inputText(p!.brand, 120), article: inputText(p!.article, 80), age: inputText(p!.age, 80), notes: inputText(p!.notes, 6000) } : null
+}
+
+/** Главное фото из тела запроса формы; не то — null, текст пишется без фото */
+export function formProductPhoto(raw: unknown): { mediaType: PhotoType, data: string } | null {
+  const ph = raw as { type?: unknown, data?: unknown } | null | undefined
+  return typeof ph?.type === 'string' && isPhotoType(ph.type) && typeof ph.data === 'string' && ph.data.length <= MAX_PHOTO_CHARS && /^[\w+/]+=*$/.test(ph.data.slice(0, 200))
+    ? { mediaType: ph.type, data: ph.data }
+    : null
+}
 
 /** Запрос к модели и разбор ответа — общее у поста и формы */
 async function writeProduct(db: SupabaseClient, job: {
