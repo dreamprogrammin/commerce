@@ -6,6 +6,7 @@ import {
   akMerge,
   akPageIds,
   akPhrase,
+  akPourStale,
   akPromptLine,
   akRows,
   akRulesBlock,
@@ -175,5 +176,19 @@ describe('правила и «не использовать»', () => {
   it('«не использовать» — запрос в нижнем регистре', () => {
     expect(akStopText('  Игрушка  КЗ ')).toBe('игрушка кз')
     expect(akStopText('   ')).toEqual({ error: 'Нужен запрос' })
+  })
+})
+
+describe('пора ли наливать (8.12.2026)', () => {
+  const now = new Date('2026-12-08T10:00:00Z')
+  it('не наливали — пора', () => {
+    expect(akPourStale(null, now)).toBe(true)
+    expect(akPourStale(undefined, now)).toBe(true)
+  })
+
+  it('старше 20 ч — пора; моложе — нет; Merchant — своим сроком', () => {
+    expect(akPourStale('2026-12-07T13:59:00Z', now)).toBe(true)
+    expect(akPourStale('2026-12-07T14:01:00Z', now)).toBe(false)
+    expect(akPourStale('2026-12-08T09:00:00Z', now, 0.5)).toBe(true)
   })
 })

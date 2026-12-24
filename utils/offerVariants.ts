@@ -136,6 +136,7 @@ export function variantAttributeValues<T extends { attribute_id: number }>(
   if (!colorAttribute)
     return [...values]
   const rest = values.filter(v => v.attribute_id !== colorAttribute.id)
-  const option = color ? colorAttribute.attribute_options?.find(o => o.value.toLowerCase() === color.toLowerCase()) : null
+  // «ё» и «е» — одна буква: цвет по названию всегда с «ё», а в списке сайта бывает и «Желтый» (12.12.2026)
+  const option = color ? colorAttribute.attribute_options?.find(o => sameKey(o.value) === sameKey(color)) : null
   return option ? [...rest, { attribute_id: colorAttribute.id, option_id: option.id }] : rest
 }

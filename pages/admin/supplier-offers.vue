@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import type { KaspiSummary } from '@/utils/kaspiSnapshot'
 import type { OfferDemandFilter, OfferDemandTopic } from '@/utils/offerDemand'
+import type { OfferKind } from '@/utils/offerKind'
 import type { OfferNarrow, OfferNarrowSummary } from '@/utils/offerQueries'
 import type { StockMatch } from '@/utils/offerStock'
 import type { OrderSheetLine } from '@/utils/orderSheet'
+import type { SerpCard } from '@/utils/serpCheck'
 import type { Offer, OfferChannel, OfferGrouping, OfferReading, OfferStatus } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
 import { Check, ChevronDown, Download, ExternalLink, ImageOff, Inbox, ListChecks, PackagePlus, RefreshCw, ShoppingCart, Undo2, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import KaspiLine from '@/components/admin/purchasing/KaspiLine.vue'
 import OfferGuessLine from '@/components/admin/purchasing/OfferGuessLine.vue'
+import OfferKindLines from '@/components/admin/purchasing/OfferKindLines.vue'
 import OfferStockLine from '@/components/admin/purchasing/OfferStockLine.vue'
 import SupplierChannels from '@/components/admin/purchasing/SupplierChannels.vue'
 import { jpegForSheet, saveOrderFile } from '@/composables/useOrderSheetFile'
@@ -18,6 +21,7 @@ import { rankTop } from '@/utils/kaspiMatch'
 import { offerKaspiKey } from '@/utils/kaspiSnapshot'
 import { formatVolume, trendKind, trendLabel } from '@/utils/marketDemand'
 import { compareByDemand, demandBounds, demandLevelLabel, filterByDemand, OFFER_DEMAND_FILTERS, offerEstimate, offerEvidence, topicDraft } from '@/utils/offerDemand'
+import { kindOursText, offerKindPhrase } from '@/utils/offerKind'
 import { offerNarrow } from '@/utils/offerQueries'
 import { buildOrderWorkbook, groupOrderLines, orderFileName } from '@/utils/orderSheet'
 import { plural, pluralPositions } from '@/utils/restockOrder'
@@ -52,6 +56,10 @@ interface PageData {
   narrow: OfferNarrowSummary | null
   /** Цифры Kaspi по товарам («id:номер в посте»); null — нет миграции 20261120120000 */
   kaspi?: Record<string, KaspiSummary> | null
+  /** Вид товара по запросу разбора ИИ → свои товары и показы Google (13.12.2026); null — свои товары не прочлись */
+  kinds?: Record<string, OfferKind> | null
+  /** Выдача Google по запросам разбора (13.12.2026); null — миграции нет: ни строк, ни кнопки */
+  serps?: Record<string, SerpCard> | null
 }
 
 /** Чтение ИИ за запрос сбора или «Прочитать» */
@@ -135,6 +143,23 @@ const demandById = computed(() => new Map([...evidenceById.value].map(([id, e]) 
 const typeById = computed(() => new Map([...evidenceById.value].map(([id, e]) => [id, e.type])))
 // Тема: по признакам, иначе — подобранная ИИ по смыслу
 const topicOf = (o: Offer) => demandById.value.get(o.id) ?? evidenceById.value.get(o.id)?.meaning ?? null
+/*
+ * Вид товара (13.12.2026, владелец про робота-собаку: «клиент не ищет так»):
+ * свои товары и показы Google — по словам запроса разбора ИИ («робот собака»),
+ * а не всей темы «Роботы» с «лего роботы» и LEGO Бэтменом. Тема — фоном.
+ */
+const kindById = computed(() => new Map((page.value?.offers ?? []).map((o) => {
+  const phrase = offerKindPhrase(typeById.value.get(o.id), o.guess)
+  const kind = phrase ? page.value?.kinds?.[phrase] ?? null : null
+  return [o.id, kind && { phrase, kind }] as const
+})))
+const kindOf = (o: Offer): OfferKind | null => kindById.value.get(o.id)?.kind ?? null
+// Строки вида — под строкой со своим запросом: «Такое ищут как» ещё не проверенный стоит под темой
+const kindBelow = (o: Offer) => typeById.value.get(o.id)?.checked === false
+// Строки «Такое ищут как» нет вовсе (разбор без цифр DataForSEO) — запрос показывают строки вида
+const kindPhrase = (o: Offer) => (typeById.value.get(o.id) ? null : kindById.value.get(o.id)?.phrase ?? null)
+// Запрос разбора совпал с точной фразой — строка «Такое ищут как» повторила бы её
+const guessRepeats = (o: Offer) => !!narrowById.value.get(o.id)?.phrase && narrowById.value.get(o.id)?.phrase === typeById.value.get(o.id)?.phrase
 const byMeaning = (o: Offer) => !demandById.value.get(o.id) && !!evidenceById.value.get(o.id)?.meaning
 // Уровень спроса — метка в углу фото (offerEstimate): у точной фразы и примерного запроса — по числу
 // поисков в месяц (от 30 — средний, от 100 — высокий, 30.11.2026), у темы — трети тем; уровень
@@ -211,6 +236,35 @@ function newTopicLink(o: Offer) {
 const channelById = computed(() => new Map((page.value?.channels ?? []).map(c => [c.id, c])))
 
 const errorText = (e: any, fallback: string) => e?.data?.message || e?.statusMessage || fallback
+
+/*
+ * Выдача Google по запросу вида (13.12.2026, владелец: «видеть реальный
+ * результат»): магазины или статьи, наше место, подсказки Google. Ходовые
+ * Оценщик смотрит сам; любую — кнопкой, $0,002 с баланса DataForSEO.
+ */
+const serpOwn = ref<Record<string, SerpCard>>({})
+const serpWork = ref<Record<string, { busy: boolean, error: string | null }>>({})
+function serpOf(o: Offer) {
+  const phrase = kindById.value.get(o.id)?.phrase
+  const cards = page.value?.serps
+  if (!phrase || !cards)
+    return null
+  return { card: serpOwn.value[phrase] ?? cards[phrase] ?? null, busy: !!serpWork.value[phrase]?.busy, error: serpWork.value[phrase]?.error ?? null }
+}
+async function checkSerp(o: Offer) {
+  const phrase = kindById.value.get(o.id)?.phrase
+  if (!phrase || serpWork.value[phrase]?.busy)
+    return
+  serpWork.value = { ...serpWork.value, [phrase]: { busy: true, error: null } }
+  try {
+    const r = await adminFetch<{ card: SerpCard }>('/api/admin/supplier-offers/serp', { method: 'POST', body: { phrase } })
+    serpOwn.value = { ...serpOwn.value, [phrase]: r.card }
+    serpWork.value = { ...serpWork.value, [phrase]: { busy: false, error: null } }
+  }
+  catch (e) {
+    serpWork.value = { ...serpWork.value, [phrase]: { busy: false, error: errorText(e, 'Выдача Google не открылась') } }
+  }
+}
 const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`
 
 // «Разобрано N из M» — за 30 дней, что держит список
@@ -908,16 +962,24 @@ async function downloadOrder() {
                     </span>
                   </template>
                   <!-- Примерно (22.11.2026): как такую вещь ищут, не зная марки, — разбор ИИ -->
-                  <OfferGuessLine v-if="typeChecked(o)" :guess="typeById.get(o.id)!" :ruled="!!volumes" />
+                  <OfferGuessLine v-if="typeChecked(o) && !guessRepeats(o)" :guess="typeById.get(o.id)!" :ruled="!!volumes" />
+                  <!-- Вид товара (13.12.2026): свои товары и показы Google по словам запроса разбора ИИ, а не всей темы -->
+                  <OfferKindLines v-if="kindOf(o) && !kindBelow(o)" :kind="kindOf(o)!" :phrase="kindPhrase(o)" :serp="serpOf(o)" @check="checkSerp(o)" />
                   <div v-if="page.topics" :class="topicBelow(o) ? 'mt-1 flex flex-col gap-0.5 border-t border-neutral-200 pt-1.5' : 'flex flex-col gap-1'" :data-meaning="byMeaning(o) || undefined" data-testid="offer-topic">
                     <template v-if="topicOf(o)">
                       <div class="flex items-center justify-between gap-2">
                         <span class="min-w-0 break-words" :class="topicBelow(o) ? 'text-muted-foreground' : 'text-[13px] font-semibold'" data-testid="offer-topic-name">{{ topicTitle(o) }}</span>
                         <span v-if="trendLabel(topicOf(o)!.trendPct)" class="px-[7px] py-0.5 text-[11px]" :class="[CHIP, TREND_CHIP[trendKind(topicOf(o)!.trendPct)!]]">{{ trendLabel(topicOf(o)!.trendPct) }}</span>
                       </div>
-                      <span v-if="topicOf(o)!.volume != null" class="text-muted-foreground" data-testid="offer-demand-volume">{{ formatVolume(topicOf(o)!.volume!) }} поисков в месяц{{ topicBelow(o) ? ' по теме' : '' }}</span>
-                      <span v-else class="text-muted-foreground">цифр спроса ещё нет</span>
-                      <span :class="topicOf(o)!.ourTotal ? 'text-muted-foreground' : 'font-semibold text-red-700'" data-testid="offer-demand-ours">
+                      <span v-if="topicOf(o)!.volume != null" class="text-muted-foreground" data-testid="offer-demand-volume">{{ formatVolume(topicOf(o)!.volume!) }} поисков в месяц{{ topicBelow(o) ? ' по теме' : '' }}{{ kindOf(o) && topicOf(o)!.seasonSoon ? ' · скоро сезон' : '' }}</span>
+                      <span v-else class="text-muted-foreground">цифр спроса ещё нет{{ kindOf(o) && topicOf(o)!.seasonSoon ? ' · скоро сезон' : '' }}</span>
+                      <!-- Шаг 5 агента (7.12.2026): показы сайта в Google по запросам темы — Search Console, за 3 месяца -->
+                      <span v-if="topicOf(o)!.site && !kindOf(o)" class="break-words text-muted-foreground" data-testid="offer-demand-site">
+                        Google показал сайт {{ formatVolume(topicOf(o)!.site!.impressions) }} {{ plural(topicOf(o)!.site!.impressions, 'раз', 'раза', 'раз') }} за 3 месяца<template v-if="topicOf(o)!.site!.top">
+                          · «{{ topicOf(o)!.site!.top }}»
+                        </template>
+                      </span>
+                      <span v-if="!kindOf(o)" :class="topicOf(o)!.ourTotal ? 'text-muted-foreground' : 'font-semibold text-red-700'" data-testid="offer-demand-ours">
                         {{ topicOf(o)!.ourTotal ? `На сайте ${topicOf(o)!.ourTotal}, в наличии ${topicOf(o)!.ourInStock}` : 'На сайте такого нет' }}{{ topicOf(o)!.seasonSoon ? ' · скоро сезон' : '' }}
                       </span>
                     </template>
@@ -929,6 +991,7 @@ async function downloadOrder() {
                     </p>
                   </div>
                   <OfferGuessLine v-if="typeById.get(o.id) && !typeChecked(o)" :guess="typeById.get(o.id)!" :ruled="!!page.topics || !!volumes" />
+                  <OfferKindLines v-if="kindOf(o) && kindBelow(o)" :kind="kindOf(o)!" :serp="serpOf(o)" @check="checkSerp(o)" />
                 </div>
 
                 <div class="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
@@ -1016,7 +1079,10 @@ async function downloadOrder() {
                   <span v-else-if="typeById.get(o.id)" class="break-words text-xs text-muted-foreground">
                     Такое ищут как {{ listNarrowText(typeById.get(o.id)!) }}
                   </span>
-                  <span v-if="!page.topics" />
+                  <span v-if="kindOf(o)" class="text-xs" :class="kindOf(o)!.ourTotal ? 'text-muted-foreground' : 'font-semibold text-red-700'" data-testid="offer-row-kind">
+                    {{ kindOursText(kindOf(o)!) }}
+                  </span>
+                  <span v-else-if="!page.topics" />
                   <span v-else-if="topicOf(o)" class="text-xs" :class="topicOf(o)!.ourTotal ? 'text-muted-foreground' : 'font-semibold text-red-700'">
                     {{ topicOf(o)!.ourTotal ? `На сайте ${topicOf(o)!.ourTotal}, в наличии ${topicOf(o)!.ourInStock}` : 'На сайте такого нет' }}
                   </span>

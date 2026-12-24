@@ -14,6 +14,209 @@ export interface Database {
   }
   public: {
     Tables: {
+      ai_agent_log: {
+        Row: {
+          admin_id: string | null
+          at: string
+          cost_usd: number
+          details: Json | null
+          id: number
+          input_tokens: number
+          model: string | null
+          output_tokens: number
+          status: string
+          summary: string
+          task: string
+        }
+        Insert: {
+          admin_id?: string | null
+          at?: string
+          cost_usd?: number
+          details?: Json | null
+          id?: never
+          input_tokens?: number
+          model?: string | null
+          output_tokens?: number
+          status: string
+          summary: string
+          task: string
+        }
+        Update: {
+          admin_id?: string | null
+          at?: string
+          cost_usd?: number
+          details?: Json | null
+          id?: never
+          input_tokens?: number
+          model?: string | null
+          output_tokens?: number
+          status?: string
+          summary?: string
+          task?: string
+        }
+        Relationships: []
+      }
+      ai_agent_drafts: {
+        Row: {
+          after: Json
+          before: Json
+          category_id: string | null
+          cost_usd: number
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          expires_at: string
+          id: number
+          impressions: number
+          input_tokens: number
+          model: string
+          output_tokens: number
+          page: string
+          page_kind: string
+          position: number
+          product_id: string | null
+          queries: Json
+          search_volume: number | null
+          status: string
+          warnings: Json
+        }
+        Insert: {
+          after: Json
+          before: Json
+          category_id?: string | null
+          cost_usd?: number
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expires_at?: string
+          id?: never
+          impressions: number
+          input_tokens?: number
+          model: string
+          output_tokens?: number
+          page: string
+          page_kind: string
+          position: number
+          product_id?: string | null
+          queries?: Json
+          search_volume?: number | null
+          status?: string
+          warnings?: Json
+        }
+        Update: {
+          after?: Json
+          before?: Json
+          category_id?: string | null
+          cost_usd?: number
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expires_at?: string
+          id?: never
+          impressions?: number
+          input_tokens?: number
+          model?: string
+          output_tokens?: number
+          page?: string
+          page_kind?: string
+          position?: number
+          product_id?: string | null
+          queries?: Json
+          search_volume?: number | null
+          status?: string
+          warnings?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'ai_agent_drafts_category_id_fkey'
+            columns: ['category_id']
+            isOneToOne: false
+            referencedRelation: 'categories'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'ai_agent_drafts_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      ai_gold_examples: {
+        Row: {
+          body_text: string | null
+          created_at: string
+          created_by: string | null
+          entity_name: string
+          entity_type: string
+          id: string
+          is_active: boolean
+          meta_description: string | null
+          meta_title: string | null
+          notes: string | null
+          source_draft_id: number | null
+        }
+        Insert: {
+          body_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_name: string
+          entity_type: string
+          id?: string
+          is_active?: boolean
+          meta_description?: string | null
+          meta_title?: string | null
+          notes?: string | null
+          source_draft_id?: number | null
+        }
+        Update: {
+          body_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_name?: string
+          entity_type?: string
+          id?: string
+          is_active?: boolean
+          meta_description?: string | null
+          meta_title?: string | null
+          notes?: string | null
+          source_draft_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'ai_gold_examples_source_draft_id_fkey'
+            columns: ['source_draft_id']
+            isOneToOne: true
+            referencedRelation: 'ai_agent_drafts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      ai_knowledge_checks: {
+        Row: {
+          checked_at: string
+          checked_by: string
+          phrase: string
+          reason: string | null
+          verdict: string
+        }
+        Insert: {
+          checked_at?: string
+          checked_by: string
+          phrase: string
+          reason?: string | null
+          verdict: string
+        }
+        Update: {
+          checked_at?: string
+          checked_by?: string
+          phrase?: string
+          reason?: string | null
+          verdict?: string
+        }
+        Relationships: []
+      }
       ai_knowledge_phrases: {
         Row: {
           brand_id: string | null
@@ -136,6 +339,8 @@ export interface Database {
           created_by: string | null
           id: number
           kind: string
+          reason: string | null
+          source: string
           text: string
           updated_at: string
         }
@@ -144,6 +349,8 @@ export interface Database {
           created_by?: string | null
           id?: never
           kind: string
+          reason?: string | null
+          source?: string
           text: string
           updated_at?: string
         }
@@ -152,6 +359,8 @@ export interface Database {
           created_by?: string | null
           id?: never
           kind?: string
+          reason?: string | null
+          source?: string
           text?: string
           updated_at?: string
         }
@@ -1433,6 +1642,42 @@ export interface Database {
         }
         Relationships: []
       }
+      market_phrase_checks: {
+        Row: {
+          checked_at: string
+          cost: number | null
+          phrase: string
+          questions: string[]
+          related: string[]
+          requested_by: string | null
+          results: Json
+          shops: number
+          total: number
+        }
+        Insert: {
+          checked_at?: string
+          cost?: number | null
+          phrase: string
+          questions?: string[]
+          related?: string[]
+          requested_by?: string | null
+          results?: Json
+          shops: number
+          total: number
+        }
+        Update: {
+          checked_at?: string
+          cost?: number | null
+          phrase?: string
+          questions?: string[]
+          related?: string[]
+          requested_by?: string | null
+          results?: Json
+          shops?: number
+          total?: number
+        }
+        Relationships: []
+      }
       material_questions: {
         Row: {
           answer_text: string | null
@@ -2248,6 +2493,45 @@ export interface Database {
             columns: ['user_id']
             isOneToOne: false
             referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      product_search_volume: {
+        Row: {
+          product_id: string
+          refreshed_at: string
+          search_volume: number | null
+          topic_id: string | null
+          topic_name: string
+        }
+        Insert: {
+          product_id: string
+          refreshed_at?: string
+          search_volume?: number | null
+          topic_id?: string | null
+          topic_name: string
+        }
+        Update: {
+          product_id?: string
+          refreshed_at?: string
+          search_volume?: number | null
+          topic_id?: string | null
+          topic_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'product_search_volume_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: true
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'product_search_volume_topic_id_fkey'
+            columns: ['topic_id']
+            isOneToOne: false
+            referencedRelation: 'market_demand_topics'
             referencedColumns: ['id']
           },
         ]
@@ -3604,6 +3888,32 @@ export interface Database {
         }
         Relationships: []
       }
+      guest_wishlist: {
+        Row: {
+          created_at: string
+          guest_id: string
+          product_id: string
+        }
+        Insert: {
+          created_at?: string
+          guest_id: string
+          product_id: string
+        }
+        Update: {
+          created_at?: string
+          guest_id?: string
+          product_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'guest_wishlist_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       wishlist: {
         Row: {
           created_at: string | null
@@ -3655,6 +3965,10 @@ export interface Database {
       }
     }
     Functions: {
+      save_guest_wishlist: {
+        Args: { p_guest_id: string, p_product_ids: string[] }
+        Returns: undefined
+      }
       admin_cancel_receiving_task: {
         Args: { p_admin_id: string, p_task_id: string }
         Returns: Json
@@ -3681,6 +3995,10 @@ export interface Database {
           p_task_id: string
         }
         Returns: Json
+      }
+      ai_agent_draft_decide: {
+        Args: { p_admin: string, p_approve: boolean, p_id: number }
+        Returns: string
       }
       ai_knowledge_save_search_console: {
         Args: {
@@ -3930,6 +4248,8 @@ export interface Database {
         }
       }
       expire_bonuses: { Args: never, Returns: string }
+      fix_icon_names: { Args: { p_html: string }, Returns: string }
+      fix_icon_names_jsonb: { Args: { p_fields: Json }, Returns: Json }
       generate_brand_questions: {
         Args: { p_brand_id: string, p_skip_ai?: boolean }
         Returns: Json
@@ -4287,6 +4607,28 @@ export interface Database {
           phone: string
         }[]
       }
+      get_random_gold_examples: {
+        Args: { p_entity_type: string, p_limit?: number }
+        Returns: {
+          body_text: string | null
+          created_at: string
+          created_by: string | null
+          entity_name: string
+          entity_type: string
+          id: string
+          is_active: boolean
+          meta_description: string | null
+          meta_title: string | null
+          notes: string | null
+          source_draft_id: number | null
+        }[]
+        SetofOptions: {
+          from: '*'
+          to: 'ai_gold_examples'
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       get_restock_list: { Args: never, Returns: Json }
       get_review_invite: {
         Args: { p_token: string }
@@ -4348,6 +4690,7 @@ export interface Database {
         }[]
       }
       market_demand_collect: { Args: never, Returns: number }
+      market_demand_collect_late: { Args: never, Returns: number }
       market_demand_core: { Args: { p_keyword: string }, Returns: string }
       market_demand_covered: { Args: { p_core: string }, Returns: boolean }
       market_demand_credentials_delete: { Args: never, Returns: undefined }
@@ -4493,6 +4836,7 @@ export interface Database {
         Returns: Json
       }
       recalculate_pending_balances: { Args: never, Returns: string }
+      product_search_volume_refresh: { Args: never, Returns: Json }
       safe_upsert_category_brand_seo: {
         Args: {
           p_brand_id: string

@@ -50,31 +50,41 @@ export interface SiteHealthPage {
   services: PaidService[]
   /** Показания для строк сервисов: батарейки — как на «Умном закупе» */
   readings: Partial<Record<ServiceMeter, Gauge>>
-  /** Vercel (21.11.2026): ключ, расход за месяц, сборки, подсказки */
+  /** Vercel (21.11.2026): ключ или вход через Vercel, расход за период, сборки, подсказки */
   vercel: VercelPanel
 }
 
 export interface VercelPanel {
   /** Миграция ключа (20261121140000) применена */
   installed: boolean
-  key: { last4: string, teamName: string, updatedAt: string } | null
+  /** На этом сервере настроен вход через Vercel (NUXT_VERCEL_*, 19.12.2026) — показать кнопку */
+  login: boolean
+  /** Чем сайт ходит в Vercel: ключом владельца или входом через Vercel; last4 — только у ключа */
+  key: { via: 'token' | 'vercel', last4: string, teamName: string, updatedAt: string } | null
   usage: VercelUsage | null
   hints: VercelHint[]
   error: string | null
 }
 
-/** Батарейка Vercel: шкалы нет — у Pro нет «остатка», есть расход и прогноз */
+/**
+ * Батарейка Vercel: шкалы нет — включённые в Pro $20 не остаток на счету, а
+ * порог, после которого услуги идут в счёт. Показываем услуги из включённого
+ * и прогноз к концу расчётного периода; подписка в «сверх» не входит (18.12.2026)
+ */
 export function vercelGauge(v: VercelPanel): Gauge | null {
   if (!v.installed)
     return null
-  if (!v.key)
-    return { id: 'vercel', title: 'Vercel', state: 'off', level: null, value: 'ключ не задан', note: 'Задайте ключ Vercel ниже — покажу расход за месяц, сборки и подскажу, что дорого.', reset: null }
+  if (!v.key) {
+    return v.login
+      ? { id: 'vercel', title: 'Vercel', state: 'off', level: null, value: 'не подключён', note: 'Войдите через Vercel ниже — покажу расход за период, сборки и подскажу, что дорого.', reset: null }
+      : { id: 'vercel', title: 'Vercel', state: 'off', level: null, value: 'ключ не задан', note: 'Задайте ключ Vercel ниже — покажу расход за период, сборки и подскажу, что дорого.', reset: null }
+  }
   if (v.error || !v.usage)
     return { id: 'vercel', title: 'Vercel', state: 'low', level: null, value: 'нет данных', note: v.error ?? 'Vercel не ответил.', reset: null }
   const u = v.usage
-  const parts = [`расход в этом месяце ${usdText(u.effective)}`]
+  const parts = [`услуги ${usdText(u.effective)}${u.included != null ? ` из ${usdText(u.included)}` : ''}`]
   if (u.forecast != null)
-    parts.push(`услуги к концу месяца ≈ ${usdText(u.forecast)}`)
+    parts.push(`к концу периода ≈ ${usdText(u.forecast)}`)
   return {
     id: 'vercel',
     title: 'Vercel',

@@ -16,7 +16,11 @@ export default defineEventHandler(async (event) => {
 
   // Счёт — обычным чтением, не head: HEAD к несуществующей таблице отвечает 204 без ошибки
   const limit = kind === 'rule' ? AK_RULES_LIMIT : AK_STOPS_LIMIT
-  const { data: present, error: countError } = await db.from('ai_knowledge_rules').select('id').eq('kind', kind).limit(limit)
+  // Лимит — на ручные: что спрятал агент (4.12.2026), не считается; без миграции колонки source нет
+  let counted = await db.from('ai_knowledge_rules').select('id').eq('kind', kind).eq('source', 'owner').limit(limit)
+  if (counted.error?.code === '42703')
+    counted = await db.from('ai_knowledge_rules').select('id').eq('kind', kind).limit(limit)
+  const { data: present, error: countError } = counted
   if (countError)
     aiKnowledgeWriteFailure(countError)
   if ((present?.length ?? 0) >= limit)

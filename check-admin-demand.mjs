@@ -27,7 +27,8 @@
  *     «Сделать темой» — тема с цифрами, запрос из списка ушёл;
  *  6) окно темы: эмодзи во фразе — понятный отказ; правка фраз; «Отслеживать»
  *     выкл.; удаление в два нажатия; удаление ключа в два нажатия;
- *  7) 390 px без горизонтальной прокрутки; без ошибок консоли и чужих 4xx/5xx.
+ *  7) 390 px без горизонтальной прокрутки; без ошибок консоли и чужих 4xx/5xx;
+ *  8) роботы админки не просыпаются: журнал агента и спрос товаров как до прогона.
  * В конце всё возвращается: темы, ключ, запуски, настройка PostgREST, пользователи.
  *
  *   node check-admin-demand.mjs --base=http://localhost:3141
@@ -218,6 +219,9 @@ const emails = { admin: `demand-admin-${stamp}@example.test`, buyer: `demand-buy
 const users = []
 let topicsBackup = null
 let restSet = false
+// Роботы админки пишут журнал агента и спрос товаров — сколько строк было до прогона
+const robotRows = () => psql(`SELECT (SELECT count(*) FROM public.ai_agent_log) || ' журнал, ' || (SELECT count(*) FROM public.product_search_volume) || ' спрос'`)
+let robotsBefore = null
 
 async function restartRest() {
   execFileSync('docker', ['restart', REST_CONTAINER], { encoding: 'utf8' })
@@ -240,6 +244,7 @@ try {
   await reachStub()
 
   topicsBackup = psql(`SELECT coalesce(json_agg(t), '[]')::text FROM public.market_demand_topics t`)
+  robotsBefore = robotRows()
   psql(`
 DELETE FROM public.market_demand_runs; DELETE FROM public.market_demand_candidates;
 DELETE FROM public.market_demand_monthly; DELETE FROM public.market_demand_keywords;
@@ -270,6 +275,10 @@ COMMIT;`, { admin: adminId })
   // ── Браузер ───────────────────────────────────────────────────────────────
   async function newPage(viewport) {
     const ctx = await browser.newContext({ viewport })
+    // С 9.12 роботы обходят с любой страницы админки. Здесь их сводки пустые, и обход не начинается:
+    // без этого страж оставлял строку журнала агента и пересчитанный спрос товаров, и следующий страж
+    // отказывался стартовать (16.12.2026). Роботов проверяют check-admin-robots и check-admin-buy-team
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     const page = await ctx.newPage()
     page.on('pageerror', e => errors.push(e.message))
@@ -450,6 +459,8 @@ COMMIT;`, { admin: adminId })
     await page.screenshot({ path: `${process.env.SHOTS}/demand-1366.png` })
   }
 
+  const robotsAfter = robotRows()
+  check(robotsAfter === robotsBefore, `роботы не просыпались: журнал агента и спрос товаров как до прогона${robotsAfter === robotsBefore ? '' : ` — было ${robotsBefore}, стало ${robotsAfter}`}`)
   check(!errors.length, `без ошибок консоли${errors.length ? ` — ${errors[0].slice(0, 160)}` : ''}`)
   check(!failed.length, `без чужих ответов 4xx/5xx${failed.length ? ` — ${failed.slice(0, 3).join(', ')}` : ''}`)
 }

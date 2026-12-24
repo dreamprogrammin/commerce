@@ -3,7 +3,8 @@ import type { RateLimits, SupplierPost } from '../../supabase/functions/_shared/
 import type { VisionReader } from './supplierVision'
 import type { ChannelPost, ReadOptions } from './telegramAccount'
 import type { DemandTopic } from '~/utils/marketDemand'
-import type { OfferDemandTopic } from '~/utils/offerDemand'
+import type { OfferDemandTopic, TopicSite } from '~/utils/offerDemand'
+import type { OfferKind } from '~/utils/offerKind'
 import type { CoveragePost, DemandCoverage, OfferNarrowSummary } from '~/utils/offerQueries'
 import type { StockContext, StockProduct } from '~/utils/offerStock'
 import type { Offer, OfferChannel, OfferItem, OfferReading, OfferStatus } from '~/utils/supplierOfferList'
@@ -11,12 +12,16 @@ import type { PreviewPost } from '~/utils/telegramPreview'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { savedOfferTexts } from '~/utils/aiWriter'
+import { topicSiteDemand } from '~/utils/offerDemand'
 import { GUESS_DUE_FILTER, guessesOf, guessIsCurrent } from '~/utils/offerGuess'
+import { offerKinds } from '~/utils/offerKind'
 import { demandCoverage, QUERIES_DUE_FILTER, queryLists } from '~/utils/offerQueries'
 import { stockIndex, stockMatchesFor } from '~/utils/offerStock'
 import { POSTS_DAYS, postsByDay } from '~/utils/supplierOfferList'
 import { isPreviewPage, parsePreviewPosts } from '~/utils/telegramPreview'
+import { aiKnowledgeSiteShows, kindProducts } from './aiKnowledge'
 import { pgrstTableNotFound } from './pgrstErrors'
+import { serpCards } from './serpCheck'
 import { loadVisionReader, offerItemsReader, readFailure, visionModel } from './supplierVision'
 import { meterNotInstalled } from './usageMeters'
 
@@ -183,7 +188,7 @@ function dbError(error: { code?: string, message: string }) {
  * прочлись — null: карточки без пометки, а не сбой страницы; заказы не
  * прочлись — без «Уже в заказе».
  */
-async function loadStockContext(db: SupabaseClient): Promise<StockContext | null> {
+export async function loadStockContext(db: SupabaseClient): Promise<StockContext | null> {
   const [products, suppliers, drafts] = await Promise.all([
     allRows<{ id: string, name: string, sku: string, stock_quantity: number | null, supplier_id: string | null, restock_quantity: number | null }>((from, to) => db.from('products')
       .select('id, name, sku, stock_quantity, supplier_id, restock_quantity')
@@ -244,7 +249,7 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     .order('posted_at', { ascending: false })
     .limit(LIST_LIMIT)
   const postsSince = new Date(Date.now() - POSTS_DAYS * DAY_MS).toISOString()
-  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, queriesDue, readTotal, recent, covered, stock] = await Promise.all([
+  const [channels, withGuess, summary, secrets, readSummary, model, aiKeys, demand, narrowSummary, guessDue, queriesDue, readTotal, recent, covered, stock, ourProducts, shows] = await Promise.all([
     db.from('supplier_channels').select('id, title, invite_hash, collected_at, supplier_id, suppliers(name)').order('created_at'),
     listOffers(`${OFFER_COLUMNS}, ${READ_COLUMNS}, ${QUERY_COLUMNS}, ${GUESS_COLUMNS}`),
     db.rpc('supplier_offers_summary'),
@@ -286,6 +291,10 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
     coverageRows(db, since, true),
     // «Есть у нас» — товары с тем же артикулом (2.12.2026)
     loadStockContext(db),
+    // Вид товара (13.12.2026): свои активные товары — название, бренд и раздел, как у тем
+    kindProducts(db),
+    // Показы сайта в Google (Search Console из «Прокачать ИИ») — у тем и у вида товара; знаний нет — null
+    aiKnowledgeSiteShows(db),
   ])
   // Миграции разбора ИИ ещё нет — без него; точного спроса — без запросов; чтения ИИ — и без прочитанного, как до 5.11
   const guessInstalled = withGuess.error?.code !== '42703'
@@ -328,6 +337,13 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
         our_total: t.our_total,
         our_in_stock: t.our_in_stock,
       }))
+  // Показы сайта в Google по запросам темы — шаг 5 агента (7.12.2026), свежий спрос, пока DataForSEO
+  // без денег; по виду товара — ниже. Знаний нет — без них, как раньше
+  if (topics) {
+    const site = shows ? topicSiteDemand(topics, shows.rows, shows.stops) : new Map<string, TopicSite>()
+    for (const t of topics)
+      t.site = site.get(t.topic_id) ?? null
+  }
   if (narrowSummary.error && !supplierOffersNotInstalled(narrowSummary.error))
     throw dbError(narrowSummary.error)
   // guess_volumes и without_guess — с миграции 20261122120000
@@ -350,12 +366,24 @@ export async function supplierOffersPage(db: SupabaseClient, status: OfferStatus
   for (const r of recent.rows)
     postedBy.set(r.channel_id, [...(postedBy.get(r.channel_id) ?? []), r.posted_at])
   const offerRows = (offers.data ?? []) as unknown as OfferRow[]
-  // Цифры Kaspi по товарам (20.11.2026); миграции нет — null
-  const kaspi = await kaspiSummariesFor(db, 'offer', offerRows.map(o => o.id))
+  // Вид товара (13.12.2026, utils/offerKind.ts): свои товары и показы Google по словам запроса разбора ИИ,
+  // а не всей темы. Свои товары не прочлись — null, карточка показывает тему, как раньше
+  const kindPhrases = offerRows.flatMap(o => (guessesOf(o.demand_guess) ?? []).map(g => g?.query ?? ''))
+  const kinds: Record<string, OfferKind> | null = ourProducts
+    ? offerKinds(kindPhrases, ourProducts, shows?.rows ?? [], shows?.stops)
+    : null
+  // Цифры Kaspi по товарам (20.11.2026); миграции нет — null. Выдача Google по запросам
+  // разбора (13.12.2026, utils/serpCheck.ts); миграции нет — null: ни строк, ни кнопки
+  const [kaspi, serps] = await Promise.all([
+    kaspiSummariesFor(db, 'offer', offerRows.map(o => o.id)),
+    serpCards(db, kindPhrases.filter(Boolean)),
+  ])
   return {
     installed: true as const,
     topics,
     narrow,
+    kinds,
+    serps,
     kaspi,
     // Страж check-admin-supplier-offers.mjs не собирает, пока не увидит подделку Telegram и заглушки t.me и ИИ
     ...(process.env.TELEGRAM_FAKE === '1' ? { fake: true as const, web: telegramWebBase(), aiStub: aiStubBase() } : {}),
@@ -689,6 +717,8 @@ export interface ReadOutcome {
   left: number
   /** Почему не читали вовсе: нет миграции чтения, ключа ИИ или чтение не запустилось */
   off: 'migration' | 'key' | 'error' | null
+  /** Токены прохода — роботам закупа для их бюджета (11.12.2026); модель не звали — нет */
+  spent?: { model: string, input: number, output: number }
 }
 
 /** Есть ли колонки чтения ИИ — миграция 20261105120000 */
@@ -771,7 +801,7 @@ async function readOffers(db: SupabaseClient, jobs: { id: string, post: Supplier
   }))
   outcome.left = jobs.length - next
   await saveUsage(db, reader.model, spent, limits)
-  return outcome
+  return { ...outcome, spent: { model: reader.model, input: spent.input, output: spent.output } }
 }
 
 /**
@@ -889,9 +919,16 @@ export async function collectSupplierOffers(db: SupabaseClient, channelId: strin
     fresh = data
   }
   const collectedAt = new Date().toISOString()
-  const { error: updateError } = await db.from('supplier_channels')
+  // Прочитанное пишется, только если его не сдвинул другой сбор, пока этот листал канал.
+  // Читатель команды закупа и кнопка «Собрать» бывают в одном канале разом, и сбор,
+  // кончившийся позже, откатывал ушедшего дальше: следующий листал канал заново (11.12.2026).
+  // Не записалось — значит, записал тот, другой, вместе со своим временем сбора
+  const update = db.from('supplier_channels')
     .update({ collected_up_to: read.upTo ?? channel.collected_up_to, collected_at: collectedAt })
     .eq('id', channel.id)
+  const { error: updateError } = await (channel.collected_up_to === null
+    ? update.is('collected_up_to', null)
+    : update.eq('collected_up_to', channel.collected_up_to))
   if (updateError)
     throw dbError(updateError)
 

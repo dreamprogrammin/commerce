@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { COURIER_DELIVERY_COST, FREE_SHIPPING_THRESHOLD } from '@/constants'
-import { SHOP, SHOP_ADDRESS_FULL } from '@/constants/shop'
+import { SHOP, SHOP_PICKUP, SHOP_PLACE } from '@/constants/shop'
 import { pageShell } from '@/lib/shell'
 import { formatPrice } from '@/utils/formatPrice'
 
@@ -148,8 +148,7 @@ useHead({
             заказе от {{ formatPrice(FREE_SHIPPING_THRESHOLD) }}&nbsp;₸ — бесплатно
           </li>
           <li id="samovyvoz" class="scroll-mt-24">
-            Самовывоз — бесплатно: {{ SHOP_ADDRESS_FULL }},
-            {{ SHOP.openingHoursHuman }}
+            Самовывоз в Алматы — бесплатно: {{ SHOP_PICKUP }}
           </li>
           <li>
             В другие города Казахстана — Kazpost или CDEK; стоимость зависит от
@@ -273,7 +272,7 @@ useHead({
                дома 100, и нашёлся он только полным поиском по коду. -->
           <li>Телефон: {{ SHOP.phoneHuman }}</li>
           <li>Email: info@uhti.kz</li>
-          <li>Адрес: {{ SHOP_ADDRESS_FULL }}</li>
+          <li>Адрес: {{ SHOP_PLACE }}</li>
         </ul>
       </section>
 

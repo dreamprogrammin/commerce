@@ -4,8 +4,16 @@
  * админке и давать подсказки туда».
  *
  * Vercel отдаёт расход построчно (JSONL, формат FOCUS: /v1/billing/charges) —
- * по строке на услугу и день. Здесь: разбор, сумма по услугам, прогноз на
- * месяц и подсказки, что делать. Сервер — server/utils/vercelUsage.ts.
+ * по строке на услугу и сутки. Здесь: разбор, сумма по услугам, расчётный
+ * период, прогноз и подсказки, что делать. Сервер — server/utils/vercelUsage.ts.
+ *
+ * 18.12.2026, сверено по настоящему счёту сайта. Подписка Pro — тоже строки:
+ * по $20/30 в сутки, ChargeCategory «Purchase», и BilledCost у них равен
+ * EffectiveCost. Карточка складывала их в «сверх включённого», и владелец
+ * увидел «уже $11,33» при «On-demand $0» у самого Vercel. Теперь услуги —
+ * только строки «Usage». Второе: включённые в Pro $20 — на расчётный период
+ * Vercel, а он идёт с дня подключения тарифа (у сайта — с 20-го), не с 1-го.
+ * Поэтому считаем с начала периода, а не месяца.
  */
 
 export interface VercelService {
@@ -28,14 +36,31 @@ export interface VercelDeploy {
 }
 
 export interface VercelUsage {
+  /** Начало расчётного периода Vercel (у Pro — с дня подключения тарифа); периода не знаем — 1-е число по Лос-Анджелесу */
   periodStart: string
-  periodEnd: string
+  /** Конец периода, не включая; null — неизвестен */
+  periodEnd: string | null
+  /** Расход в данных — по этот момент: строки суточные, свежие сутки Vercel отдаёт назавтра. null — строк нет */
+  dataUntil: string | null
+  /** Услуги, без подписки */
   services: VercelService[]
+  /** Услуги за период по цене, $ — до вычета включённого в тариф */
   effective: number
+  /** Сверх включённого — придёт в счёт, $ */
   billed: number
-  /** Прогноз расхода услуг (без подписки) к концу месяца, $; null — месяц только начался */
+  /** Включено в тариф на услуги за период, $; null — тариф неизвестен */
+  included: number | null
+  /** Прогноз услуг к концу периода, $; null — рано или конец периода неизвестен */
   forecast: number | null
   deploys: VercelDeploy[]
+}
+
+export interface VercelPeriod {
+  start: Date
+  /** Не включая; null — неизвестен */
+  end: Date | null
+  /** Тариф команды: pro, hobby, enterprise; null — неизвестен */
+  plan: string | null
 }
 
 export interface VercelHint {
@@ -43,26 +68,52 @@ export interface VercelHint {
   text: string
 }
 
-/** Подписка, а не расход: в «что дороже всего» и прогноз не входит */
-const PLAN_SERVICES = new Set(['Pro', 'Hobby', 'Enterprise'])
-export const isPlanService = (name: string) => PLAN_SERVICES.has(name)
+/** Включено в Pro на услуги за период, $ (страница Usage у Vercel, 18.12.2026: «Included Credit $20») */
+export const PRO_INCLUDED_USD = 20
 
-/** JSONL расхода → суммы по услугам, сначала дорогие */
-export function aggregateCharges(jsonl: string): VercelService[] {
-  const by = new Map<string, VercelService>()
-  for (const line of jsonl.split('\n')) {
+/** Подписка, а не расход — так узнаём строку прежней формы, без ChargeCategory */
+const PLAN_SERVICES = new Set(['Pro', 'Hobby', 'Enterprise'])
+const DAY = 86_400_000
+
+type ChargeRow = Record<string, unknown>
+
+function chargeRows(jsonl: string | null): ChargeRow[] {
+  const rows: ChargeRow[] = []
+  for (const line of (jsonl ?? '').split('\n')) {
     const t = line.trim()
     if (!t.startsWith('{'))
       continue
-    let r: Record<string, unknown>
     try {
-      r = JSON.parse(t)
+      const r = JSON.parse(t)
+      if (r && typeof r === 'object')
+        rows.push(r)
     }
-    catch {
-      continue
-    }
-    const name = String(r.ServiceName ?? r.ChargeDescription ?? '').trim()
-    if (!name)
+    catch {}
+  }
+  return rows
+}
+
+const rowName = (r: ChargeRow) => String(r.ServiceName ?? r.ChargeDescription ?? '').trim()
+
+/**
+ * Строка — расход услуги: категория «Usage». Подписка и дополнения к ней —
+ * «Purchase»; налог, кредит, поправка — тоже не услуги. Строка без категории
+ * (прежняя форма) — по имени: тариф не услуга
+ */
+function isUsage(r: ChargeRow): boolean {
+  return typeof r.ChargeCategory === 'string' ? r.ChargeCategory === 'Usage' : !PLAN_SERVICES.has(rowName(r))
+}
+
+/** JSONL расхода → суммы по услугам (без подписки), сначала дорогие */
+export function aggregateCharges(jsonl: string): VercelService[] {
+  return aggregateRows(chargeRows(jsonl))
+}
+
+function aggregateRows(rows: ChargeRow[]): VercelService[] {
+  const by = new Map<string, VercelService>()
+  for (const r of rows) {
+    const name = rowName(r)
+    if (!name || !isUsage(r))
       continue
     const s = by.get(name) ?? { name, quantity: 0, unit: String(r.ConsumedUnit ?? r.PricingUnit ?? ''), effective: 0, billed: 0 }
     s.quantity += Number(r.ConsumedQuantity) || 0
@@ -82,15 +133,64 @@ export function billingMonthStart(now: Date): Date {
   return new Date(guess.getTime() - hour * 3600_000)
 }
 
-/** Прогноз к концу месяца по темпу с его начала; меньше суток — рано */
-export function forecastMonth(effective: number, start: Date, now: Date): number | null {
-  const elapsed = (now.getTime() - start.getTime()) / 86_400_000
+/**
+ * Расчётный период — у команды: billing.period в мс (в публичной схеме API его
+ * нет, в ответе есть — сверено 18.12.2026). Нет его или он уже кончился —
+ * календарный месяц по Лос-Анджелесу, как считали до 18.12
+ */
+export function billingPeriod(team: unknown, now: Date): VercelPeriod {
+  const billing = (team as { billing?: { plan?: unknown, period?: { start?: unknown, end?: unknown } | null } | null } | null)?.billing
+  const plan = typeof billing?.plan === 'string' ? billing.plan : null
+  const start = billing?.period?.start
+  const end = billing?.period?.end
+  if (typeof start === 'number' && typeof end === 'number' && start <= now.getTime() && now.getTime() < end)
+    return { start: new Date(start), end: new Date(end), plan }
+  const month = billingMonthStart(now)
+  return { start: month, end: billingMonthStart(new Date(month.getTime() + 32 * DAY)), plan }
+}
+
+/**
+ * Прогноз к концу периода по темпу от его начала до конца данных — не до
+ * «сейчас»: свежие сутки Vercel отдаёт назавтра. Меньше суток данных — рано
+ */
+export function forecastPeriod(effective: number, start: Date, end: Date | null, until: Date | null): number | null {
+  if (!end || !until)
+    return null
+  if (until.getTime() >= end.getTime())
+    return Math.round(effective * 100) / 100
+  const elapsed = (until.getTime() - start.getTime()) / DAY
   if (elapsed < 1)
     return null
-  const y = start.getUTCFullYear()
-  const m = start.getUTCMonth()
-  const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
-  return Math.round((effective / elapsed) * days * 100) / 100
+  return Math.round((effective / elapsed) * ((end.getTime() - start.getTime()) / DAY) * 100) / 100
+}
+
+const round4 = (n: number) => Math.round(n * 10000) / 10000
+
+/** Сводка за период: услуги без подписки, сверх включённого, прогноз. jsonl = null — расхода за период у Vercel ещё нет */
+export function usageSummary(jsonl: string | null, period: VercelPeriod, now: Date): Omit<VercelUsage, 'deploys'> {
+  const rows = chargeRows(jsonl)
+  const services = aggregateRows(rows)
+  // Конец последних суток в данных; у строк прежней формы дат нет — тогда прогноз по «сейчас»
+  let until = 0
+  for (const r of rows) {
+    const t = Date.parse(String(r.ChargePeriodEnd ?? ''))
+    if (Number.isFinite(t) && t > until)
+      until = t
+  }
+  const dataUntil = until ? new Date(period.end ? Math.min(until, period.end.getTime()) : until) : null
+  const effective = round4(services.reduce((n, s) => n + s.effective, 0))
+  const pro = period.plan === 'pro' || rows.some(r => r.ChargeCategory === 'Purchase' && rowName(r) === 'Pro')
+  return {
+    periodStart: period.start.toISOString(),
+    periodEnd: period.end?.toISOString() ?? null,
+    dataUntil: dataUntil?.toISOString() ?? null,
+    services,
+    effective,
+    // Без подписки: у её строк BilledCost равен цене, а сверх включённого — только услуги
+    billed: round4(services.reduce((n, s) => n + s.billed, 0)),
+    included: pro ? PRO_INCLUDED_USD : null,
+    forecast: forecastPeriod(effective, period.start, period.end, dataUntil ?? now),
+  }
 }
 
 /** Как назвать услугу владельцу */
@@ -109,7 +209,6 @@ export const SERVICE_RU: Record<string, string> = {
   'Function Storage': 'Хранение функций',
   'Deployment Storage': 'Хранение сборок',
   'Observability Events': 'Журналы',
-  'Pro': 'Тариф Pro',
 }
 
 const ADVICE: Record<string, string> = {
@@ -135,12 +234,12 @@ function usd(n: number): string {
 export function vercelHints(u: VercelUsage): VercelHint[] {
   const hints: VercelHint[] = []
   if (u.billed >= 0.01)
-    hints.push({ level: 'warn', text: `Сверх включённого в Pro уже ${usd(u.billed)} — это придёт в счёт в конце месяца.` })
+    hints.push({ level: 'warn', text: `Сверх включённого в Pro уже ${usd(u.billed)} — это придёт в счёт в конце периода.` })
 
-  const usage = u.services.filter(s => !PLAN_SERVICES.has(s.name) && s.effective > 0)
+  const usage = u.services.filter(s => s.effective > 0)
   const usageTotal = usage.reduce((n, s) => n + s.effective, 0)
   const top = usage[0]
-  // Мелочь не разбираем: меньше доллара за месяц — советовать нечего
+  // Мелочь не разбираем: меньше доллара за период — советовать нечего
   if (top && usageTotal >= 1 && top.effective / usageTotal >= 0.4) {
     const share = Math.round((top.effective / usageTotal) * 100)
     hints.push({ level: 'info', text: `${SERVICE_RU[top.name] ?? top.name} — ${share}% расхода (${usd(top.effective)}). ${ADVICE[top.name] ?? ''}`.trim() })

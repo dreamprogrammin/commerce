@@ -146,6 +146,13 @@ describe('matchSpecsToOptions — номера вариантов для фор�
     const found = extractSpecs('Машина', 'Работает от 3 батареек АА, световые эффекты, масштаб 1:24, 2.4 GHz')
     expect(matchSpecsToOptions(found, attributes)).toEqual({ 7: 71, 8: 80 })
   })
+
+  // Цвет по названию — с «ё» («Зелёный»), а вариант сайта бывает через «е» (12.12.2026)
+  it('«ё» и «е» — один вариант', () => {
+    const colors = [{ id: 1, slug: 'color', attribute_options: [{ id: 12, value: 'Зеленый' }, { id: 13, value: 'Черный' }] }]
+    expect(matchSpecsToOptions(extractSpecs('Каталка-твистер Bibi Car Капибара KS105G зелёная'), colors)).toEqual({ 1: 12 })
+    expect(matchSpecsToOptions({ color: 'Чёрный' }, colors)).toEqual({ 1: 13 })
+  })
 })
 
 describe('тип — по названию, у каждого семейства свой', () => {

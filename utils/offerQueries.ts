@@ -92,7 +92,7 @@ export function demandCoverage(posts: CoveragePost[], volumes: Record<string, nu
 }
 
 /** Фраз на один товар, не больше */
-export const QUERIES_PER_ITEM = 3
+export const QUERIES_PER_ITEM = 4
 
 /**
  * Правило подбора фраз (2 декабря 2026). Владелец про «модель солнечной
@@ -110,8 +110,13 @@ export const QUERIES_PER_ITEM = 3
  * подбирает заново, один раз; и подобранное прежним кодом уже после выкатки
  * (старая вкладка держит старую сборку) — тоже: пометки нет и у него. Сменить
  * правило ещё раз — поднять QUERIES_RULE.
+ *
+ * 14 декабря 2026 — правило 3: четвёртая фраза — другое название той же вещи,
+ * которым её ищут («собака на пульте управления» у робота-собаки). Владелец:
+ * Описатель должен писать словами покупателей, а не выдуманными. Синоним
+ * без чисел модели не отдаётся — числа придут с ежедневной проверкой DataForSEO.
  */
-export const QUERIES_RULE = 2
+export const QUERIES_RULE = 3
 
 /** Пометка правила в начале списка фраз товара */
 export const QUERIES_MARK = { v: QUERIES_RULE } as const
@@ -139,7 +144,8 @@ export function queryLists(raw: unknown): string[][] | null {
  * места в «Узнать спрос» (до 1 000 фраз за нажатие).
  */
 export function markedQueries(fresh: string[], old: string[] | null = null): (string | typeof QUERIES_MARK)[] {
-  return [QUERIES_MARK, ...new Set(old?.length ? [...fresh.slice(0, 1), ...old] : fresh)]
+  // Подобранное прежде: новая первая — впереди, синоним (четвёртая, правило 3) — в конце
+  return [QUERIES_MARK, ...new Set(old?.length ? [...fresh.slice(0, 1), ...old, ...fresh.slice(3)] : fresh)]
 }
 
 /**

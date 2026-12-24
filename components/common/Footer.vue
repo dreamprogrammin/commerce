@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { SHOP, SHOP_ADDRESS_FULL } from '@/constants/shop'
+import { SHOP, SHOP_PLACE } from '@/constants/shop'
 import { DELIVERY_TERMS } from '@/utils/seoDescription'
 
 /**
@@ -146,7 +146,7 @@ function toggle(i: number) {
             </p>
             <ul class="ft-contacts">
               <li class="ft-contacts__item">
-                <Icon name="lucide:map-pin" class="ft-contacts__icon" />{{ SHOP_ADDRESS_FULL }}
+                <Icon name="lucide:map-pin" class="ft-contacts__icon" />{{ SHOP_PLACE }}
               </li>
               <li class="ft-contacts__item">
                 <Icon name="lucide:clock" class="ft-contacts__icon" />{{ hours }}

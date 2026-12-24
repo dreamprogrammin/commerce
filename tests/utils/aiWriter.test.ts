@@ -1,6 +1,6 @@
 import type { WrittenOfferProduct } from '../../utils/aiWriter'
 import { describe, expect, it } from 'vitest'
-import { savedOfferTexts, toSavedOfferProduct } from '../../utils/aiWriter'
+import { briefLines, savedOfferTexts, toSavedOfferProduct } from '../../utils/aiWriter'
 
 /*
  * Тексты ИИ сохраняются у товара поставщика (26.11.2026): после перезагрузки
@@ -91,5 +91,34 @@ describe('сохранённое из базы — только целые от�
     expect(savedOfferTexts({ 0: { ...good, usage: { output: 5 } } })['0']).not.toHaveProperty('usage')
     expect(savedOfferTexts({ 0: { ...good, usage: { input: 5, output: 6, rate: { kzt: 0, date: 'x' } } } })['0']!.usage)
       .toEqual({ input: 5, cacheWrite: 0, cacheRead: 0, output: 6, rate: null })
+  })
+})
+
+describe('что Описателю передали другие роботы (24.12.2026)', () => {
+  const full = { read: { name: 'Робот-собака', article: '6601' }, demand: [{ phrase: 'робот собака', volume: 590 }, { phrase: 'робот игрушка', volume: 320 }], serp: { total: 10, shops: 7 }, words: 24, site: 1, rules: 4, gold: 2 }
+
+  it('строка на каждого, главный запрос первым', () => {
+    expect(briefLines(full).map(l => `${l.name}: ${l.text}`)).toEqual([
+      'Читатель: Из поста: «Робот-собака», арт. 6601',
+      'Оценщик: «робот собака» ищут 590 раз в месяц, и ещё 1 запрос. В выдаче Google магазинов 7 из 10',
+      'Библиотека: 24 слова покупателей и 1 запрос, по которому нас видно в Google',
+      'Вы: 4 правила и 2 эталона',
+    ])
+  })
+
+  it('заведённый товар: Продавец говорит про корзины и избранное', () => {
+    const seller = (interest: { carts: number, wishes: number }) => briefLines({ ...full, interest }).find(l => l.who === 'seller')?.text
+    expect(seller({ carts: 1, wishes: 5 })).toBe('В корзине у 1 человека, в избранном у 5 человек')
+    expect(seller({ carts: 0, wishes: 2 })).toBe('В избранном у 2 человек')
+    expect(seller({ carts: 0, wishes: 0 })).toBe('В корзинах и избранном этого товара сейчас нет')
+  })
+
+  it('пусто — так и сказано', () => {
+    expect(briefLines({ read: { name: 'Кукла', article: null }, demand: [], serp: null, words: 0, site: 0, rules: 0, gold: 0 }).map(l => l.text)).toEqual([
+      'Из поста: «Кукла»',
+      'Сколько ищут этот товар, пока неизвестно',
+      'О таком товаре пока ничего не накоплено',
+      'Правил и эталонов пока нет',
+    ])
   })
 })

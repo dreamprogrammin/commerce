@@ -41,6 +41,9 @@ const groups: { title: string, items: NavItem[] }[] = [
       { to: '/admin/pos', label: 'Оффлайн касса', icon: 'lucide:store' },
       { to: '/admin/returns', label: 'Возвраты', icon: 'lucide:undo-2' },
       { to: '/admin/reports', label: 'Отчёты', icon: 'lucide:chart-column' },
+      { to: '/admin/council', label: 'Совет', icon: 'lucide:users-round' },
+      { to: '/admin/services', label: 'Платные сервисы', icon: 'lucide:wallet' },
+      { to: '/admin/passwords', label: 'Пароли', icon: 'lucide:key-round' },
     ],
   },
   {
@@ -78,6 +81,7 @@ const groups: { title: string, items: NavItem[] }[] = [
       { to: '/admin/brand-seo', label: 'SEO: бренд + категория', icon: 'lucide:search' },
       { to: '/admin/image-seo', label: 'SEO: alt-тексты фото', icon: 'lucide:image-play' },
       { to: '/admin/ai-knowledge', label: 'Прокачать ИИ', icon: 'lucide:brain' },
+      { to: '/admin/ai-drafts', label: 'На одобрение', icon: 'lucide:file-check' },
     ],
   },
 ]

@@ -1,6 +1,11 @@
+import type { AkCleanupState } from './aiKnowledgeCleanup'
+import type { AkFlow } from './aiKnowledgeFlow'
+import type { AkMerchantInfo } from './aiMerchant'
 import type { OfferDemandTopic } from './offerDemand'
+import type { KindProduct } from './offerKind'
 import type { ScApiRow, ScPageKind } from './searchConsole'
 import { topicMatches } from './offerDemand'
+import { kindFits, kindStems } from './offerKind'
 import { plural } from './restockOrder'
 import { scPageRef, scPath, scShiftDay } from './searchConsole'
 
@@ -23,6 +28,11 @@ export const AK_WINDOW_DAYS = 90
 export const AK_LAG_DAYS = 3
 /** Обновление старше — страница раздела запустит новое сама */
 export const AK_STALE_HOURS = 20
+
+/** Налива не было или он старше hours — пора наливать (страница наливает сама при открытии) */
+export function akPourStale(at: string | null | undefined, now: Date, hours = AK_STALE_HOURS): boolean {
+  return !at || now.getTime() - Date.parse(at) > hours * 3600_000
+}
 export const AK_PHRASE_MAX = 200
 export const AK_PAGE_MAX = 500
 /** Правил — столько, сколько модель прочтёт внимательно; одно правило — одна мысль */
@@ -253,6 +263,8 @@ export function akEntities(rows: AkStoredRow[], scope: AkScope, names: Map<strin
 export interface AkSiteTopic {
   name: string
   phrases: AkPhrase[]
+  /** Не тема, а вид товара — запрос разбора ИИ (13.12.2026, utils/offerKind.ts) */
+  kind?: boolean
 }
 
 /**
@@ -291,6 +303,26 @@ export function akSiteTopics(phrases: AkPhrase[], topics: Pick<OfferDemandTopic,
   return out
 }
 
+/** Строка хранилища с карточкой товара — для вида товара */
+export type AkSiteRow = Pick<AkStoredRow, 'phrase' | 'impressions' | 'clicks' | 'position' | 'first_seen'> & { productId: string | null }
+
+/**
+ * Запросы вида товара для блока ПОИСК ПО САЙТУ (13.12.2026, utils/offerKind.ts):
+ * со всеми словами вида и со страниц своих товаров этого вида — как строка
+ * вида на «Товарах поставщиков». Мимо — с одним показом, уже ушедшие в СПРОС
+ * и «Не использовать» (skip) и со словом чужой темы.
+ */
+export function akKindPhrases(rows: AkSiteRow[], kindPhrase: string, products: KindProduct[], skip: ReadonlySet<string> = new Set(), foreign: Pick<OfferDemandTopic, 'keywords' | 'match_terms'>[] = [], limit = AK_WRITER_PHRASES): AkPhrase[] {
+  const stems = kindStems(kindPhrase)
+  if (!stems.length)
+    return []
+  const ours = new Set(products.filter(p => kindFits(stems, kindStems(p.text))).map(p => p.id))
+  const picked = rows.filter(r => (r.productId && ours.has(r.productId)) || kindFits(stems, kindStems(r.phrase)))
+  return akMerge(picked, skip)
+    .filter(p => p.impressions >= AK_SITE_MIN_IMPRESSIONS && !foreign.some(t => topicMatches(t, p.phrase)))
+    .slice(0, limit)
+}
+
 const shows = (n: number) => `${n.toLocaleString('ru-RU').replace(/\s/g, ' ')} ${plural(n, 'показ', 'показа', 'показов')}`
 
 /** Блок ПОИСК ПО САЙТУ для сообщения модели; запросов нет — пустая строка */
@@ -300,7 +332,7 @@ export function akSiteBlock(topics: AkSiteTopic[]): string {
   return [
     'ПОИСК ПО САЙТУ (запросы, по которым Google уже показывает uhti.kz: показов за 3 месяца и среднее место сайта):',
     ...topics.flatMap(t => [
-      `Тема «${t.name}»:`,
+      t.kind ? `Такие товары («${t.name}»):` : `Тема «${t.name}»:`,
       ...t.phrases.map(p => `- ${p.phrase} — ${shows(p.impressions)}${p.position ? `, место ${Math.max(1, Math.round(p.position))}` : ''}`),
     ]),
   ].join('\n')
@@ -368,6 +400,10 @@ export interface AkRule {
   id: number
   text: string
   createdAt: string
+  /** Кто спрятал запрос: владелец, правило агента, модель агента (4.12.2026); нет — владелец */
+  source?: 'owner' | 'auto' | 'ai'
+  /** Почему спрятал агент */
+  reason?: string | null
 }
 
 /**
@@ -386,8 +422,18 @@ export type AkPanel
       lists: Record<AkScope, AkEntity[]>
       rules: AkRule[]
       stops: AkRule[]
-      /** «Спрос на рынке»: фраз в базе и фраз с числом поисков */
-      demand: { phrases: number, withVolume: number }
+      /** «Спрос на рынке»: фраз в базе и фраз с числом поисков; top — самые большие числа, на корешки папок в «Библиотеке» */
+      demand: { phrases: number, withVolume: number, top?: number[] }
+      /** Чистка запросов агентом (4.12.2026); null — миграции 20261204120000 нет */
+      cleanup?: AkCleanupState | null
+      /** Дорога текста в «Библиотеке»: тексты агента в пути (7.12.2026); null — миграции черновиков нет */
+      flow?: AkFlow | null
+      /** Труба Merchant Center (7.12.2026): последний налив; null — не наливали; 'not-installed' — миграции 20261207140000 нет */
+      merchant?: AkMerchantInfo | null | 'not-installed'
+      /** Налив старше суток или его нет, а ключ есть — страница нальёт сама */
+      merchantStale?: boolean
+      /** Когда налив или чистка последний раз кончились (8.12.2026); пульс новее — страница перечитывает знания */
+      doneAt?: string | null
     }
 
 export const AK_SCOPE_LABEL: Record<AkScope, string> = { category: 'Разделы', brand: 'Бренды', product: 'Товары' }

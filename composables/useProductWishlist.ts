@@ -1,6 +1,4 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { useAuthStore } from '@/stores/auth'
-import { useModalStore } from '@/stores/modal/useModalStore'
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
 
 /**
@@ -16,8 +14,6 @@ export function useProductWishlist(
   productName: MaybeRefOrGetter<string | undefined>,
 ) {
   const wishlistStore = useWishlistStore()
-  const authStore = useAuthStore()
-  const modalStore = useModalStore()
 
   const isWishlisted = computed(() => {
     const id = toValue(productId)
@@ -28,10 +24,6 @@ export function useProductWishlist(
     const id = toValue(productId)
     if (!id)
       return
-    if (!authStore.isLoggedIn) {
-      modalStore.openLoginModal()
-      return
-    }
     await wishlistStore.toggleWishlist(id, toValue(productName) ?? '')
   }
 

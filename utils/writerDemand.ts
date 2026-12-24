@@ -89,7 +89,18 @@ function withVolume(phrases: string[], volumes: Map<string, number | null>, skip
  * stops — «Не использовать» из «Прокачать ИИ» (3.12.2026): эти фразы модель
  * не видит, их место занимают следующие по частоте.
  */
-export function writerDemand(own: string[], topics: Pick<OfferDemandTopic, 'name' | 'keywords'>[], volumes: Map<string, number | null>, stops: ReadonlySet<string> = new Set()): WriterDemand | null {
+export function writerDemand(
+  own: string[],
+  topics: Pick<OfferDemandTopic, 'name' | 'keywords'>[],
+  volumes: Map<string, number | null>,
+  stops: ReadonlySet<string> = new Set(),
+  /**
+   * Подходит ли фраза темы этому товару (14.12.2026, utils/buyerWords.ts):
+   * «робот трансформер» из темы «Роботы» роботу-собаке не отдаётся. Свои
+   * запросы товара — без проверки: их подбирали под него.
+   */
+  fits: (phrase: string, topic: Pick<OfferDemandTopic, 'name' | 'keywords'>) => boolean = () => true,
+): WriterDemand | null {
   // Одна фраза — один раз: у товара, иначе у первой темы, где она есть. Занятыми
   // считаются только показанные — отрезанная лимитом фраза может уйти в тему
   const used = new Set<string>(stops)
@@ -97,7 +108,7 @@ export function writerDemand(own: string[], topics: Pick<OfferDemandTopic, 'name
   ownPhrases.forEach(p => used.add(p.phrase))
   const blocks: WriterDemand['topics'] = []
   for (const t of topics) {
-    const phrases = withVolume(t.keywords, volumes, used, TOPIC_PHRASES)
+    const phrases = withVolume(t.keywords.filter(p => fits(p, t)), volumes, used, TOPIC_PHRASES)
     phrases.forEach(p => used.add(p.phrase))
     if (phrases.length)
       blocks.push({ name: t.name, phrases })

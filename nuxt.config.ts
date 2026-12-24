@@ -170,6 +170,14 @@ export default defineNuxtConfig({
     // Токен сброса кеша ISR на Vercel — тот же, что `nitro.vercel.config.bypassToken`
     // ниже. Пусто — сброс после сохранения товара молча пропускается.
     isrBypassToken: process.env.ISR_BYPASS_TOKEN || '',
+    // Вход через Vercel в админке (19.12.2026): приватная интеграция владельца в
+    // Vercel → Integrations Console. Задаются переменными окружения на Vercel —
+    // NUXT_VERCEL_CLIENT_ID, NUXT_VERCEL_CLIENT_SECRET, NUXT_VERCEL_INTEGRATION_SLUG —
+    // и читаются при запуске, в сборку не попадают. Пусто — кнопки входа нет,
+    // остаётся ключ (server/utils/vercelUsage.ts).
+    vercelClientId: '',
+    vercelClientSecret: '',
+    vercelIntegrationSlug: '',
     public: {
       siteUrl: 'https://uhti.kz',
     },

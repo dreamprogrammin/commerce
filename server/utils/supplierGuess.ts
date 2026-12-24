@@ -163,5 +163,5 @@ export async function fillOfferGuesses(db: SupabaseClient): Promise<QueriesOutco
       console.error('[supplier-guess] расход не записался:', usageError.message)
   }
   const left = data.length - done
-  return { done, left, more: !failure && done > 0 && left > 0, off: null, error: failure }
+  return { done, left, more: !failure && done > 0 && left > 0, off: null, error: failure, spent: { model: loaded.model, ...spent } }
 }

@@ -102,7 +102,7 @@ export async function siteHealthPage(db: SupabaseClient, now = new Date()): Prom
     readUsageMeters(db, null, now),
   ])
   if (siteHealthNotInstalled(services.error) || !site)
-    return { installed: false, site: null, services: [], readings: {}, vercel: { installed: false, key: null, usage: null, hints: [], error: null } }
+    return { installed: false, site: null, services: [], readings: {}, vercel: { installed: false, login: vercelOauth() !== null, key: null, usage: null, hints: [], error: null } }
   if (services.error)
     throw createError({ statusCode: 500, message: services.error.message })
   const list = (services.data ?? []).map(toPaidService)
@@ -131,26 +131,49 @@ export async function siteHealthPage(db: SupabaseClient, now = new Date()): Prom
   return { installed: true, site, services: list, readings, vercel }
 }
 
-/** Vercel: ключ, расход и подсказки; сбой Vercel — строкой, дашборд не роняет */
+/**
+ * Vercel: ключ или вход через Vercel, расход и подсказки; сбой Vercel —
+ * строкой, дашборд не роняет. Вход (19.12.2026) главнее ключа, но только там,
+ * где он настроен (NUXT_VERCEL_*): сборка без настройки идёт по ключу, как раньше.
+ */
 async function vercelPanel(db: SupabaseClient, now: Date): Promise<VercelPanel> {
-  const empty = { installed: true, key: null, usage: null, hints: [], error: null }
+  const login = vercelOauth() !== null
+  const empty = { installed: true, login, key: null, usage: null, hints: [], error: null }
   // Что задано и сам ключ — одним кругом
-  const [status, key] = await Promise.all([db.rpc('vercel_key_status'), vercelKey(db).catch((e: any) => e as Error)])
+  const [status, key, signed] = await Promise.all([
+    db.rpc('vercel_key_status'),
+    vercelKey(db).catch((e: any) => e as Error),
+    vercelLogin(db).catch(() => null),
+  ])
   if (vercelNotInstalled(status.error))
     return { ...empty, installed: false }
   if (status.error)
     throw createError({ statusCode: 500, message: status.error.message })
+  if (signed && login) {
+    const keyInfo = { via: 'vercel' as const, last4: '', teamName: signed.teamName, updatedAt: signed.updatedAt }
+    try {
+      const usage = await vercelUsage({ via: 'vercel', installationId: signed.installationId, teamId: signed.teamId }, now)
+      return { ...empty, key: keyInfo, usage, hints: vercelHints(usage) }
+    }
+    catch (e: any) {
+      return { ...empty, key: keyInfo, error: e?.message ?? 'Vercel не ответил' }
+    }
+  }
   const row = ((status.data ?? []) as { last4: string, team_name: string, updated_at: string }[])[0]
-  if (!row)
+  if (!row) {
+    // Вход сохранили там, где он настроен, а здесь настройки нет — и ключа нет
+    if (signed)
+      return { ...empty, key: { via: 'vercel', last4: '', teamName: signed.teamName, updatedAt: signed.updatedAt }, error: 'Вход через Vercel сохранён, но на этом сервере он не настроен: нужны NUXT_VERCEL_CLIENT_ID, NUXT_VERCEL_CLIENT_SECRET и NUXT_VERCEL_INTEGRATION_SLUG' }
     return empty
-  const keyInfo = { last4: row.last4, teamName: row.team_name, updatedAt: row.updated_at }
+  }
+  const keyInfo = { via: 'token' as const, last4: row.last4, teamName: row.team_name, updatedAt: row.updated_at }
   try {
     if (key instanceof Error)
       throw key
     if (!key || key === 'not-installed')
       return { ...empty, key: keyInfo, error: 'ключ не прочитан' }
-    const usage = await vercelUsage(key, now)
-    return { installed: true, key: keyInfo, usage, hints: vercelHints(usage), error: null }
+    const usage = await vercelUsage({ via: 'token', token: key.token, teamId: key.teamId }, now)
+    return { ...empty, key: keyInfo, usage, hints: vercelHints(usage) }
   }
   catch (e: any) {
     return { ...empty, key: keyInfo, error: e?.message ?? 'Vercel не ответил' }

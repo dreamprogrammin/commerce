@@ -342,6 +342,8 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
     newImageFiles: ImageWithBlur[], // 🎯 Изменено: принимаем blur
     imagesToDelete: string[],
     existingImages: ProductImageRow[],
+    // «Применить ко всем вариантам» правит группу пачкой — об успехе страница скажет одним уведомлением
+    options: { quiet?: boolean } = {},
   ) {
     isSaving.value = true
     try {
@@ -381,7 +383,8 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       if (before?.slug && before.slug !== updatedProduct.slug)
         useAdminRevalidateStore().enqueue({ paths: [`/catalog/products/${before.slug}`] })
 
-      toast.success(`Товар "${updatedProduct.name}" успешно обновлен.`)
+      if (!options.quiet)
+        toast.success(`Товар "${updatedProduct.name}" успешно обновлен.`)
       return updatedProduct
     }
     catch (error: any) {

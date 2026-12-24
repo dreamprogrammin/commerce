@@ -28,6 +28,8 @@
  *
  * Стенд: сборка на локальной базе (NUXT_PUBLIC_SUPABASE_URL/KEY и
  * NUXT_SUPABASE_SERVICE_ROLE_KEY — локальные). SHOTS=<папка> — скриншоты.
+ * Без TELEGRAM_WEB и TELEGRAM_FAKE: они подменяют t.me заглушкой стражей
+ * закупа, и любая ссылка отвечает «Telegram не ответил» (12.12.2026).
  */
 import { execFileSync } from 'node:child_process'
 import process from 'node:process'
@@ -156,6 +158,10 @@ try {
   const failed = []
   async function newPage(viewport) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 })
+    // С 11.12 Читатель закупа сам собирает посты каналов поставщиков — с любой страницы админки,
+    // в том числе каналы, которые страж заводит (у настоящего @durov). Роботов проверяют
+    // check-admin-robots и check-admin-buy-team, здесь сводки им пустые, и обход не начинается (12.12.2026)
+    await ctx.route(/\/api\/admin\/(?:ai-agent|buy-agent)\/facts/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: null }) }))
     await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     const page = await ctx.newPage()
     page.on('pageerror', e => errors.push(e.message))

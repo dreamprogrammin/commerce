@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
 import { useBottomNavReveal } from '@/composables/useBottomNavReveal'
 import { FREE_SHIPPING_THRESHOLD } from '@/constants'
+import { SHOP_ADDRESS_PUBLIC } from '@/constants/shop'
 import { checkoutShell } from '@/lib/shell'
 import { carouselContainerVariants } from '@/lib/variants'
 import { useAuthStore } from '@/stores/auth'
@@ -818,11 +819,11 @@ useBottomNavReveal(() => {
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col gap-[3px] text-left">
                   <span class="text-sm font-bold">{{ point.name }}</span>
-                  <span class="text-xs text-muted-foreground">{{ point.address }}</span>
+                  <span class="text-xs text-muted-foreground">{{ SHOP_ADDRESS_PUBLIC ? point.address : 'Адрес сообщим после оформления заказа' }}</span>
                   <span v-if="point.working_hours" class="text-xs text-muted-foreground">
                     {{ point.working_hours }}
                   </span>
-                  <span v-if="point.note" class="text-xs text-muted-foreground">
+                  <span v-if="SHOP_ADDRESS_PUBLIC && point.note" class="text-xs text-muted-foreground">
                     {{ point.note }}
                   </span>
                 </span>

@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
+import type { AkEntity, AkPanel, AkPhrase, AkRefreshInfo, AkRule, AkScope, AkSiteIds, AkSiteRow, AkSiteTopic, AkStoredRow } from '~/utils/aiKnowledge'
 import type { OfferDemandTopic } from '~/utils/offerDemand'
-import { AK_STALE_HOURS, akEntities, akMerge, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
+import type { KindProduct } from '~/utils/offerKind'
+import type { ScKeyFile } from '~/utils/searchConsole'
+import { akEntities, akKindPhrases, akMerge, akPourStale, akPromptLine, akRows, akScopeRows, akSiteTopics, akSubtree, akWindow } from '~/utils/aiKnowledge'
+import { aiKnowledgeCleanupState } from './aiKnowledgeCleanup'
+import { aiLeased, AK_POUR_LEASE } from './aiLease'
 import { searchConsoleKey, searchConsoleQueryPages, searchConsoleSite } from './searchConsole'
 
 /**
@@ -31,6 +35,8 @@ export function aiKnowledgeWriteFailure(error: { code?: string, message?: string
 
 type DbError = { code?: string, message: string } | null
 const PAGE = 1000
+/** Самые большие числа спроса — на корешки папок в «Библиотеке»: больше на полку не встаёт */
+const DEMAND_TOP = 22
 /** Идентификаторов в одном .in(): адрес запроса — до ~8 КБ, uuid с запятой в адресе — 39 знаков */
 const IDS_PER_QUERY = 100
 
@@ -56,7 +62,7 @@ const ROW_COLUMNS = 'phrase, page, page_kind, product_id, category_id, brand_id,
 interface RefreshRow { id: number, created_at: string, window_start: string, window_end: string, phrases: number, pages: number, new_phrases: number }
 
 /** Последнее обновление; null — обновлений ещё не было */
-async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo | null, error: DbError }> {
+export async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo | null, error: DbError }> {
   const { data, error } = await db.from('ai_knowledge_refreshes')
     .select('id, created_at, window_start, window_end, phrases, pages, new_phrases')
     .order('id', { ascending: false })
@@ -82,9 +88,14 @@ async function latestRefresh(db: SupabaseClient): Promise<{ info: AkRefreshInfo 
 }
 
 async function rulesOf(db: SupabaseClient): Promise<{ rules: AkRule[], stops: AkRule[], error: DbError }> {
-  const { data, error } = await db.from('ai_knowledge_rules').select('id, kind, text, created_at').order('created_at').order('id')
-  const rows = (data ?? []) as { id: number, kind: 'rule' | 'stop', text: string, created_at: string }[]
-  const to = (r: typeof rows[number]): AkRule => ({ id: Number(r.id), text: r.text, createdAt: r.created_at })
+  // Кто спрятал и почему — с миграции 20261204120000; без неё — как прежде
+  const query = (columns: string) => allRows<Record<string, unknown>>((from, to) => db.from('ai_knowledge_rules').select(columns).order('created_at').order('id').range(from, to) as unknown as PromiseLike<{ data: Record<string, unknown>[] | null, error: DbError }>)
+  let res = await query('id, kind, text, created_at, source, reason')
+  if (res.error?.code === '42703')
+    res = await query('id, kind, text, created_at')
+  const { error } = res
+  const rows = res.rows as { id: number, kind: 'rule' | 'stop', text: string, created_at: string, source?: AkRule['source'], reason?: string | null }[]
+  const to = (r: typeof rows[number]): AkRule => ({ id: Number(r.id), text: r.text, createdAt: r.created_at, source: r.source ?? 'owner', reason: r.reason ?? null })
   return { rules: rows.filter(r => r.kind === 'rule').map(to), stops: rows.filter(r => r.kind === 'stop').map(to), error }
 }
 
@@ -104,7 +115,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
   const keyRaw = await searchConsoleKey(db)
   const key = keyRaw === 'not-installed' ? 'not-installed' : keyRaw ? 'ok' : 'no-key'
   const info = refresh.info
-  const stale = key === 'ok' && (!info || now.getTime() - new Date(info.at).getTime() > AK_STALE_HOURS * 3600_000)
+  const stale = key === 'ok' && akPourStale(info?.at, now)
 
   const lists: Record<AkScope, AkEntity[]> = { category: [], brand: [], product: [] }
   if (info) {
@@ -137,7 +148,7 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
 
   const [all, withVolume] = await Promise.all([
     db.from('market_demand_keywords').select('keyword', { count: 'exact', head: true }),
-    db.from('market_demand_keywords').select('keyword', { count: 'exact', head: true }).gt('search_volume', 0),
+    db.from('market_demand_keywords').select('search_volume', { count: 'exact' }).gt('search_volume', 0).order('search_volume', { ascending: false }).limit(DEMAND_TOP),
   ])
 
   return {
@@ -148,7 +159,8 @@ export async function aiKnowledgePanel(db: SupabaseClient, now = new Date()): Pr
     lists,
     rules: rules.rules,
     stops: rules.stops,
-    demand: { phrases: all.count ?? 0, withVolume: withVolume.count ?? 0 },
+    demand: { phrases: all.count ?? 0, withVolume: withVolume.count ?? 0, top: ((withVolume.data ?? []) as { search_volume: number }[]).map(r => Number(r.search_volume)) },
+    cleanup: await aiKnowledgeCleanupState(db, now),
   }
 }
 
@@ -224,13 +236,32 @@ export interface AiKnowledgeRefreshResult {
 }
 
 /**
- * Обновить хранилище из Search Console. Ключа нет — 409; Google не пускает —
- * ScAccessError (маршрут отдаёт его текст как есть).
+ * Налив пропущен (8.12.2026): busy — уже идёт (другая вкладка или начат до
+ * перезагрузки), fresh — пока страница была открыта, налила другая вкладка
  */
-export async function refreshAiKnowledge(db: SupabaseClient, adminId: string, today = new Date().toISOString().slice(0, 10)): Promise<AiKnowledgeRefreshResult> {
+export interface AiPourSkipped { off: 'busy' | 'fresh' }
+
+/**
+ * Обновить хранилище из Search Console. Ключа нет — 409; Google не пускает —
+ * ScAccessError (маршрут отдаёт его текст как есть). Один налив за раз — под
+ * арендой; auto (сама страница при открытии) — только если всё ещё старое.
+ */
+export async function refreshAiKnowledge(db: SupabaseClient, adminId: string, today = new Date().toISOString().slice(0, 10), opts: { auto?: boolean, now?: Date } = {}): Promise<AiKnowledgeRefreshResult | AiPourSkipped> {
   const key = await searchConsoleKey(db)
   if (key === 'not-installed' || !key)
     throw createError({ statusCode: 409, message: 'Сначала ключ Search Console — карточка «Сайт в Google» на «Умном закупе»' })
+  const r = await aiLeased(db, AK_POUR_LEASE, async () => {
+    if (opts.auto) {
+      const last = await latestRefresh(db)
+      if (!last.error && !akPourStale(last.info?.at, opts.now ?? new Date()))
+        return { off: 'fresh' } as const
+    }
+    return pourSearchConsole(db, adminId, key, today)
+  })
+  return r === 'busy' ? { off: 'busy' } : r
+}
+
+async function pourSearchConsole(db: SupabaseClient, adminId: string, key: ScKeyFile, today: string): Promise<AiKnowledgeRefreshResult> {
   const site = await searchConsoleSite(key)
   const { start, end } = akWindow(today)
   const [api, ids] = await Promise.all([searchConsoleQueryPages(key, site, start, end), siteIds(db)])
@@ -272,6 +303,78 @@ export async function aiKnowledgeForWriter(db: SupabaseClient): Promise<AiKnowle
     console.error('[ai-knowledge] знания не прочитаны', (e as Error).message)
     return EMPTY
   }
+}
+
+/*
+ * Шаг 5 агента (7.12.2026): показы сайта в Google по темам «Спроса» — для
+ * «Товаров поставщиков»; с 13.12.2026 и по виду товара (utils/offerKind.ts):
+ * ему нужна и карточка товара, на которой Google показывал сайт. Запросы
+ * обновления (около 3 000 строк) держим в памяти, пока не придёт новое
+ * обновление: страницу открывают часто, а трафик Supabase ограничен.
+ */
+let sitePhrases: { refreshId: number, rows: AkSiteRow[] } | null = null
+
+/**
+ * Запросы последнего обновления знаний и «Не использовать»; знаний нет или
+ * ошибка — null (страница работает как раньше). `knowledge` — уже прочитанные
+ * знания Писателя: без лишнего круга до базы.
+ */
+export async function aiKnowledgeSiteShows(db: SupabaseClient, knowledge?: AiKnowledgeForWriter): Promise<{ rows: AkSiteRow[], stops: ReadonlySet<string> } | null> {
+  const k = knowledge ?? await aiKnowledgeForWriter(db)
+  if (!k.refreshId)
+    return null
+  if (sitePhrases?.refreshId !== k.refreshId) {
+    const res = await allRows<Omit<AkSiteRow, 'productId'> & { product_id: string | null }>((from, to) => db.from('ai_knowledge_phrases')
+      .select('phrase, impressions, clicks, position, first_seen, product_id')
+      .eq('refresh_id', k.refreshId!)
+      .order('id')
+      .range(from, to))
+    if (res.error) {
+      console.error('[ai-knowledge] показы сайта не прочитаны', res.error.message)
+      return null
+    }
+    sitePhrases = {
+      refreshId: k.refreshId,
+      rows: res.rows.map(r => ({
+        phrase: r.phrase,
+        impressions: Number(r.impressions),
+        clicks: Number(r.clicks),
+        position: r.position === null ? null : Number(r.position),
+        first_seen: r.first_seen,
+        productId: r.product_id,
+      })),
+    }
+  }
+  return { rows: sitePhrases.rows, stops: k.stops }
+}
+
+interface KindProductRow { id: string, name: string, stock_quantity: number | null, brands: { name: string } | null, categories: { name: string } | null }
+
+/** Свои активные товары для вида товара (utils/offerKind.ts): название, бренд и раздел, как у тем; не прочлись — null */
+export async function kindProducts(db: SupabaseClient): Promise<KindProduct[] | null> {
+  const res = await allRows<KindProductRow>((from, to) => db.from('products')
+    .select('id, name, stock_quantity, brands(name), categories(name)')
+    .eq('is_active', true)
+    .order('id')
+    .range(from, to) as unknown as PromiseLike<{ data: KindProductRow[] | null, error: DbError }>)
+  if (res.error) {
+    console.error('[ai-knowledge] свои товары для вида не прочлись', res.error.message)
+    return null
+  }
+  return res.rows.map(p => ({ id: p.id, text: [p.name, p.brands?.name, p.categories?.name].filter(Boolean).join(' · '), inStock: (p.stock_quantity ?? 0) > 0 }))
+}
+
+/**
+ * Запросы сайта по виду товара — блок ПОИСК ПО САЙТУ Описателя и «На сайт»
+ * (13.12.2026): как строка вида на «Товарах поставщиков», а не вся тема.
+ * Знаний нет или ошибка — пусто.
+ */
+export async function aiKnowledgeKindSite(db: SupabaseClient, knowledge: AiKnowledgeForWriter, kindPhrase: string, skip: ReadonlySet<string>, foreign: Pick<OfferDemandTopic, 'keywords' | 'match_terms'>[]): Promise<AkSiteTopic[]> {
+  const [shows, products] = await Promise.all([aiKnowledgeSiteShows(db, knowledge), kindProducts(db)])
+  if (!shows)
+    return []
+  const phrases = akKindPhrases(shows.rows, kindPhrase, products ?? [], new Set([...skip, ...shows.stops]), foreign)
+  return phrases.length ? [{ name: kindPhrase, kind: true, phrases }] : []
 }
 
 /** Шаблон слова темы для ilike: «магнитн*конструктор» → «*магнитн*конструктор*» */

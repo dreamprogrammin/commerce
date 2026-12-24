@@ -44,6 +44,7 @@ import { explainSpecs, matchSpecsToOptions } from '@/utils/productSpecs'
 import { slugify } from '@/utils/slugify'
 import BrandForm from '../brands/BrandForm.vue'
 import ProductLineForm from '../product-lines/ProductLineForm.vue'
+import DescriberCard from './DescriberCard.vue'
 
 interface NewImageFile {
   id: string
@@ -77,6 +78,11 @@ const props = defineProps<{
   createLabel?: string | null
   /** Своя подсказка под закрытым остатком — у вариантов количество у каждого своё */
   stockNote?: string | null
+  /**
+   * Описатель в самой форме (24.12.2026). У поста поставщика и группы
+   * вариантов текст пишет страница: её карточка — в слоте #describer
+   */
+  describer?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -124,10 +130,6 @@ const numericAttributeValues = ref<Record<number, number | null>>({})
 // Какие характеристики подставлены из описания и по какой фразе — см. fillSpecsFromText
 const autoFilledSpecs = ref<Record<number, { value: number, evidence: string }>>({})
 const isProcessingImages = ref(false)
-
-// 🎨 Duplicate dialog
-const showDuplicateDialog = ref(false)
-const isDuplicating = ref(false)
 
 const bonusOptions = [
   { label: 'Стандарт (5%)', value: 5 },
@@ -384,30 +386,51 @@ watch(
  * Поправленное человеком не затирается, в том числе при «Написать заново».
  */
 type AiField = 'name' | 'description' | 'seo_description' | 'category_id' | 'brand_id'
-const aiApplied: Partial<Record<AiField, string>> = {}
+const aiApplied = reactive<Partial<Record<AiField, string>>>({})
+/*
+ * Правка товара (14.12.2026): текст на группу вариантов ложится и в
+ * заведённый товар — в поле, которое с открытия формы не меняли. Название
+ * своё у варианта — его ИИ здесь не трогает.
+ */
 watch(
   () => props.aiFill,
   (fill) => {
-    if (!fill || props.initialData?.id)
-      return
-    const filled: string[] = []
-    const put = (field: AiField, label: string, value: string | null, alsoUntouched?: string | null) => {
-      const current = formData.value[field] ?? null
-      const untouched = !current?.trim() || current === alsoUntouched || current === aiApplied[field]
-      if (!value || !untouched)
-        return
-      formData.value[field] = value
-      aiApplied[field] = value
-      filled.push(label)
-    }
-    put('name', 'название', fill.name, props.draft?.name)
-    put('description', 'описание', fill.description)
-    put('seo_description', 'SEO-описание', fill.seoDescription)
-    put('category_id', 'раздел', fill.categoryId)
-    put('brand_id', 'бренд', fill.brandId)
-    emit('aiFilled', filled)
+    if (fill)
+      emit('aiFilled', applyAiFill(fill))
   },
 )
+
+/** Подставить ответ в нетронутые поля; что подставлено — подписями */
+function applyAiFill(fill: AiProductFill): string[] {
+  const saved = props.initialData as (Partial<Record<AiField, string | null>> & { id?: string }) | null | undefined
+  const filled: string[] = []
+  const put = (field: AiField, label: string, value: string | null, alsoUntouched?: string | null) => {
+    if (saved?.id && field === 'name')
+      return
+    const current = formData.value[field] ?? null
+    const untouched = !current?.trim() || current === alsoUntouched || current === aiApplied[field] || (!!saved?.id && current === (saved[field] ?? null))
+    if (!value || !untouched)
+      return
+    formData.value[field] = value
+    aiApplied[field] = value
+    filled.push(label)
+  }
+  put('name', 'название', fill.name, props.draft?.name)
+  put('description', 'описание', fill.description)
+  put('seo_description', 'SEO-описание', fill.seoDescription)
+  put('category_id', 'раздел', fill.categoryId)
+  put('brand_id', 'бренд', fill.brandId)
+  return filled
+}
+
+/** Поле, вписанное человеком, — ответом ИИ, только по его кнопке «Подставить» */
+function takeAiText(field: 'name' | 'description' | 'seo_description', value: string) {
+  // Адрес заведённого товара от нового названия не меняется: по нему уже ходят покупатели и Google
+  if (field === 'name' && props.initialData?.id)
+    isSlugManuallyEdited.value = true
+  formData.value[field] = value
+  aiApplied[field] = value
+}
 
 // --- 5. ВЫЧИСЛЯЕМЫЕ ЗНАЧЕНИЯ ---
 
@@ -442,7 +465,28 @@ function pickProductLine(id: string | null) {
  * карточка над формой открывает это окно с названием от ИИ, человек
  * заполняет бренд сам (кнопка «Промпт для нейросети» в окне).
  */
-defineExpose({ openBrandDialog })
+/** Поле заполнил ИИ и его с тех пор не меняли — метка «Написал ИИ — проверьте» */
+const aiWrote = (field: AiField) => !!aiApplied[field] && formData.value[field] === aiApplied[field]
+
+/**
+ * Что форма отдаёт Описателю для текста на группу вариантов (14.12.2026):
+ * вписанное и главное фото — файл нового или путь заведённого.
+ */
+function groupWriterInput() {
+  const brand = productStore.brands.find(b => b.id === formData.value.brand_id)
+  const first = galleryItems.value[0]
+  return {
+    name: formData.value.name ?? '',
+    brand: brand?.name ?? null,
+    article: formData.value.sku ?? null,
+    age: formatAgeRange(formData.value.min_age_months, formData.value.max_age_months),
+    notes: formData.value.description ?? null,
+    id: props.initialData?.id ?? null,
+    photo: first?.type === 'new' ? first.new!.file : first?.previewUrl ?? null,
+  }
+}
+
+defineExpose({ openBrandDialog, groupWriterInput })
 
 async function handleBrandCreate(payload: {
   data: BrandInsert | BrandUpdate
@@ -834,47 +878,9 @@ function addAccessory(product: ProductSearchResult) {
 }
 
 function removeAccessory(productId: string) {
-  // @ts-expect-error - Deep type instantiation with union types in filter
   linkedAccessories.value = linkedAccessories.value.filter(
     (p: ProductWithImages | ProductSearchResult) => p.id !== productId,
   )
-}
-
-// --- 9. ДУБЛИРОВАНИЕ С ДРУГИМ ЦВЕТОМ ---
-
-async function handleDuplicateAsVariant() {
-  if (!props.initialData?.id) {
-    toast.error('Невозможно дублировать несохраненный товар')
-    return
-  }
-
-  isDuplicating.value = true
-
-  try {
-    const { duplicateProductAsVariant } = await import('@/composables/admin/useProductVariants')
-    
-    const newProduct = await duplicateProductAsVariant(props.initialData.id)
-
-    if (newProduct) {
-      toast.success('Вариант создан!', {
-        description: 'Добавьте изображения и измените название при необходимости',
-      })
-      showDuplicateDialog.value = false
-      
-      // Redirect to new product
-      navigateTo(`/admin/products/${newProduct.id}`)
-    }
-    else {
-      toast.error('Не удалось создать вариант')
-    }
-  }
-  catch (error) {
-    console.error('[ProductForm] Duplicate error:', error)
-    toast.error('Ошибка при дублировании товара')
-  }
-  finally {
-    isDuplicating.value = false
-  }
 }
 
 // --- 10. ОТПРАВКА ФОРМЫ ---
@@ -1316,6 +1322,23 @@ const seoKeywordsString = computed({
     <!-- 📍 Левая колонка: Основная информация и контент -->
     <div class="lg:col-span-2 space-y-6">
       <!-- ℹ️ Основная информация -->
+      <!--
+        Варианты (14.12.2026): ленту держит страница — components/admin/products/ProductVariantsStrip.vue.
+        Владелец просил «над картинками», но на 1366 фото — в боковой колонке шириной ~230 px, ниже
+        «Организации»: плиток там видно две. Лента — первой в основной колонке, на телефоне — первой в форме.
+      -->
+      <slot name="variants" :preview="galleryItems[0]?.previewUrl ?? null" />
+      <slot name="describer">
+        <DescriberCard
+          v-if="props.describer"
+          :input="groupWriterInput"
+          :current="{ name: formData.name ?? '', description: formData.description ?? '', seo_description: formData.seo_description ?? '' }"
+          :saved="Boolean(props.initialData?.id)"
+          :fill="applyAiFill"
+          @take="takeAiText"
+          @create-brand="openBrandDialog"
+        />
+      </slot>
       <Card>
         <CardHeader class="flex flex-row items-center justify-between gap-3 space-y-0">
           <CardTitle>Основная информация</CardTitle>
@@ -1323,7 +1346,7 @@ const seoKeywordsString = computed({
         </CardHeader>
         <CardContent class="space-y-4">
           <div>
-            <Label for="name">Название товара *</Label>
+            <Label for="name">Название товара * <span v-if="aiWrote('name')" class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-900/40 dark:text-amber-200" data-testid="ai-wrote" data-field="name">Написал ИИ — проверьте</span></Label>
             <Input
               id="name"
               v-model="formData.name"
@@ -1356,46 +1379,8 @@ const seoKeywordsString = computed({
             />
           </div>
 
-          <!-- 🎨 Цветовые вариации -->
-          <div class="p-4 bg-muted/30 rounded-lg">
-            <div class="flex items-center justify-between mb-3">
-              <div>
-                <Label class="text-sm font-medium flex items-center gap-2">
-                  <Icon name="lucide:layers" class="w-4 h-4" />
-                  Вариации товара (опционально)
-                </Label>
-                <p class="text-xs text-muted-foreground mt-1">
-                  Свяжите разные цвета/модели одного товара через группу
-                </p>
-              </div>
-              <Button
-                v-if="props.initialData"
-                type="button"
-                variant="outline"
-                size="sm"
-                @click="showDuplicateDialog = true"
-              >
-                <Icon name="lucide:copy" class="w-4 h-4 mr-2" />
-                Дублировать товар
-              </Button>
-            </div>
-            <div>
-              <Label for="model_group_id">ID группы вариаций</Label>
-              <Input
-                id="model_group_id"
-                v-model="formData.model_group_id"
-                placeholder="Генерируется при дублировании"
-                disabled
-                class="bg-muted"
-              />
-              <p class="text-xs text-muted-foreground mt-1">
-                Товары с одинаковым ID группы будут показываться как варианты
-              </p>
-            </div>
-          </div>
-
           <div>
-            <Label for="description">Описание</Label>
+            <Label for="description">Описание <span v-if="aiWrote('description')" class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-900/40 dark:text-amber-200" data-testid="ai-wrote" data-field="description">Написал ИИ — проверьте</span></Label>
             <Textarea
               id="description"
               v-model="descriptionValue"
@@ -1420,7 +1405,7 @@ const seoKeywordsString = computed({
         <CardContent class="space-y-4">
           <div>
             <div class="flex items-center justify-between">
-              <Label for="seo_description">SEO описание</Label>
+              <Label for="seo_description">SEO описание <span v-if="aiWrote('seo_description')" class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-900/40 dark:text-amber-200" data-testid="ai-wrote" data-field="seo_description">Написал ИИ — проверьте</span></Label>
               <span
                 class="text-xs"
                 :class="
@@ -2516,47 +2501,4 @@ const seoKeywordsString = computed({
       </div>
     </div>
   </form>
-
-  <!-- 🎨 Duplicate Variant Dialog -->
-  <Dialog v-model:open="showDuplicateDialog">
-    <DialogContent class="sm:max-w-md">
-      <DialogHeader>
-        <DialogTitle>Дублировать товар как вариант</DialogTitle>
-        <DialogDescription>
-          Создаст копию товара без изображений. Товары будут связаны через model_group_id.
-        </DialogDescription>
-      </DialogHeader>
-      <div class="py-4 space-y-3">
-        <div class="text-sm text-muted-foreground">
-          <p class="mb-2">Новый товар:</p>
-          <ul class="list-disc list-inside space-y-1">
-            <li>Скопирует все данные (название, цена, категория, бренд)</li>
-            <li>Обнулит остаток (stock_quantity = 0)</li>
-            <li>Не скопирует изображения - добавьте их вручную</li>
-            <li>Получит новый slug автоматически</li>
-          </ul>
-        </div>
-      </div>
-      <DialogFooter>
-        <Button
-          variant="outline"
-          @click="showDuplicateDialog = false"
-          :disabled="isDuplicating"
-        >
-          Отмена
-        </Button>
-        <Button
-          @click="handleDuplicateAsVariant"
-          :disabled="isDuplicating"
-        >
-          <Icon
-            :name="isDuplicating ? 'lucide:loader-2' : 'lucide:copy'"
-            class="w-4 h-4 mr-2"
-            :class="{ 'animate-spin': isDuplicating }"
-          />
-          {{ isDuplicating ? 'Создание...' : 'Создать вариант' }}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
 </template>
