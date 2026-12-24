@@ -3,6 +3,7 @@ import type { Component } from 'vue'
 import type { TrendKind } from '@/utils/marketDemand'
 import type { DemandLine, PurchasingStatus, StepState, SupplierLoad } from '@/utils/smartPurchasing'
 import type { Battery, BatteryState } from '@/utils/usageBatteries'
+import type { WarehouseData } from '@/utils/warehouse'
 import {
   ArrowRight,
   Bot,
@@ -19,17 +20,21 @@ import {
   ShoppingCart,
   Truck,
 } from 'lucide-vue-next'
+import { storeToRefs } from 'pinia'
 import DemandChart from '@/components/admin/purchasing/DemandChart.vue'
 import SearchConsoleCard from '@/components/admin/purchasing/SearchConsoleCard.vue'
 import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
+import { useAdminRestockStore } from '@/stores/adminStore/adminRestockStore'
 import { dataUntilLabel, DEMAND_REFRESH_COST, formatUsd, formatVolume, peakLabel, sparkPoints, trendKind, trendLabel } from '@/utils/marketDemand'
 import { plural } from '@/utils/restockOrder'
 import { PURCHASING_PAGES, purchasingSteps, seriesMonths } from '@/utils/smartPurchasing'
+import { deliveryDay } from '@/utils/supplierOrders'
 import { usageBatteries } from '@/utils/usageBatteries'
+import { warehouseOrders } from '@/utils/warehouse'
 
 definePageMeta({ layout: 'admin' })
 
-// «Команда закупа» (11.12.2026): Главный будит Читателя и Оценщика, Описатель ждёт в форме товара —
+// Роботы закупа (11.12.2026): Главный будит Читателя и Оценщика, Описатель ждёт в форме товара —
 // обход в макете админки (useAgentWork); здесь их дом и облака
 const work = useInjectedAgentWork()
 const buyView = computed(() => work.buy.view.value)
@@ -44,7 +49,7 @@ onMounted(() => {
  * Claude Design, 9.11.2026). Владелец: «собери всё в одном месте», следом —
  * «дашборд со всеми показателями уровня спроса и юзадж: сколько осталось,
  * сколько поставщиков загружено, — и лишнее с сайд-меню убрать».
- * Сверху — четыре цифры; ниже спрос в Google столбиками и «Что сделать
+ * Сверху — «Склад Ухтышки» и заказ (24.12.2026), под ним четыре цифры; ниже спрос в Google столбиками и «Что сделать
  * сейчас»; потом темы по вкладкам, поставщики и сервисы. Страниц закупа в
  * боковом меню нет — они кнопками под заголовком (в макете их нет, но без
  * них «Аккаунт Telegram» и «Модели ИИ» не открыть).
@@ -54,6 +59,31 @@ onMounted(() => {
  */
 const { data, pending, error, refresh }
   = useAsyncData('admin-purchasing', () => adminFetch<PurchasingStatus>('/api/admin/purchasing'), { server: false })
+
+/*
+ * «Склад Ухтышки» (24.12.2026): сцена с роботами, под ней заказ. Свой запрос:
+ * товары с фото и цены из постов нужны только ему.
+ */
+const { data: warehouse, error: warehouseError, refresh: refreshWarehouse }
+  = useAsyncData('admin-warehouse', () => adminFetch<WarehouseData>('/api/admin/purchasing/warehouse'), { server: false })
+const refreshAll = () => Promise.all([refresh(), refreshWarehouse()])
+const selected = ref<string | null>(null)
+const collecting = ref(false)
+const { drafts } = storeToRefs(useAdminRestockStore())
+const ordering = computed(() => {
+  if (!collecting.value || !warehouse.value)
+    return null
+  const orders = warehouseOrders(warehouse.value, drafts.value, new Date())
+  // Всё отправлено — собирать нечего, склад в обычном виде
+  return orders.length ? { units: Object.fromEntries(orders.flatMap(o => o.rows.map(r => [r.item.id, r.quantity]))), orders: orders.length } : null
+})
+/** Нажали ящик на стеллаже — показать его строку в списке */
+async function selectGood(id: string) {
+  collecting.value = false
+  selected.value = id
+  await nextTick()
+  document.querySelector(`[data-good="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+}
 
 const PAGE_ICON: Record<(typeof PURCHASING_PAGES)[number]['to'], Component> = {
   '/admin/suppliers': Truck,
@@ -241,7 +271,7 @@ const ringSegments = computed(() => {
       <span v-if="demand?.lastDoneAt" class="text-[13px] text-muted-foreground" data-testid="purchasing-updated">
         Обновлено {{ dayMonth(demand.lastDoneAt) }}
       </span>
-      <Button :disabled="pending" @click="refresh()">
+      <Button :disabled="pending" @click="refreshAll()">
         <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': pending }" />
         Обновить
       </Button>
@@ -270,6 +300,63 @@ const ringSegments = computed(() => {
         <Skeleton class="h-96 w-full rounded-[20px]" />
       </div>
       <div v-else-if="data" class="space-y-4 transition-opacity" :class="{ 'opacity-60': pending }">
+        <!-- Склад: сцена, что заказать, чего нет, что едет (24.12.2026) -->
+        <AdminWarehouse
+          v-if="buyView"
+          :view="buyView"
+          :running="buyRunning"
+          :facts="work.buy.facts.value"
+          :data="warehouse ?? null"
+          :selected="selected"
+          :ordering="ordering"
+          :fresh="data.offers?.fresh ?? null"
+          @select="selectGood"
+        />
+        <p v-if="warehouseError" class="text-sm text-destructive" data-testid="warehouse-error">
+          Остатки не загрузились: {{ (warehouseError.data as { message?: string } | undefined)?.message || warehouseError.message }}
+        </p>
+        <AdminWarehouseOrder v-if="warehouse" v-model:selected="selected" v-model:collecting="collecting" :data="warehouse" @ordered="refreshAll" />
+
+        <div class="grid gap-4" style="grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr))">
+          <section v-if="hasNumbers && lists[0]?.items.length" class="p-5" :class="CARD" data-testid="warehouse-missing">
+            <h2 class="text-lg font-bold">
+              Ищут, а у нас нет
+            </h2>
+            <p class="text-sm text-muted-foreground">
+              Поисков в Google за месяц
+            </p>
+            <ul class="mt-2.5">
+              <li v-for="t in lists[0].items.slice(0, 4)" :key="t.id" class="flex min-h-12 items-center gap-3.5 border-t text-[15px]">
+                <span class="min-w-0 flex-1">{{ t.name }}</span>
+                <b class="tabular-nums">{{ formatVolume(t.volume) }}</b>
+                <NuxtLink to="/admin/supplier-offers" class="text-sm font-semibold text-primary hover:underline" :aria-label="`Найти у поставщиков: ${t.name}`">
+                  Найти
+                </NuxtLink>
+              </li>
+            </ul>
+          </section>
+          <section v-if="warehouse?.coming" class="p-5" :class="CARD" data-testid="warehouse-coming">
+            <h2 class="text-lg font-bold">
+              Уже едет
+            </h2>
+            <p class="text-sm text-muted-foreground">
+              Заказано у поставщиков
+            </p>
+            <ul v-if="warehouse.coming.length" class="mt-2.5">
+              <li v-for="o in warehouse.coming" :key="o.id" class="flex min-h-14 items-center gap-3.5 border-t text-[15px]" data-testid="warehouse-coming-line">
+                <span class="min-w-0 flex-1"><b>{{ warehouse.suppliers.find(s => s.id === o.supplierId)?.name ?? 'Поставщик' }}</b>
+                  <span class="block text-[13px] text-muted-foreground">{{ o.expectedAt ? `Ждём ${deliveryDay(o.expectedAt)}` : 'День не указан' }} · №{{ o.number }} · {{ o.units }} шт.</span></span>
+                <NuxtLink to="/admin/deliveries" class="text-sm font-semibold text-primary hover:underline" :aria-label="`Принять заказ №${o.number}`">
+                  Принять
+                </NuxtLink>
+              </li>
+            </ul>
+            <p v-else class="mt-2.5 border-t py-3.5 text-[15px]">
+              Сейчас ничего не едет
+            </p>
+          </section>
+        </div>
+
         <!-- Четыре цифры -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="tiles-kpi">
           <div v-for="t in tiles" :key="t.id" class="flex flex-col gap-3.5 p-5" :class="CARD" :data-testid="`tile-${t.id}`">
@@ -286,15 +373,6 @@ const ringSegments = computed(() => {
             <span class="text-[13px] text-muted-foreground" data-testid="tile-note">{{ t.note }}</span>
           </div>
         </div>
-
-        <AdminAkTeam
-          v-if="buyView"
-          :view="buyView"
-          :running="buyRunning"
-          title="Команда закупа"
-          about="Пока открыта админка, Главный будит Читателя и Оценщика — у кого есть работа. Описатель запоминает, что они узнали, и пишет только по вашей кнопке в форме товара"
-          data-testid="buy-team"
-        />
 
         <!--
           Две колонки на широком экране: слева график и темы, справа шаги, поставщики

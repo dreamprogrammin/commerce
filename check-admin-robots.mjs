@@ -560,7 +560,7 @@ async function main() {
       await sp1.goto(`${BASE}/admin/ai-knowledge`, { waitUntil: 'load' })
       check(await waitTrue(async () => await inLibrary(sp1) === FIVE_STILL, 30000) && await walkers(sp1) === 0, `…а в «Библиотеке» все пятеро: ${await inLibrary(sp1)}`)
       await sp1.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load' })
-      const crew = sp1.locator('[data-testid=buy-team] svg.ak-robot')
+      const crew = sp1.locator('[data-testid=buy-team] .wh-bot svg')
       await crew.first().waitFor({ timeout: 30000 })
       const vis = await crew.evaluateAll(els => els.map(e => getComputedStyle(e).visibility))
       check(vis.length === 4 && vis.every(v => v === 'visible') && await sp1.locator('[data-robot-home]').count() === 0, `…и в «Команде закупа» стоят все четверо, Главный — свой: ${vis.join(',')}`)

@@ -253,79 +253,31 @@ DELETE FROM public.ai_settings WHERE key LIKE '%\\_lease';`, { ch: ids.channel ?
 }
 
 /**
- * Провод Главного к тому, кого он будит: путь, где кончается и что перечёркивает. Перечёркивать
- * нельзя ничего — ни текст, ни облака, ни планшет (7.12.2026: на 1366 он шёл по подписи Главного и
- * по имени Проверяющего). Каждый отрезок пути — с подложкой 6 px — против строк текста сцены и
- * рамок облаков; роботы не в счёт — провод от ног одного к ногам другого. До 23.12.2026 — в
- * check-admin-ai-team.mjs: на «Прокачать ИИ» вместо этой сцены теперь библиотека.
+ * Кого Главный будит — видно на складе (24.12.2026): облако у него, подпись тёмная, коробки едут по
+ * ленте. Облако не закрывает ни подписи, ни таблички и не вылезает из сцены. До склада к
+ * разбуженному шёл провод.
  */
-async function wireOf(pg, id) {
-  return pg.evaluate((robot) => {
+async function sceneOf(pg) {
+  return pg.evaluate(() => {
     const team = document.querySelector('[data-testid=buy-team]')
-    const path = team.querySelector('[data-testid=ak-team-wire]')
-    if (!path)
-      return null
-    const box = path.ownerSVGElement.getBoundingClientRect()
-    const tokens = path.getAttribute('d').match(/[MHV]|-?\d+(?:\.\d+)?/g) ?? []
-    const segs = []
-    let x = 0
-    let y = 0
-    for (let i = 0; i < tokens.length;) {
-      const cmd = tokens[i++]
-      if (cmd === 'M') {
-        x = Number(tokens[i++])
-        y = Number(tokens[i++])
-      }
-      else if (cmd === 'H') {
-        const nx = Number(tokens[i++])
-        segs.push([x, y, nx, y])
-        x = nx
-      }
-      else if (cmd === 'V') {
-        const ny = Number(tokens[i++])
-        segs.push([x, y, x, ny])
-        y = ny
-      }
-    }
-    const pad = 3
-    const rects = segs.map(([x1, y1, x2, y2]) => ({ l: box.left + Math.min(x1, x2) - pad, r: box.left + Math.max(x1, x2) + pad, t: box.top + Math.min(y1, y2) - pad, b: box.top + Math.max(y1, y2) + pad }))
-    const hit = b => rects.some(r => r.l < b.right && r.r > b.left && r.t < b.bottom && r.b > b.top)
-    const out = []
-    const walker = document.createTreeWalker(team, NodeFilter.SHOW_TEXT)
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const text = n.textContent.replace(/\s+/g, ' ').trim()
-      if (!text || n.parentElement.closest('svg'))
-        continue
-      const range = document.createRange()
-      range.selectNodeContents(n)
-      if ([...range.getClientRects()].some(hit))
-        out.push(`«${text.slice(0, 40)}»`)
-    }
-    for (const el of team.querySelectorAll('[data-testid=ak-team-cloud], [data-testid=ak-team-plan]')) {
-      if (hit(el.getBoundingClientRect()))
-        out.push(el.dataset.testid)
-    }
-    const li = [...team.querySelectorAll('[data-testid=ak-team-robot]')]
-    const rect = e => e.getBoundingClientRect()
-    const bots = li.map(e => rect(e.querySelector('svg.ak-robot')))
-    const clouds = li.map(e => rect(e.querySelector('[data-testid=ak-team-cloud]')))
-    const main = rect(team.querySelector('[data-testid=ak-team-main]'))
-    const bot = bots[li.findIndex(e => e.dataset.robot === robot)]
+    const flat = e => e?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+    const cloud = team.querySelector('[data-testid=warehouse-bubble]')
+    const view = team.querySelector('.wh-view').getBoundingClientRect()
+    const c = cloud.getBoundingClientRect()
+    const hit = [...team.querySelectorAll('.wh-plate, .wh-wood, .wh-sign, .wh-name')].filter((e) => {
+      const r = e.getBoundingClientRect()
+      return r.left < c.right - 1 && r.right > c.left + 1 && r.top < c.bottom - 1 && r.bottom > c.top + 1
+    }).map(flat)
     return {
-      d: path.getAttribute('d'),
-      crosses: out,
-      sparks: team.querySelectorAll('[data-testid=ak-team-spark]').length,
-      // Конец провода относительно робота, в долях: 0 — левый край и макушка, 1 — правый край и ступни
-      end: [(box.left + x - bot.left) / bot.width, (box.top + y - bot.top) / bot.height].map(v => Math.round(v * 100) / 100),
-      row: Math.max(...bots.map(b => b.top)) - Math.min(...bots.map(b => b.top)) <= 1,
-      column: li.every((e, i) => i === 0 || rect(e).top >= rect(li[i - 1]).bottom),
-      side: bots.every((b, i) => b.right <= clouds[i].left + 1 && clouds[i].right <= innerWidth),
-      mainLeft: main.right <= rect(li[0]).left,
-      mainAbove: main.bottom <= rect(li[0]).top,
-      cloudMin: Math.round(Math.min(...clouds.map(c => c.width))),
-      overflow: document.documentElement.scrollWidth - innerWidth,
+      pill: flat(team.querySelector('[data-testid=warehouse-pill]')),
+      cloud: cloud.dataset.robot,
+      lit: [...team.querySelectorAll('.wh-name.wh-lit')].map(flat).join(),
+      parcels: team.querySelectorAll('.wh-parcel').length,
+      inside: c.left >= view.left - 1 && c.right <= view.right + 1 && c.top >= view.top - 1,
+      hit,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
-  }, id)
+  })
 }
 
 async function main() {
@@ -429,7 +381,7 @@ async function main() {
     await page.waitForSelector(TEAM, { timeout: 30000 })
     const robots = await page.locator(`${TEAM} [data-testid=ak-team-robot]`).evaluateAll(els => els.map(e => e.dataset.robot))
     check(robots.join() === 'reader,assessor,describer', `«Команда закупа»: ${robots.join(', ')}`)
-    check(sp(await page.locator(`${TEAM} h2`).textContent()) === 'Команда закупа', 'заголовок «Команда закупа»')
+    check(sp(await page.locator(`${TEAM} [data-testid=warehouse-sign]`).textContent()) === 'Склад Ухтышки', 'вывеска «Склад Ухтышки»')
     // Будит недолго, а waitForSelector смотрит раз в полсекунды: кого будит — пишет наблюдатель в самой странице
     await page.evaluate((sel) => {
       const main = document.querySelector(sel)
@@ -450,8 +402,8 @@ async function main() {
     for (const t0 = Date.now(); !(atHome.mode === 'home' && Math.abs(atHome.dx) <= 1 && Math.abs(atHome.dy) <= 1) && Date.now() - t0 < 20000; atHome = await mainHome())
       await new Promise(r => setTimeout(r, 250))
     check(atHome.mode === 'home' && Math.abs(atHome.dx) <= 1 && Math.abs(atHome.dy) <= 1, `Главный пришёл на своё место в «Команде закупа»: ${JSON.stringify(atHome)}`)
-    const hidden = await page.locator(`${TEAM} svg.ak-robot`).evaluateAll(els => els.map(e => `${e.closest('[data-robot-home]') ? 'дом' : 'свой'}:${getComputedStyle(e).visibility}`))
-    check(hidden.join() === 'дом:hidden,свой:visible,свой:visible,свой:visible', `в сцене спрятан только Главный, трое закупа стоят: ${hidden.join(', ')}`)
+    const hidden = await page.locator(`${TEAM} .wh-bot svg`).evaluateAll(els => els.map(e => `${e.closest('[data-robot-home]') ? 'дом' : 'свой'}:${getComputedStyle(e).visibility}`))
+    check(hidden.join() === 'свой:visible,свой:visible,свой:visible,дом:hidden', `в сцене спрятан только Главный, трое закупа стоят: ${hidden.join(', ')}`)
 
     await page.waitForFunction(sel => [...document.querySelectorAll(`${sel} [data-testid=ak-team-step]`)].every(s => s.dataset.status !== 'run' && s.dataset.status !== 'wait'), TEAM, { timeout: 90000 })
       .catch(() => {})
@@ -503,12 +455,19 @@ async function main() {
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector(TEAM, { timeout: 30000 })
     check(psql(`SELECT written_texts ? '0' FROM public.supplier_offers WHERE id = :'id';`, { id: ids.hot }) === 't', 'текст лежит у новинки (written_texts)')
-    await page.waitForFunction(sel => document.querySelector(`${sel} [data-testid=ak-team-robot][data-robot=describer] [data-testid=ak-team-link]`), TEAM, { timeout: 15000 }).catch(() => {})
+    const tray = page.locator(`${TEAM} [data-testid=warehouse-tray]`)
+    await page.waitForSelector(`${TEAM} a[data-testid=warehouse-tray]`, { timeout: 15000 }).catch(() => {})
+    check(sp(await tray.textContent()) === 'Ждёт вас1' && await tray.getAttribute('href') === '/admin/ai-drafts#buy-texts', `лоток «Ждёт вас» ведёт в «На одобрение»: ${sp(await tray.textContent())}`)
+    // Облако одно: чьё — выбирают нажатием на имя
+    const linkOf = async (name) => {
+      await page.locator(`${TEAM} [data-testid=warehouse-name]`, { hasText: name }).click()
+      return page.locator(`${TEAM} [data-testid=warehouse-bubble] [data-testid=ak-team-link]`).getAttribute('href', { timeout: 5000 }).catch(() => null)
+    }
     check(/Ждут вас: 1 текст/.test(sp(await describer.locator('[data-testid=ak-team-think]').textContent())), `облако Описателя: ${sp(await describer.locator('[data-testid=ak-team-think]').textContent())}`)
-    check(await describer.locator('[data-testid=ak-team-link]').getAttribute('href') === '/admin/ai-drafts#buy-texts', 'ссылка Описателя — в «На одобрение»')
+    check(await linkOf('Описатель') === '/admin/ai-drafts#buy-texts', 'ссылка Описателя — в «На одобрение»')
     const reader = page.locator(`${TEAM} [data-testid=ak-team-robot][data-robot=reader]`)
     const readerThink = sp(await reader.locator('[data-testid=ak-team-think]').textContent())
-    check(readerThink === '1 канал не собрался: Посты канала больше не видны без аккаунта — проверьте канал на странице «Поставщики»' && await reader.locator('[data-testid=ak-team-link]').getAttribute('href') === '/admin/suppliers', `облако Читателя — причина сбоя и ссылка на «Поставщиков»: ${readerThink}`)
+    check(readerThink === '1 канал не собрался: Посты канала больше не видны без аккаунта — проверьте канал на странице «Поставщики»' && await linkOf('Читатель') === '/admin/suppliers', `облако Читателя — причина сбоя и ссылка на «Поставщиков»: ${readerThink}`)
     const clouds = sp(await page.locator(TEAM).textContent())
     check(!clouds.includes('Пробный канал'), 'в облаках и плане нет названий каналов — поставщики только числами')
     const money = sp(await page.locator(`${TEAM} [data-testid=ak-team-money]`).textContent())
@@ -583,21 +542,12 @@ async function main() {
       await small.close()
     }
 
-    // 7б) провод к тому, кого Главный будит, — во всех четырёх раскладках. Видно его только на ходу, поэтому
-    // сводка и шаги подставные: шаг стоит, пока не измерим. Будим первого и среднего: к среднему провод
-    // идёт под ногами или мимо первого. Разом: у каждой ширины своё окно, на сервер ничего не уходит
+    // 7б) кого Главный будит — на всех ширинах. Видно только на ходу, поэтому сводка и шаги
+    // подставные: шаг стоит, пока не измерим. Разом: у каждой ширины своё окно, на сервер ничего не уходит
     const facts = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
-    const LAYOUTS = [
-      // все в ряд, на одной высоте: из-под ног Главного, по зазору, по «полу» — к ногам
-      { w: 1366, h: 900, re: /^M \d+ \d+ V \d+ H \d+ V \d+ H \d+ V \d+$/, stands: r => r.row && r.mainLeft, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && y > 0.8 && y <= 1 },
-      // столбиком справа от Главного: по зазору между колонками — в бок корпуса
-      { w: 1100, h: 900, re: /^M \d+ \d+ V \d+ H \d+ V \d+ H \d+$/, stands: r => r.column && r.side && r.mainLeft, at: ([x, y]) => x >= 0 && x <= 0.5 && y >= 0.3 && y <= 0.8 },
-      // Главный сверху: по левому краю и промежутку над тем, кого будят, — к макушке
-      { w: 800, h: 1024, re: /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/, stands: r => r.column && r.side && r.mainAbove && r.cloudMin >= 250, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && Math.abs(y) < 0.15 },
-      { w: 390, h: 844, re: /^M \d+ \d+ H 6 V \d+ H \d+ V \d+$/, stands: r => r.column && r.side && r.mainAbove, at: ([x, y]) => Math.abs(x - 0.5) < 0.05 && Math.abs(y) < 0.15 },
-    ]
+    const LAYOUTS = [{ w: 1366, h: 900 }, { w: 1100, h: 900 }, { w: 800, h: 1024 }, { w: 390, h: 844 }]
     const storageState = await ctx.storageState()
-    await Promise.all([...LAYOUTS, { ...LAYOUTS[0], still: true }].map(async ({ w, h, re, stands, at, still }) => {
+    await Promise.all([...LAYOUTS, { ...LAYOUTS[0], still: true }].map(async ({ w, h, still }) => {
       const name = still ? `${w}, «уменьшить движение»` : w
       const c = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: still ? 'reduce' : 'no-preference', storageState })
       const state = { ...facts, channels: { total: 1, due: 1, failing: 0, failNote: null, lastAt: null }, assess: { queries: 2, guess: 2 }, demand: null, serp: null, describe: { today: 0, words: 24, pending: 0 }, key: { read: true, write: true }, money: { spentUsd: 1, budgetUsd: 10, globalOut: false } }
@@ -621,21 +571,21 @@ async function main() {
       p.on('pageerror', e => errors.push(`${name}: ${e.message}`))
       try {
         await p.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
-        for (const [step, id, who] of [['collect', 'reader', 'Читателя'], ['assess', 'assessor', 'Оценщика']]) {
-          const woken = await p.waitForSelector(`${TEAM}:has([data-testid=ak-team-main][data-target=${id}]) [data-testid=ak-team-wire]`, { state: 'attached', timeout: 30000 }).then(() => true, () => false)
+        for (const [i, [step, id, who]] of [['collect', 'reader', 'Читатель'], ['assess', 'assessor', 'Оценщик']].entries()) {
+          await p.waitForSelector(`${TEAM} [data-testid=ak-team-main][data-target=${id}]`, { state: 'attached', timeout: 30000 }).catch(() => {})
           await p.waitForTimeout(400)
-          const wire = woken ? await wireOf(p, id) : null
-          check(!!wire && re.test(wire.d) && at(wire.end) && stands(wire) && wire.overflow <= 0, `${name}: провод к роботу — Главный будит ${who}: ${wire ? `${wire.d}, конец ${wire.end.join(' и ')}` : 'провода нет'}`)
-          check(wire?.crosses.length === 0 && wire.sparks === (still ? 0 : 1), `${name}: ничего не перечёркивает (${wire?.crosses.join(', ')}), искр ${wire?.sparks}`)
+          const scene = await sceneOf(p)
+          check(scene.cloud === id && scene.lit === who && scene.parcels === 3 && scene.pill === `Идёт обход · ${i + 1} из 4`, `${name}: работает ${who} — облако, подпись и лента: ${JSON.stringify(scene)}`)
+          check(scene.inside && !scene.hit.length && scene.overflow <= 0, `${name}: облако в сцене и ничего не закрывает: ${scene.hit.join(', ')}`)
           if (SHOTS && !still)
-            await p.locator(TEAM).screenshot({ path: `${SHOTS}/buy-wire-${id}-${w}.png` })
+            await p.locator(TEAM).screenshot({ path: `${SHOTS}/buy-scene-${id}-${w}.png` })
           if (still) {
             const anim = await p.evaluate(sel => [...document.querySelectorAll(`${sel} *`)].map(e => getComputedStyle(e).animationName).filter(a => a !== 'none'), TEAM)
             check(!anim.length, `${name}: в сцене ничего не бежит: ${anim.slice(0, 4).join(', ')}`)
           }
           steps[step].go()
         }
-        check(await p.waitForFunction(sel => !document.querySelector(`${sel} [data-testid=ak-team-wire]`), TEAM, { timeout: 15000 }).then(() => true, () => false), `${name}: обход кончился — провода нет`)
+        check(await p.waitForFunction(sel => !document.querySelector(`${sel} .wh-lit`), TEAM, { timeout: 15000 }).then(() => true, () => false), `${name}: обход кончился — ленту остановили, никого не будят`)
       }
       finally {
         steps.assess.go()
