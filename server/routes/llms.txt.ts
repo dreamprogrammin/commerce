@@ -2,7 +2,7 @@ import type { Database } from '@/types'
 import type { CategoryFactRow, NounForms } from '~/utils/categoryFacts'
 import { serverSupabaseClient } from '#supabase/server'
 import { COURIER_DELIVERY_COST, FREE_SHIPPING_THRESHOLD, REGIONAL_DELIVERY_COST_NOTE } from '~/constants'
-import { SHOP, SHOP_ADDRESS_FULL } from '~/constants/shop'
+import { SHOP, SHOP_PICKUP, SHOP_PLACE } from '~/constants/shop'
 import { categoryFactsFromRows, composeCategoryFactsParagraph, countPhrase, priceRangePhrase, sinceAge } from '~/utils/categoryFacts'
 import { formatPrice } from '~/utils/formatPrice'
 
@@ -165,7 +165,7 @@ export default defineEventHandler(async (event): Promise<string> => {
     '- Доставка: отправка из Алматы. По городу 1–3 рабочих дня, по остальным',
     '  городам Казахстана 3–7 рабочих дней. Курьер по Алматы',
     `  ${formatPrice(COURIER_DELIVERY_COST)} ₸, от ${formatPrice(FREE_SHIPPING_THRESHOLD)} ₸ — бесплатно; в другие города — Kazpost или CDEK, ${REGIONAL_DELIVERY_COST_NOTE}.`,
-    `- Самовывоз в Алматы: бесплатно, ${SHOP_ADDRESS_FULL}, ${SHOP.openingHoursHuman}.`,
+    `- Самовывоз в Алматы: бесплатно, ${SHOP_PICKUP}.`,
     '- Оплата: наличными при получении либо переводом или по QR через Kaspi; заказ в другой город — Kaspi до отправки.',
     '- Возврат и обмен: 14 календарных дней при сохранённых упаковке и',
     '  товарном виде; при заводском браке доставка за счёт магазина.',
@@ -175,7 +175,7 @@ export default defineEventHandler(async (event): Promise<string> => {
     '',
     '## Контакты',
     '',
-    `- Адрес (склад и самовывоз): ${SHOP_ADDRESS_FULL}, ${SHOP.openingHoursHuman}`,
+    `- Адрес: ${SHOP_PLACE}, ${SHOP.openingHoursHuman}`,
     '- Телефон и WhatsApp: +7 702 537 94 73',
     '- Telegram: https://t.me/uhtikz',
     '- Почта: info@uhti.kz',

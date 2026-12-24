@@ -22,7 +22,7 @@ import {
   BUCKET_NAME_PRODUCT_LINES,
   REGIONAL_DELIVERY_COST_NOTE,
 } from '@/constants'
-import { SHOP } from '@/constants/shop'
+import { SHOP_PICKUP } from '@/constants/shop'
 import { productShell } from '@/lib/shell'
 import { carouselContainerVariants } from '@/lib/variants'
 import { useCartStore } from '@/stores/publicStore/cartStore'
@@ -539,7 +539,7 @@ const questionsCountLabel = computed(() =>
  * а «сегодня» в опубликованных условиях нет. Данные — из constants/shop.ts,
  * как на «Условиях».
  */
-const PICKUP_LINE = `${SHOP.street}, ${SHOP.openingHoursHuman}`
+const PICKUP_LINE = SHOP_PICKUP
 const PICKUP_ROWS = [
   { icon: 'lucide:store', title: 'Самовывоз в Алматы — бесплатно', sub: PICKUP_LINE },
   { icon: 'lucide:truck', title: 'Курьером по Алматы', sub: '1–3 рабочих дня, при заказе до 14:00 — отправка в тот же день' },

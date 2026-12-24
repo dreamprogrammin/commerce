@@ -10,7 +10,7 @@ import {
   HOME_CHIPS_CATEGORY_LIMIT,
   HOME_STATIC_CHIPS,
 } from '@/constants/homePlaceholders'
-import { SHOP, SHOP_ALTERNATE_NAMES, SHOP_EXTRA_PHONE } from '@/constants/shop'
+import { SHOP, SHOP_ADDRESS_PUBLIC, SHOP_ALTERNATE_NAMES, SHOP_EXTRA_PHONE } from '@/constants/shop'
 import { homeShell } from '@/lib/shell'
 import { carouselContainerVariants, sectionSpacingVariants } from '@/lib/variants'
 import { useAuthStore } from '@/stores/auth'
@@ -611,11 +611,15 @@ useHead({
     {
       innerHTML: homeReserveInlineScript(),
     },
-    {
-      type: 'application/ld+json',
-      innerHTML: JSON.stringify(storeSchema),
-      tagPosition: 'bodyClose',
-    },
+    // Магазин с дверью и часами — только когда он открыт: пока адрес скрыт, на
+    // каждой странице и так есть узел интернет-магазина (app.vue)
+    ...(SHOP_ADDRESS_PUBLIC
+      ? [{
+          type: 'application/ld+json',
+          innerHTML: JSON.stringify(storeSchema),
+          tagPosition: 'bodyClose' as const,
+        }]
+      : []),
     {
       type: 'application/ld+json',
       innerHTML: JSON.stringify(collectionPageSchema),

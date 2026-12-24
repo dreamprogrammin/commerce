@@ -97,7 +97,7 @@ for (const path of PAGES) {
   check(missing.length === 0, `все ссылки подвала в разметке${missing.length ? ` — нет: ${missing.join(', ')}` : ''}`)
   const text = plain(footer)
   check(!/1[–-]2 дн/.test(text) && /по Алматы 1–3 дня, по Казахстану 3–7 дней/.test(text), 'срок доставки — 1–3 дня по Алматы, 3–7 по Казахстану')
-  check(/Амангельды, 100/.test(text) && /9:00 до 22:00/.test(text), 'адрес и часы магазина видны')
+  check(/г\. Алматы/.test(text) && /9:00 до 22:00/.test(text), 'адрес и часы магазина видны')
   check(/Конструкторы LEGO/.test(text) && /Радиоуправляемые машинки/.test(text), 'LEGO и машинки — в колонке каталога')
   const data = html.match(/<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1] ?? ''
   check(!/footer-categories|footer-popular-products/.test(data), 'запросов прежнего подвала в данных страницы нет')

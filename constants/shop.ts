@@ -78,3 +78,18 @@ export const SHOP_EXTRA_PHONE = {
 
 /** Полный адрес одной строкой: «г. Алматы, мкр. Шапагат, ул. Амангельды, 100». */
 export const SHOP_ADDRESS_FULL = `г. ${SHOP.city}, ${SHOP.street}`
+
+/**
+ * Показывать ли адрес на сайте. Владелец 24.12.2026: «убери пока адрес
+ * магазина, мы ещё не открылись официально». Откроются — поставить `true`:
+ * вернутся подвал, карточки, разделы, условия, разметка и тексты из базы
+ * (utils/shopAddress.ts). Покупатель, который УЖЕ оформил самовывоз, адрес
+ * видит в своём заказе и сейчас: иначе ему некуда ехать.
+ */
+export const SHOP_ADDRESS_PUBLIC: boolean = false
+
+/** Где магазин — для всех: полный адрес или только город. */
+export const SHOP_PLACE = SHOP_ADDRESS_PUBLIC ? SHOP_ADDRESS_FULL : `г. ${SHOP.city}`
+
+/** Где забрать заказ — для всех: адрес с часами или когда его узнают. */
+export const SHOP_PICKUP = SHOP_ADDRESS_PUBLIC ? `${SHOP.street}, ${SHOP.openingHoursHuman}` : 'адрес сообщим после оформления заказа'

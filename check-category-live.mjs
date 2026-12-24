@@ -162,7 +162,7 @@ for (const page of PAGES) {
   const priceAnswer = `${priceHead}. Сейчас в разделе ${plural(count, page.forms)}${cheapText}. Точная цена — в карточке ${page.card}, самовывоз в Алматы бесплатный.`
   check(priceQa?.[1] === priceAnswer, `ответ о цене: «${priceQa?.[1]}»`)
   check(whereQa?.[0] === page.whereQ, `второй вопрос — «${whereQa?.[0]}»`)
-  check(/Амангельды, 100/.test(whereQa?.[1] ?? '') && /с 9:00 до 22:00/.test(whereQa?.[1] ?? '') && /Курьер по Алматы — 1 000 ₸/.test(whereQa?.[1] ?? ''), `где купить — адрес, часы и курьер: «${whereQa?.[1]?.slice(0, 90)}…»`)
+  check(/Амангельды, 100.*с 9:00 до 22:00|адрес сообщим после оформления/.test(whereQa?.[1] ?? '') && /Курьер по Алматы — 1 000 ₸/.test(whereQa?.[1] ?? ''), `где купить — адрес, часы и курьер: «${whereQa?.[1]?.slice(0, 90)}…»`)
 
   // 4) FAQPage = видимые вопросы
   const ld = faqLd(html)

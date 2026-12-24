@@ -76,7 +76,7 @@ const { data: brand, pending: brandPending, error: brandError } = await useAsync
         return null
       throw error
     }
-    return data as Brand
+    return withoutShopAddress(data as Brand)
   },
 )
 failSsrOnDbError(brandError.value, 'бренд')

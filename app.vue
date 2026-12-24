@@ -8,7 +8,7 @@ import {
   SITE_OG_IMAGE_SIZE,
   SITE_OG_IMAGE_URL,
 } from '@/constants'
-import { SHOP, SHOP_ALTERNATE_NAMES } from '@/constants/shop'
+import { SHOP, SHOP_ADDRESS_PUBLIC, SHOP_ALTERNATE_NAMES } from '@/constants/shop'
 import { useProfileStore } from '@/stores/core/profileStore'
 import { useModalStore } from '@/stores/modal/useModalStore'
 import { useCartStore } from '@/stores/publicStore/cartStore'
@@ -256,10 +256,9 @@ useSchemaOrg([
       '@type': 'PostalAddress',
       'addressCountry': 'KZ',
       'addressLocality': 'Алматы',
-      'streetAddress': SHOP.street,
-      // Индекс назван владельцем 16 сентября 2026. Стоял 050058, OSM для этой
-      // улицы давал 050024 — оба оказались мимо.
-      'postalCode': '050061',
+      // Улица — когда адрес снова показываем (constants/shop.ts). Индекс назван
+      // владельцем 16 сентября 2026: 050058 и 050024 из OSM оказались мимо.
+      ...(SHOP_ADDRESS_PUBLIC ? { streetAddress: SHOP.street, postalCode: SHOP.postalCode } : {}),
     },
     'contactPoint': {
       '@type': 'ContactPoint',
