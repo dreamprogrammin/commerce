@@ -76,8 +76,8 @@ export interface WrittenOfferProduct extends WrittenProduct {
 
 /** Что Описатель знает о товаре до нажатия «Сгенерировать» (24.12.2026) */
 export interface WriterBrief {
-  /** Читатель: что прочитано в посте */
-  read: { name: string, article: string | null }
+  /** Читатель: что прочитано в посте; form — поста нет, взято вписанное в форму */
+  read: { name: string, article: string | null, form?: boolean }
   /** Оценщик: запросы покупателей и поисков в месяц — главный первым */
   demand: DemandPhrase[]
   /** Свежая выдача Google по виду товара; не смотрели 30 дней — null */
@@ -103,7 +103,7 @@ export function briefLines(b: WriterBrief): BriefLine[] {
   const known = [b.words ? count(b.words, 'слово покупателей', 'слова покупателей', 'слов покупателей') : '', b.site ? count(b.site, 'запрос, по которому нас видно в Google', 'запроса, по которым нас видно в Google', 'запросов, по которым нас видно в Google') : ''].filter(Boolean)
   const yours = [b.rules ? count(b.rules, 'правило', 'правила', 'правил') : '', b.gold ? count(b.gold, 'эталон', 'эталона', 'эталонов') : ''].filter(Boolean)
   return [
-    { who: 'reader', name: 'Читатель', text: `Из поста: «${b.read.name}»${b.read.article ? `, арт. ${b.read.article}` : ''}` },
+    { who: 'reader', name: 'Читатель', text: `${b.read.form ? 'Поста нет, беру из формы' : 'Из поста'}: «${b.read.name}»${b.read.article ? `, арт. ${b.read.article}` : ''}` },
     { who: 'assessor', name: 'Оценщик', text: `${demand}${b.serp ? `. В выдаче Google магазинов ${b.serp.shops} из ${b.serp.total}` : ''}` },
     { who: 'main', name: 'Библиотека', text: known.length ? known.join(' и ') : 'О таком товаре пока ничего не накоплено' },
     { who: 'you', name: 'Вы', text: yours.length ? yours.join(' и ') : 'Правил и эталонов пока нет' },

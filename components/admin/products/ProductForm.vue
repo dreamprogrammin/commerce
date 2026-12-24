@@ -44,6 +44,7 @@ import { explainSpecs, matchSpecsToOptions } from '@/utils/productSpecs'
 import { slugify } from '@/utils/slugify'
 import BrandForm from '../brands/BrandForm.vue'
 import ProductLineForm from '../product-lines/ProductLineForm.vue'
+import DescriberCard from './DescriberCard.vue'
 
 interface NewImageFile {
   id: string
@@ -77,6 +78,11 @@ const props = defineProps<{
   createLabel?: string | null
   /** Своя подсказка под закрытым остатком — у вариантов количество у каждого своё */
   stockNote?: string | null
+  /**
+   * Описатель в самой форме (24.12.2026). У поста поставщика и группы
+   * вариантов текст пишет страница: её карточка — в слоте #describer
+   */
+  describer?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -389,29 +395,42 @@ const aiApplied = reactive<Partial<Record<AiField, string>>>({})
 watch(
   () => props.aiFill,
   (fill) => {
-    if (!fill)
-      return
-    const saved = props.initialData as (Partial<Record<AiField, string | null>> & { id?: string }) | null | undefined
-    const filled: string[] = []
-    const put = (field: AiField, label: string, value: string | null, alsoUntouched?: string | null) => {
-      if (saved?.id && field === 'name')
-        return
-      const current = formData.value[field] ?? null
-      const untouched = !current?.trim() || current === alsoUntouched || current === aiApplied[field] || (!!saved?.id && current === (saved[field] ?? null))
-      if (!value || !untouched)
-        return
-      formData.value[field] = value
-      aiApplied[field] = value
-      filled.push(label)
-    }
-    put('name', 'название', fill.name, props.draft?.name)
-    put('description', 'описание', fill.description)
-    put('seo_description', 'SEO-описание', fill.seoDescription)
-    put('category_id', 'раздел', fill.categoryId)
-    put('brand_id', 'бренд', fill.brandId)
-    emit('aiFilled', filled)
+    if (fill)
+      emit('aiFilled', applyAiFill(fill))
   },
 )
+
+/** Подставить ответ в нетронутые поля; что подставлено — подписями */
+function applyAiFill(fill: AiProductFill): string[] {
+  const saved = props.initialData as (Partial<Record<AiField, string | null>> & { id?: string }) | null | undefined
+  const filled: string[] = []
+  const put = (field: AiField, label: string, value: string | null, alsoUntouched?: string | null) => {
+    if (saved?.id && field === 'name')
+      return
+    const current = formData.value[field] ?? null
+    const untouched = !current?.trim() || current === alsoUntouched || current === aiApplied[field] || (!!saved?.id && current === (saved[field] ?? null))
+    if (!value || !untouched)
+      return
+    formData.value[field] = value
+    aiApplied[field] = value
+    filled.push(label)
+  }
+  put('name', 'название', fill.name, props.draft?.name)
+  put('description', 'описание', fill.description)
+  put('seo_description', 'SEO-описание', fill.seoDescription)
+  put('category_id', 'раздел', fill.categoryId)
+  put('brand_id', 'бренд', fill.brandId)
+  return filled
+}
+
+/** Поле, вписанное человеком, — ответом ИИ, только по его кнопке «Подставить» */
+function takeAiText(field: 'name' | 'description' | 'seo_description', value: string) {
+  // Адрес заведённого товара от нового названия не меняется: по нему уже ходят покупатели и Google
+  if (field === 'name' && props.initialData?.id)
+    isSlugManuallyEdited.value = true
+  formData.value[field] = value
+  aiApplied[field] = value
+}
 
 // --- 5. ВЫЧИСЛЯЕМЫЕ ЗНАЧЕНИЯ ---
 
@@ -1308,6 +1327,17 @@ const seoKeywordsString = computed({
         «Организации»: плиток там видно две. Лента — первой в основной колонке, на телефоне — первой в форме.
       -->
       <slot name="variants" :preview="galleryItems[0]?.previewUrl ?? null" />
+      <slot name="describer">
+        <DescriberCard
+          v-if="props.describer"
+          :input="groupWriterInput"
+          :current="{ name: formData.name ?? '', description: formData.description ?? '', seo_description: formData.seo_description ?? '' }"
+          :saved="Boolean(props.initialData?.id)"
+          :fill="applyAiFill"
+          @take="takeAiText"
+          @create-brand="openBrandDialog"
+        />
+      </slot>
       <Card>
         <CardHeader class="flex flex-row items-center justify-between gap-3 space-y-0">
           <CardTitle>Основная информация</CardTitle>

@@ -1,4 +1,3 @@
-import type { FormProductInput } from '~~/server/utils/contentWriter'
 import { aiRequestUsd } from '~/utils/aiCost'
 import { BUY_GROUP_TASK } from '~/utils/buyTeam'
 
@@ -13,7 +12,6 @@ import { BUY_GROUP_TASK } from '~/utils/buyTeam'
  * вписано в форму, и главное фото товара.
  */
 const MAX_COLORS = 20
-const MAX_PHOTO_CHARS = 3_000_000
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 
 const str = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
@@ -30,17 +28,11 @@ export default defineEventHandler(async (event) => {
   const offer = body?.offer as { id?: unknown, item?: unknown } | undefined
   const offerId = typeof offer?.id === 'string' && uuid.test(offer.id) ? offer.id : null
   const item = typeof offer?.item === 'number' && Number.isInteger(offer.item) && offer.item >= 0 ? offer.item : null
-  const p = body?.product as Record<string, unknown> | undefined
-  const product: FormProductInput | null = p && str(p.name, 300)
-    ? { name: str(p.name, 300)!, brand: str(p.brand, 120), article: str(p.article, 80), age: str(p.age, 80), notes: str(p.notes, 6000) }
-    : null
+  const product = formProductInput(body?.product)
   if (!(offerId && item !== null) && !product)
     throw createError({ statusCode: 400, message: 'Впишите название товара — Описателю не по чему писать' })
 
-  const ph = body?.photo as { type?: unknown, data?: unknown } | undefined
-  const photo = typeof ph?.type === 'string' && isPhotoType(ph.type) && typeof ph.data === 'string' && ph.data.length <= MAX_PHOTO_CHARS && /^[\w+/]+=*$/.test(ph.data.slice(0, 200))
-    ? { mediaType: ph.type, data: ph.data }
-    : null
+  const photo = formProductPhoto(body?.photo)
 
   if (!await buyMoneyLeft(db))
     throw createError({ statusCode: 409, message: 'Бюджет закупа на этот месяц закончился — впишите текст сами или поднимите бюджет' })
