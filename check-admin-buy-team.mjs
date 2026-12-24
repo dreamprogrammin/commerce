@@ -8,7 +8,10 @@
  * Telegram (t.me/s, 127.0.0.1:3199) и модель Anthropic (127.0.0.1:8788) —
  * подставные. Канал, поставщик, новинки, наш товар и фразы спроса — пробные;
  * всё убирается в finally. Проверяется делом: собранные и прочитанные посты,
- * подобранные запросы, текст новинке с высоким спросом, журнал и расход.
+ * подобранные запросы, журнал и расход.
+ *
+ * С 24.12.2026 Описатель сам не пишет: обход текстов не делает, а в форме «На
+ * сайт» видно, что ему передали роботы, и текст появляется только по кнопке.
  *
  * «В эталоны» (16.12.2026): у текста Описателя рядом с «Одобрить — на сайт» и
  * «Не брать» — третья кнопка, «На сайт» с отметкой «В эталоны» (?gold=1).
@@ -347,15 +350,15 @@ async function main() {
 
   // 1) доступ
   const paths = ['facts', 'texts']
-  const posts_ = ['collect', 'assess', 'demand', 'serp', 'describe']
+  const posts_ = ['collect', 'assess', 'demand', 'serp']
   const denied = [...await Promise.all(paths.map(p => api(`/api/admin/buy-agent/${p}`, buyerToken))), ...await Promise.all(posts_.map(p => api(`/api/admin/buy-agent/${p}`, buyerToken, {})))]
   check(denied.every(r => r.status === 403), `покупателю — 403: ${denied.map(r => r.status).join(', ')}`)
   check((await api('/api/admin/buy-agent/facts', null)).status === 401, 'без входа — 401')
 
-  // 2) сводка до обхода: канал ждёт, кандидат Описателя один — ходовая новинка; средняя и наша — мимо
+  // 2) сводка до обхода: канал ждёт; Описатель сам ничего не ищет (24.12.2026)
   const f0 = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
   check(f0?.channels?.total === 1 && f0.channels.due === 1, `канал ждёт сбора: ${JSON.stringify(f0?.channels)}`)
-  check(f0?.describe?.candidates === 1 && f0.describe.today === 0 && f0.describe.perDay === 5 && f0.describe.pending === 0, `кандидат Описателя один (500 поисков), средний и наш — мимо: ${JSON.stringify(f0?.describe)}`)
+  check(f0?.describe?.today === 0 && f0.describe.pending === 0 && !('candidates' in f0.describe), `очереди на тексты у Описателя нет: ${JSON.stringify(f0?.describe)}`)
   check(f0?.key?.read === true && f0.key.write === true, `ключи моделей: ${JSON.stringify(f0?.key)}`)
   check(f0?.money?.spentUsd === 0 && f0.money.budgetUsd === 10, `бюджет закупа $10, потрачено 0: ${JSON.stringify(f0?.money)}`)
   check(f0?.demand?.key === false && f0.demand.today === false, `DataForSEO без ключа: ${JSON.stringify(f0?.demand)}`)
@@ -397,7 +400,7 @@ async function main() {
   check(late.status === 200 && late.json?.added === 0 && upTo === '2999', `сбор, кончившийся позже, не откатил прочитанное (2999): ${late.status} ${JSON.stringify(late.json)}, прочитано до ${upTo}`)
   psql(`UPDATE public.supplier_channels SET collected_up_to = 2003 WHERE id = :'ch';`, { ch: ids.channel })
 
-  // 4) браузер: обход с дашборда — Оценщик и Описатель делают работу, Читатель спит
+  // 4) браузер: обход с дашборда — Оценщик делает работу, Читатель спит, Описатель ждёт кнопки
   const browser = await chromium.launch()
   try {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 })
@@ -427,7 +430,7 @@ async function main() {
     const robots = await page.locator(`${TEAM} [data-testid=ak-team-robot]`).evaluateAll(els => els.map(e => e.dataset.robot))
     check(robots.join() === 'reader,assessor,describer', `«Команда закупа»: ${robots.join(', ')}`)
     check(sp(await page.locator(`${TEAM} h2`).textContent()) === 'Команда закупа', 'заголовок «Команда закупа»')
-    // Будит Описателя недолго, а waitForSelector смотрит раз в полсекунды: кого будит — пишет наблюдатель в самой странице
+    // Будит недолго, а waitForSelector смотрит раз в полсекунды: кого будит — пишет наблюдатель в самой странице
     await page.evaluate((sel) => {
       const main = document.querySelector(sel)
       const seen = window.__woke = [main.dataset.target]
@@ -453,7 +456,7 @@ async function main() {
     await page.waitForFunction(sel => [...document.querySelectorAll(`${sel} [data-testid=ak-team-step]`)].every(s => s.dataset.status !== 'run' && s.dataset.status !== 'wait'), TEAM, { timeout: 90000 })
       .catch(() => {})
     const woke = (await page.evaluate(() => window.__woke)).filter(Boolean)
-    check(woke.at(-1) === 'describer', `Главный будит Описателя: ${woke.join(' → ')}`)
+    check(woke.includes('assessor') && !woke.includes('describer'), `Главный будит Оценщика, а Описателя — нет: ${woke.join(' → ')}`)
     const plan = await page.locator(`${TEAM} [data-testid=ak-team-step]`).evaluateAll(els => els.map(e => `${e.dataset.step}:${e.dataset.status}:${e.querySelector('[data-testid=ak-team-step-note]')?.textContent?.trim() ?? ''}`))
     console.log('     план:', plan.join(' · '))
     check(plan[0] === 'collect:skip:1 канал не собрался — повтор через 6 ч', `Читатель пропущен — один канал свежий, другой сбоил: ${plan[0]}`)
@@ -461,13 +464,45 @@ async function main() {
     check(plan[2]?.startsWith('demand:skip:нет ключа DataForSEO'), `DataForSEO без ключа — пропуск: ${plan[2]}`)
     // С 13.12.2026 — выдача Google: фраз разбора с объёмом нет (DataForSEO без ключа) — смотреть нечего
     check(plan[3] === 'serp:skip:ходовых фраз без свежей выдачи нет', `выдача Google — пропуск, ходовых фраз нет: ${plan[3]}`)
-    check((plan[4] ?? '').startsWith('describe:done:готово: 1 текст'), `Описатель написал один текст: ${plan[4]}`)
-    check(ai.writes.length === 1 && ai.writes[0].article === 'PB-HOT-1' && ai.writes[0].demand, `текст — ходовой новинке, со спросом в задании: ${JSON.stringify(ai.writes)}`)
+    check(plan.length === 4, `шагов четыре — писать тексты обход не умеет: ${plan.length}`)
+    check(!ai.writes.length && psql(`SELECT count(*) FROM public.supplier_offers WHERE id = :'id' AND written_texts IS NOT NULL AND written_texts <> '{}'::jsonb;`, { id: ids.hot }) === '0', `ходовой новинке без спроса текст не написан: ${JSON.stringify(ai.writes)}`)
     check(ai.queries >= 1 && ai.guesses >= 1, `запросы и разбор — моделью: ${ai.queries}, ${ai.guesses}`)
     const log = psql(`SELECT task || ':' || status || ':' || (cost_usd > 0) FROM public.ai_agent_log WHERE task LIKE 'buy%' ORDER BY id;`).split('\n')
-    check(log.join() === 'buy_collect:done:true,buy_collect:failed:false,buy_assess:done:true,buy_describe:done:true', `журнал закупа: ${log.join(', ')}`)
+    check(log.join() === 'buy_collect:done:true,buy_collect:failed:false,buy_assess:done:true', `журнал закупа: ${log.join(', ')}`)
+    const describer = page.locator(`${TEAM} [data-testid=ak-team-robot][data-robot=describer]`)
+    const cloudOf = async pg => sp(await pg.locator(`${TEAM} [data-testid=ak-team-robot][data-robot=describer]`).textContent())
+    check((await cloudOf(page)).includes('Напишу, когда нажмёте «Сгенерировать» в форме товара'), `облако Описателя — ждёт кнопки: ${await cloudOf(page)}`)
+
+    // 4б) форма «На сайт»: Описатель на месте, видно, что ему передали; пишет только по кнопке
+    const formPage = await ctx.newPage()
+    await formPage.goto(`${BASE}/admin/products/new?offer=${ids.hot}&item=0`, { waitUntil: 'load', timeout: 120000 })
+    await formPage.waitForSelector('[data-testid=describer-brief-line]', { timeout: 30000 })
+    const lines = (await formPage.locator('[data-testid=describer-brief-line]').evaluateAll(els => els.map(e => `${e.dataset.who}: ${e.lastElementChild.lastElementChild.textContent}`))).map(sp)
+    check(lines.length === 4 && lines[0].startsWith('reader: Из поста: «') && lines[0].includes('PB-HOT-1') && lines[1].includes(`«${HOT}» ищут 500 раз в месяц`), `в форме — что передали роботы: ${lines.join(' · ')}`)
+    check(await formPage.locator('[data-testid=ai-writer-robot]').getAttribute('data-mood') === 'calm' && !ai.writes.length, 'форма открыта — Описатель ждёт, модель не звали')
+    if (SHOTS)
+      await formPage.locator('[data-testid=ai-writer]').screenshot({ path: `${SHOTS}/describer-form-1366.png` })
+    await formPage.setViewportSize({ width: 390, height: 844 })
+    const formOver = await formPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    check(formOver <= 0, `390 px: форма вбок не прокручивается (${formOver})`)
+    if (SHOTS)
+      await formPage.locator('[data-testid=ai-writer]').screenshot({ path: `${SHOTS}/describer-form-390.png` })
+    await formPage.setViewportSize({ width: 1366, height: 900 })
+    await formPage.locator('[data-testid=ai-writer-start]').click()
+    await formPage.waitForSelector('[data-testid=ai-writer-filled]', { timeout: 30000 })
+    check(ai.writes.length === 1 && ai.writes[0].article === 'PB-HOT-1' && ai.writes[0].demand, `по кнопке — один текст, со спросом в задании: ${JSON.stringify(ai.writes)}`)
+    if (SHOTS)
+      await formPage.locator('[data-testid=ai-writer]').screenshot({ path: `${SHOTS}/describer-done-1366.png` })
+    await formPage.close()
+    const formLog = psql(`SELECT status || '|' || (cost_usd = 0) FROM public.ai_agent_log WHERE task = 'buy_form';`)
+    check(formLog === 'done|true', `в журнале — текст по кнопке, бюджет закупа не тронут: ${formLog}`)
+    const f3 = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
+    check(f3?.describe?.today === 1 && f3.describe.pending === 0, `сводка: написан 1, на одобрение ничего не легло: ${JSON.stringify(f3?.describe)}`)
+    // Прежний текст, написанный самим до 24.12.2026, — остаётся в «На одобрение»
+    psql(`INSERT INTO public.ai_agent_log (task, status, summary, details) VALUES ('buy_describe', 'done', 'пробный прежний текст', jsonb_build_object('offer_id', :'id', 'item', 0, 'phrase', :'ph', 'volume', 500));`, { id: ids.hot, ph: HOT })
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector(TEAM, { timeout: 30000 })
     check(psql(`SELECT written_texts ? '0' FROM public.supplier_offers WHERE id = :'id';`, { id: ids.hot }) === 't', 'текст лежит у новинки (written_texts)')
-    const describer = await page.locator(`${TEAM} [data-testid=ak-team-robot][data-robot=describer]`)
     await page.waitForFunction(sel => document.querySelector(`${sel} [data-testid=ak-team-robot][data-robot=describer] [data-testid=ak-team-link]`), TEAM, { timeout: 15000 }).catch(() => {})
     check(/Ждут вас: 1 текст/.test(sp(await describer.locator('[data-testid=ak-team-think]').textContent())), `облако Описателя: ${sp(await describer.locator('[data-testid=ak-team-think]').textContent())}`)
     check(await describer.locator('[data-testid=ak-team-link]').getAttribute('href') === '/admin/ai-drafts#buy-texts', 'ссылка Описателя — в «На одобрение»')
@@ -549,7 +584,7 @@ async function main() {
     }
 
     // 7б) провод к тому, кого Главный будит, — во всех четырёх раскладках. Видно его только на ходу, поэтому
-    // сводка и шаги подставные: шаг стоит, пока не измерим. Будим крайнего и среднего: к среднему провод
+    // сводка и шаги подставные: шаг стоит, пока не измерим. Будим первого и среднего: к среднему провод
     // идёт под ногами или мимо первого. Разом: у каждой ширины своё окно, на сервер ничего не уходит
     const facts = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
     const LAYOUTS = [
@@ -565,8 +600,8 @@ async function main() {
     await Promise.all([...LAYOUTS, { ...LAYOUTS[0], still: true }].map(async ({ w, h, re, stands, at, still }) => {
       const name = still ? `${w}, «уменьшить движение»` : w
       const c = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: still ? 'reduce' : 'no-preference', storageState })
-      const state = { ...facts, channels: { total: 1, due: 0, failing: 0, failNote: null, lastAt: new Date().toISOString() }, assess: { queries: 2, guess: 2 }, demand: null, serp: null, describe: { candidates: 1, today: 0, perDay: 5, failing: false, pending: 0 }, key: { read: true, write: true }, money: { spentUsd: 1, budgetUsd: 10, globalOut: false } }
-      const steps = Object.fromEntries(['assess', 'describe'].map((k) => {
+      const state = { ...facts, channels: { total: 1, due: 1, failing: 0, failNote: null, lastAt: null }, assess: { queries: 2, guess: 2 }, demand: null, serp: null, describe: { today: 0, words: 24, pending: 0 }, key: { read: true, write: true }, money: { spentUsd: 1, budgetUsd: 10, globalOut: false } }
+      const steps = Object.fromEntries(['collect', 'assess'].map((k) => {
         let go
         return [k, { wait: new Promise(r => (go = r)), go }]
       }))
@@ -577,16 +612,16 @@ async function main() {
         state.assess = { queries: 0, guess: 0 }
         await r.fulfill({ json: { queries: 2, guess: 2, more: false } })
       })
-      await c.route('**/api/admin/buy-agent/describe', async (r) => {
-        await steps.describe.wait
-        state.describe = { ...state.describe, candidates: 0 }
-        await r.fulfill({ json: { off: 'empty' } })
+      await c.route('**/api/admin/buy-agent/collect', async (r) => {
+        await steps.collect.wait
+        state.channels = { ...state.channels, due: 0 }
+        await r.fulfill({ json: { added: 0, read: 0, failed: 0, more: false } })
       })
       const p = await c.newPage()
       p.on('pageerror', e => errors.push(`${name}: ${e.message}`))
       try {
         await p.goto(`${BASE}/admin/purchasing`, { waitUntil: 'load', timeout: 120000 })
-        for (const [step, id, who] of [['assess', 'assessor', 'Оценщика'], ['describe', 'describer', 'Описателя']]) {
+        for (const [step, id, who] of [['collect', 'reader', 'Читателя'], ['assess', 'assessor', 'Оценщика']]) {
           const woken = await p.waitForSelector(`${TEAM}:has([data-testid=ak-team-main][data-target=${id}]) [data-testid=ak-team-wire]`, { state: 'attached', timeout: 30000 }).then(() => true, () => false)
           await p.waitForTimeout(400)
           const wire = woken ? await wireOf(p, id) : null
@@ -604,7 +639,7 @@ async function main() {
       }
       finally {
         steps.assess.go()
-        steps.describe.go()
+        steps.collect.go()
         await c.close()
       }
     }))
@@ -622,9 +657,9 @@ async function main() {
   const f1 = (await api('/api/admin/buy-agent/facts', adminToken)).json?.state
   check(f1?.demand?.today === true && f1.demand.unchecked > 0, `сводка: сегодня проверяли, фраз ждут ${f1?.demand?.unchecked}`)
 
-  // 9) бюджет закупа кончился — Описатель и Читатель модель не зовут
+  // 9) бюджет закупа кончился — Читатель и Оценщик модель не зовут
   psql(`INSERT INTO public.ai_agent_log (task, status, summary, cost_usd) VALUES ('buy_describe', 'skipped', 'пробный расход', 10);`)
-  const broke = await Promise.all(['describe', 'collect', 'assess'].map(p => api(`/api/admin/buy-agent/${p}`, adminToken, {})))
+  const broke = await Promise.all(['collect', 'assess'].map(p => api(`/api/admin/buy-agent/${p}`, adminToken, {})))
   check(broke.every(r => r.json?.off === 'money'), `бюджет закупа кончился: ${broke.map(r => JSON.stringify(r.json)).join(', ')}`)
   const knowledge2 = (await api('/api/admin/ai-agent/drafts?quiet=1', adminToken)).json?.state
   check(knowledge2?.spentUsd === 0, `а у «Прокачать ИИ» расход по-прежнему 0: ${knowledge2?.spentUsd}`)

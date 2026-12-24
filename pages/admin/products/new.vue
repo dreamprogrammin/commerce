@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { StripImage } from '@/components/admin/products/ProductVariantsStrip.vue'
 import type { AttributeValuePayload, Database, ProductInsert } from '@/types'
-import type { AiProductFill, SavedOfferProduct, WrittenOfferProduct } from '@/utils/aiWriter'
+import type { AiProductFill, SavedOfferProduct, WriterBrief, WrittenOfferProduct } from '@/utils/aiWriter'
 import type { VariantDraft } from '@/utils/productVariants'
 import type { OfferDraftSource } from '@/utils/supplierOfferList'
 import { useLocalStorage } from '@vueuse/core'
 import { LoaderCircle, Plus, RefreshCw, Sparkles, Star } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import DescriberBrief from '@/components/admin/products/DescriberBrief.vue'
 import ProductForm from '@/components/admin/products/ProductForm.vue'
 import ProductVariantsStrip from '@/components/admin/products/ProductVariantsStrip.vue'
 import { writeGroupText } from '@/composables/admin/useVariantGroupText'
@@ -141,6 +142,9 @@ onMounted(async () => {
     await nextTick()
     restoreTexts(saved)
   }
+  else if (draft.value?.name) {
+    loadBrief()
+  }
 })
 
 /*
@@ -179,6 +183,20 @@ const writerUsage = computed(() => {
 const writerBudgetLines = computed(() => writer.value?.state === 'done' && writer.value.result.usage && writer.value.result.budget
   ? aiBudgetLines(writer.value.result.model, writer.value.result.budget, writer.value.result.usage)
   : null)
+
+/** Что Описателю передали другие роботы — до нажатия (24.12.2026); не загрузилось — писать не мешает */
+const brief = ref<WriterBrief | null>(null)
+const briefFailed = ref(false)
+async function loadBrief() {
+  try {
+    brief.value = await adminFetch<WriterBrief>('/api/admin/content-writer/brief', { query: { id: offerId, item: offerItem } })
+  }
+  catch {
+    briefFailed.value = true
+  }
+}
+/** Лицо Описателя в карточке: ждёт, пишет, доволен; сбой — красная лампочка */
+const describerMood = computed(() => writer.value?.state === 'writing' ? 'work' : writer.value?.state === 'done' ? 'happy' : 'calm')
 
 async function writeTexts() {
   // Товар не прочитан — писать не из чего; карточка «Из поста» об этом уже говорит
@@ -713,17 +731,28 @@ async function createVariants(payload: CreatePayload) {
       </Card>
 
       <Card v-if="writer || (offer && draft?.name)" class="mb-8" data-testid="ai-writer">
-        <CardHeader>
-          <CardTitle class="flex items-center gap-2">
-            <Sparkles class="w-5 h-5" />
-            Тексты от ИИ
+        <CardHeader class="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4">
+          <div class="row-span-2 w-[72px] sm:w-[88px]">
+            <AdminCouncilRobot
+              role="describer"
+              :mood="describerMood"
+              :move="writer?.state === 'writing' ? 'rock' : null"
+              :failed="writer?.state === 'error'"
+              detail="mini"
+              blink
+              data-testid="ai-writer-robot"
+              :data-mood="describerMood"
+            />
+          </div>
+          <CardTitle class="self-end">
+            Описатель
           </CardTitle>
-          <CardDescription>
+          <CardDescription class="self-start">
             <template v-if="!writer">
-              ИИ напишет название, описание и SEO-описание, подберёт раздел и бренд — обычно 10–30 секунд. Токены тратятся, только когда нажмёте «Сгенерировать»; ответ сохранится, и после перезагрузки страницы писать заново не придётся.
+              Напишу название, описание и SEO-описание, подберу раздел и бренд — обычно 10–30 секунд. Токены тратятся, только когда нажмёте «Сгенерировать»; ответ сохранится, и после перезагрузки страницы писать заново не придётся.
             </template>
             <template v-else-if="writer.state === 'writing'">
-              ИИ пишет название и описание, подбирает раздел и бренд — обычно 10–30 секунд.
+              Пишу название и описание, подбираю раздел и бренд — обычно 10–30 секунд.
             </template>
             <template v-else-if="writer.state === 'done'">
               {{ modelLabel(writer.result.model) }}{{ writer.result.photo ? ', по фото и подписи поста' : ', по подписи поста' }}. Проверьте тексты перед сохранением.
@@ -734,6 +763,7 @@ async function createVariants(payload: CreatePayload) {
           </CardDescription>
         </CardHeader>
         <CardContent class="space-y-3 text-sm">
+          <DescriberBrief v-if="writer?.state !== 'done' && (brief || !writer)" :brief="brief" :failed="briefFailed" />
           <Button
             v-if="!writer"
             type="button"

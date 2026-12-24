@@ -7,7 +7,6 @@ interface CollectRun { off?: string, added?: number, read?: number, failed?: num
 interface AssessRun { off?: string, queries?: number, guess?: number, more?: boolean, error?: string | null }
 interface DemandRun { off?: string, phrases?: number, collected?: number, pending?: number, error?: string }
 interface SerpRun { off?: string, phrase?: string, total?: number, shops?: number, more?: boolean, error?: string }
-interface DescribeRun { off?: string, name?: string, more?: boolean, error?: string }
 
 const errorText = (e: any) => e?.data?.message || e?.statusMessage || e?.message || 'не ответил'
 const n = (v: number) => v.toLocaleString('ru-RU')
@@ -15,12 +14,12 @@ const n = (v: number) => v.toLocaleString('ru-RU')
 const ROUNDS = 10
 
 /**
- * Обход «Умного закупа» (11.12.2026): Главный будит Читателя, Оценщика и
- * Описателя по очереди — у кого есть работа (utils/buyTeam.ts). Живёт в
+ * Обход «Умного закупа» (11.12.2026): Главный будит Читателя и Оценщика
+ * по очереди — у кого есть работа (utils/buyTeam.ts). Живёт в
  * макете админки вместе с обходом «Прокачать ИИ» (useAgentWork): одна
  * очередь — сначала знания, потом закуп. Лимиты держит сервер: бюджет
  * закупа $10 в месяц, DataForSEO — объёмы раз в день и выдача Google до 10
- * фраз в день, тексты — до 5 в день.
+ * фраз в день. Описатель в обходе не участвует: пишет по кнопке в форме.
  *
  * Сводка (/api/admin/buy-agent/facts) читается в начале обхода и после
  * каждого шага: следующему шагу нужно видеть, что сделал прошлый (собрал —
@@ -128,29 +127,6 @@ export function useBuyTeam() {
         return seen
           ? { ok: true, note: `посмотрел ${n(seen)} ${plural(seen, 'фразу', 'фразы', 'фраз')} — выдача на карточках товаров` }
           : { ok: true, skip: true, note: 'смотреть нечего' }
-      }
-      case 'describe': {
-        const names: string[] = []
-        for (let i = 0; i < ROUNDS; i++) {
-          if (away)
-            break
-          const r = await adminFetch<DescribeRun>('/api/admin/buy-agent/describe', { method: 'POST' })
-          if (r.error)
-            return { ok: false, note: names.length ? `написано ${names.length}, потом сбой: ${r.error}` : r.error }
-          if (r.off === 'busy' && !names.length)
-            return { ok: true, skip: true, note: 'пишет другая вкладка' }
-          if (r.off === 'money' && !names.length)
-            return { ok: true, skip: true, note: buyMoneyWhy(facts.value?.money) }
-          if (r.off || !r.name)
-            break
-          names.push(r.name)
-          set('describe', 'run', `написал «${r.name}»`)
-          if (!r.more)
-            break
-        }
-        return names.length
-          ? { ok: true, note: `готово: ${names.length} ${plural(names.length, 'текст', 'текста', 'текстов')} — ждут вас в «На одобрение»` }
-          : { ok: true, skip: true, note: 'писать некому' }
       }
     }
   }
