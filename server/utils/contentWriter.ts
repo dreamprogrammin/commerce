@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { WriterEyes } from './writerEyes'
 import type { AkSiteTopic } from '~/utils/aiKnowledge'
-import type { SavedOfferProduct, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
+import type { SavedOfferProduct, WriterBrief, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
 import type { SerpCheck } from '~/utils/serpCheck'
 import type { OfferItem } from '~/utils/supplierOfferList'
 import type { WriterDemand } from '~/utils/writerDemand'
@@ -18,7 +18,8 @@ import { kindStems } from '~/utils/offerKind'
 import { serpWriterBlock } from '~/utils/serpCheck'
 import { demandBlock, demandPhrases, normPhrase, writerDemand, writerTopics } from '~/utils/writerDemand'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
-import { goldExamplesFor } from './aiGoldExamples'
+import { goldCounts, goldExamplesFor } from './aiGoldExamples'
+import { serpFreshCheck } from './serpCheck'
 
 /**
  * «Тексты для сайта» (23 ноября 2026). Владелец: «чтобы кнопка на сайт
@@ -348,11 +349,19 @@ interface WriterContext {
   eyes: WriterEyes
   /** База знаний «Как ищут покупатели» по виду — блоком для модели; '' — нечего отдать */
   words: string
+  /** Сколько слов о таком товаре накоплено */
+  known: number
   allowed: Set<string>
   site: AkSiteTopic[]
   /** Выдача Google по запросу вида (13.12.2026); не смотрели 30 дней — null */
   serp: SerpCheck | null
   rules: string[]
+}
+
+/** Глаза без траты: только уже сохранённая выдача — форма показывает её до нажатия */
+async function savedEyes(db: SupabaseClient, kind: string | null): Promise<WriterEyes> {
+  const serp = kind ? await serpFreshCheck(db, kind) : null
+  return { status: serp ? 'fresh' : 'none', serp }
 }
 
 /**
@@ -362,8 +371,11 @@ interface WriterContext {
  * 13.12.2026 — и ВЫДАЧА GOOGLE по запросу вида: что Google показывает
  * покупателю. Её смотрит Оценщик или владелец кнопкой; здесь — только
  * сохранённая, Описатель за выдачу не платит и не ждёт её.
+ *
+ * peek (24.12.2026) — только посмотреть, что уйдёт в текст: выдачу не
+ * покупает и в базу знаний не пишет.
  */
-async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterContext> {
+async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>, peek = false): Promise<WriterContext> {
   const knowledge = await aiKnowledgeForWriter(db)
   const { demand, topics, foreign, kind, allowed = new Set<string>(), unmeasured = [] } = await demandOf(knowledge.stops)
   const skip = new Set(demandPhrases(demand).map(p => p.phrase))
@@ -374,14 +386,14 @@ async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<s
     kind && kindStems(kind).length
       ? aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
       : aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign),
-    writerEyes(db, kind),
+    peek ? savedEyes(db, kind) : writerEyes(db, kind),
     buyerWordsOf(db, kind),
   ])
   // Запросы сайта — тем же фильтром, что запросы темы (14.12.2026): «кибер собака» и «гидроэлектрический
   // робот» уходили роботу, который управляется жестами, а «сколько стоит» — любому товару
   const site = siteFitsProduct(siteAll, allowed, topics)
   // База знаний копит, что Описатель узнал: запросы с числами, показы Search Console, синонимы без чисел
-  if (kind) {
+  if (kind && !peek) {
     const k = buyerPhrase(kind)
     await saveBuyerWords(db, [
       ...demandPhrases(demand).map(p => ({ kind: k, phrase: p.phrase, source: 'volume' as const, volume: p.volume, domain: null })),
@@ -392,7 +404,7 @@ async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<s
   // Что уже отдано другими блоками — в блок базы знаний не повторяется
   const given = new Set([...skip, ...akSentPhrases(site).map(p => buyerPhrase(p.phrase)), ...(eyes.serp?.related ?? []).map(buyerPhrase), ...(eyes.serp?.questions ?? []).map(buyerPhrase), ...(eyes.serp?.results ?? []).map(r => buyerPhrase(r.title))])
   const words = buyerWordsBlock(kind ? buyerPhrase(kind) : null, known, given, allowed)
-  return { demand, kind, eyes, words, allowed, site, serp: eyes.serp, rules: knowledge.rules }
+  return { demand, kind, eyes, words, known: known.length, allowed, site, serp: eyes.serp, rules: knowledge.rules }
 }
 
 // ---------- ответ модели ----------
@@ -611,6 +623,31 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
     result.colors = [...colors]
   result.savedAt = await saveWrittenText(db, offerId, itemIndex, offer.written, result)
   return result
+}
+
+/**
+ * Что Описатель уже знает о товаре — для карточки в форме до нажатия
+ * (24.12.2026). Собирает тот же код, что и текст; только свежую выдачу
+ * Google он докупает уже по кнопке. Модель не зовёт, ничего не пишет.
+ */
+export async function writerBrief(db: SupabaseClient, offerId: string, itemIndex: number): Promise<WriterBrief> {
+  const offer = await supplierOfferDraft(db, offerId)
+  const item = offer.items?.[itemIndex]
+  if (!item?.name)
+    throw createError({ statusCode: 409, message: 'ИИ ещё не прочитал этот товар' })
+  const [context, gold] = await Promise.all([
+    writerContext(db, stops => offerWriterDemand(db, offerId, itemIndex, offer, stops), true),
+    goldCounts(db),
+  ])
+  return {
+    read: { name: item.name, article: item.article ?? null },
+    demand: demandPhrases(context.demand),
+    serp: context.serp && { total: context.serp.total, shops: context.serp.shops },
+    words: context.known,
+    site: akSentPhrases(context.site).length,
+    rules: context.rules.length,
+    gold: gold?.product ?? 0,
+  }
 }
 
 /**

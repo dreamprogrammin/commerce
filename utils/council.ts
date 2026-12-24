@@ -1,3 +1,4 @@
+import { DESCRIBER_TASKS } from './buyTeam'
 import { plural } from './restockOrder'
 
 /**
@@ -233,7 +234,7 @@ export function councilReports(raw: CouncilRaw): CouncilReport[] {
 
   // Описатель
   const d = raw.describer
-  const describerFacts: CouncilFact[] = logFacts(raw.log, ['buy_describe'], 'Написал текстов')
+  const describerFacts: CouncilFact[] = logFacts(raw.log, [...DESCRIBER_TASKS], 'Написал текстов')
   if (d.products)
     describerFacts.push({ label: 'Новых товаров на сайте', value: n(d.products) })
   if (d.words)

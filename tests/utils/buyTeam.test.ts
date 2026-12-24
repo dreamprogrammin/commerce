@@ -1,12 +1,11 @@
 import type { BuyFacts } from '../../utils/buyTeam'
 import { describe, expect, it } from 'vitest'
-import { BUY_STEPS, buyFailures, buyMoneyOut, buySteps, buyView, buyWork, describeCandidates, isBuyTask, isSince } from '../../utils/buyTeam'
-import { markedQueries } from '../../utils/offerQueries'
+import { BUY_STEPS, buyFailures, buyMoneyOut, buySteps, buyView, buyWork, isBuyTask, isSince } from '../../utils/buyTeam'
 
 /**
  * Роботы «Умного закупа» (11.12.2026): Читатель, Оценщик, Описатель. Здесь —
- * решения обхода по живым цифрам и очередь Описателя: новинки с высоким
- * спросом (лучшая фраза от 100 поисков в месяц), от частых к редким.
+ * решения обхода по живым цифрам и облака. Описатель с 24.12.2026 сам не
+ * пишет — ждёт кнопки в форме товара.
  */
 
 function facts(over: Partial<BuyFacts> = {}): BuyFacts {
@@ -15,10 +14,10 @@ function facts(over: Partial<BuyFacts> = {}): BuyFacts {
     assess: { queries: 0, guess: 0 },
     demand: { key: true, unchecked: 0, pending: false, today: false, lastAt: null },
     serp: { key: true, due: 0, today: 0, perDay: 10, failing: false },
-    describe: { candidates: 0, today: 0, perDay: 5, failing: false, pending: 0 },
+    describe: { today: 0, words: 214, pending: 0 },
     key: { read: true, write: true },
     money: { spentUsd: 0, budgetUsd: 10, globalOut: false },
-    busy: { collecting: false, assessing: false, checking: false, describing: false },
+    busy: { collecting: false, assessing: false, checking: false },
     failed: { reader: 0, assessor: 0, describer: 0 },
     ...over,
   }
@@ -44,8 +43,8 @@ describe('задачи закупа в журнале агента', () => {
     expect(buyFailures(log)).toEqual({ reader: 1, assessor: 3, describer: 0 })
   })
 
-  it('порядок обхода: сбор → запросы → спрос → выдача Google → тексты', () => {
-    expect(BUY_STEPS.map(s => s.id)).toEqual(['collect', 'assess', 'demand', 'serp', 'describe'])
+  it('порядок обхода: сбор → запросы → спрос → выдача Google; текстов в обходе нет (24.12.2026)', () => {
+    expect(BUY_STEPS.map(s => s.id)).toEqual(['collect', 'assess', 'demand', 'serp'])
     expect(BUY_STEPS.find(s => s.id === 'serp')).toEqual({ id: 'serp', robot: 'assessor', title: 'Посмотреть выдачу Google' })
   })
 })
@@ -60,24 +59,24 @@ describe('есть ли работа у робота', () => {
     expect(buyWork(broken, 'collect')).toEqual({ has: false, why: '1 канал не собрался — повтор через 6 ч' })
     expect(buyView(broken, buySteps()).agents[0]).toMatchObject({ mood: 'wait', think: '1 канал не собрался: Посты канала больше не видны без аккаунта', next: 'Попробую снова через 6 ч после сбоя' })
     expect(buyWork(facts({ key: { read: false, write: true } }), 'collect').why).toBe('нет ключа модели чтения')
-    expect(buyWork(facts({ busy: { collecting: true, assessing: false, checking: false, describing: false } }), 'collect').why).toBe('собирает другая вкладка')
+    expect(buyWork(facts({ busy: { collecting: true, assessing: false, checking: false } }), 'collect').why).toBe('собирает другая вкладка')
   })
 
   it('бюджет закупа или общий бюджет кончился — модель не зовут', () => {
-    const out = facts({ money: { spentUsd: 10, budgetUsd: 10, globalOut: false }, assess: { queries: 5, guess: 0 }, describe: { candidates: 3, today: 0, perDay: 5, failing: false, pending: 0 } })
+    const out = facts({ money: { spentUsd: 10, budgetUsd: 10, globalOut: false }, assess: { queries: 5, guess: 0 } })
     expect(buyMoneyOut(out.money)).toBe(true)
-    for (const id of ['collect', 'assess', 'describe'] as const)
+    for (const id of ['collect', 'assess'] as const)
       expect(buyWork(out, id)).toEqual({ has: false, why: 'бюджет закупа на месяц кончился' })
     expect(buyMoneyOut({ spentUsd: 1, budgetUsd: 10, globalOut: true })).toBe(true)
   })
 
   it('чей бюджет кончился — своими словами: закупа — до первого числа, общий — пока не пополнят (23.12.2026)', () => {
-    const work = { channels: { ...facts().channels!, due: 2 }, assess: { queries: 5, guess: 0 }, describe: { candidates: 3, today: 0, perDay: 5, failing: false, pending: 0 } }
+    const work = { channels: { ...facts().channels!, due: 2 }, assess: { queries: 5, guess: 0 } }
     const own = facts({ ...work, money: { spentUsd: 10, budgetUsd: 10, globalOut: false } })
     const shared = facts({ ...work, money: { spentUsd: 1, budgetUsd: 10, globalOut: true } })
-    for (const id of ['collect', 'assess', 'describe'] as const)
+    for (const id of ['collect', 'assess'] as const)
       expect(buyWork(shared, id)).toEqual({ has: false, why: 'общий бюджет ИИ кончился' })
-    for (const r of buyView(own, buySteps()).agents)
+    for (const r of buyView(own, buySteps()).agents.filter(a => a.id !== 'describer'))
       expect(r).toMatchObject({ mood: 'sleep', think: 'Бюджет закупа на месяц кончился', next: 'Проснусь первого числа' })
     for (const r of buyView(shared, buySteps()).agents)
       expect(r).toMatchObject({ mood: 'sleep', think: 'Общий бюджет ИИ кончился', next: 'Проснусь, когда бюджет пополнится', link: { to: '/admin/services' } })
@@ -102,7 +101,7 @@ describe('есть ли работа у робота', () => {
     expect(buyWork(serp({ key: false }), 'serp').why).toBe('нет ключа DataForSEO')
     expect(buyWork(serp({ today: 10 }), 'serp').why).toBe('на сегодня всё: 10 из 10')
     expect(buyWork(serp({ failing: true }), 'serp').why).toBe('DataForSEO сегодня сбоил — завтра')
-    expect(buyWork(serp({}, { busy: { collecting: false, assessing: false, checking: true, describing: false } }), 'serp').why).toBe('смотрит другая вкладка')
+    expect(buyWork(serp({}, { busy: { collecting: false, assessing: false, checking: true } }), 'serp').why).toBe('смотрит другая вкладка')
     // Бюджет модели кончился — выдача всё равно смотрится: платится с баланса DataForSEO
     expect(buyWork(serp({}, { money: { spentUsd: 10, budgetUsd: 10, globalOut: true } }), 'serp').has).toBe(true)
   })
@@ -113,44 +112,22 @@ describe('есть ли работа у робота', () => {
     expect(buyView(ready, buySteps()).agents[1]).toMatchObject({ mood: 'ready', think: '3 ходовые фразы ждут выдачи Google', next: 'Посмотрю — до 10 фраз в день, $0,002 за фразу' })
     expect(buyView(ready, buySteps()).main.next).toBe('Сначала — Оценщик: 3 ходовые фразы ждут выдачи Google')
     const running = buySteps().map(s => s.id === 'serp' ? { ...s, status: 'run' as const, note: '«робот собака» — из 10 магазинов 7' } : s)
-    expect(buyView(ready, running).agents[1]).toMatchObject({ mood: 'weigh', label: 'смотрит Google', think: 'Смотрю выдачу Google: «робот собака» — из 10 магазинов 7', next: 'Потом — Описателю: тексты по живой выдаче' })
+    expect(buyView(ready, running).agents[1]).toMatchObject({ mood: 'weigh', label: 'смотрит Google', think: 'Смотрю выдачу Google: «робот собака» — из 10 магазинов 7', next: 'Описатель возьмёт её, когда попросите текст' })
     expect(buyView(ready, running).main.label).toBe('будит Оценщика')
     const done = facts({ ...quiet, serp: { key: true, due: 3, today: 10, perDay: 10, failing: false } })
     expect(buyView(done, buySteps()).agents[1]).toMatchObject({ mood: 'sleep', think: 'Выдачу Google сегодня смотрел: 10 из 10', next: 'Завтра — ещё до 10 фраз' })
   })
 
-  it('описатель — до дневного предела и не после сбоев дня', () => {
-    expect(buyWork(facts({ describe: { candidates: 2, today: 4, perDay: 5, failing: false, pending: 0 } }), 'describe').has).toBe(true)
-    expect(buyWork(facts({ describe: { candidates: 2, today: 5, perDay: 5, failing: false, pending: 0 } }), 'describe').why).toBe('на сегодня всё: 5 из 5')
-    expect(buyWork(facts({ describe: { candidates: 2, today: 0, perDay: 5, failing: true, pending: 0 } }), 'describe').has).toBe(false)
-    expect(buyWork(facts({ describe: { candidates: 2, today: 0, perDay: 5, failing: false, pending: 0 }, key: { read: true, write: false } }), 'describe').why).toBe('нет ключа Anthropic')
-    expect(buyWork(facts(), 'describe').has).toBe(false)
-  })
-})
-
-describe('очередь Описателя', () => {
-  const volumes = { 'кукла барби': 1300, 'кукла барби ветеринар': 40, 'машинка трансформер': 210, 'тесто для лепки': 90, 'набор доктора': null }
-
-  it('только высокий спрос (от 100), по убыванию; у поста — каждый товар отдельно', () => {
-    const rows = [
-      { id: 'a', search_queries: [markedQueries(['тесто для лепки']), markedQueries(['машинка трансформер'])] },
-      { id: 'b', search_queries: [markedQueries(['кукла барби ветеринар', 'кукла барби'])] },
-      { id: 'c', search_queries: [markedQueries(['набор доктора'])] },
-      { id: 'd', search_queries: null },
-    ]
-    expect(describeCandidates(rows, volumes)).toEqual([
-      { offerId: 'b', item: 0, phrase: 'кукла барби', volume: 1300 },
-      { offerId: 'a', item: 1, phrase: 'машинка трансформер', volume: 210 },
-    ])
-  })
-
-  it('уже написанные, наши и сбойные сегодня — мимо', () => {
-    const rows = [{ id: 'b', search_queries: [markedQueries(['кукла барби'])] }, { id: 'a', search_queries: [[], markedQueries(['машинка трансформер'])] }]
-    expect(describeCandidates(rows, volumes, new Set(['b:0'])).map(c => `${c.offerId}:${c.item}`)).toEqual(['a:1'])
-  })
-
-  it('фраза ещё не проверена DataForSEO — не кандидат', () => {
-    expect(describeCandidates([{ id: 'x', search_queries: [markedQueries(['новая фраза'])] }], volumes)).toEqual([])
+  it('описатель сам не пишет: ждёт кнопки в форме и держит, что узнали другие (24.12.2026)', () => {
+    const cloud = (over: Partial<BuyFacts> = {}) => buyView(facts(over), buySteps()).agents[2]
+    const next = 'Напишу, когда нажмёте «Сгенерировать» в форме товара'
+    expect(cloud()).toMatchObject({ id: 'describer', mood: 'ready', label: 'ждёт вас в форме', think: 'Запомнил от других роботов 214 слов покупателей', next })
+    expect(cloud({ describe: { today: 2, words: 214, pending: 0 } })).toMatchObject({ mood: 'ready', think: 'Сегодня по вашей кнопке написал 2 текста', next })
+    // Прежние тексты, написанные самим, — не пропали
+    expect(cloud({ describe: { today: 0, words: null, pending: 3 } })).toMatchObject({ mood: 'wait', think: 'Ждут вас: 3 текста из прежних', link: { to: '/admin/ai-drafts#buy-texts' } })
+    expect(cloud({ key: { read: true, write: false } })).toMatchObject({ mood: 'wait', label: 'ждёт ключ' })
+    // Кнопку «Сгенерировать» бюджет закупа не держит
+    expect(cloud({ money: { spentUsd: 10, budgetUsd: 10, globalOut: false } })).toMatchObject({ mood: 'ready' })
   })
 })
 

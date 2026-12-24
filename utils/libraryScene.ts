@@ -158,7 +158,7 @@ export const LIBRARY_ROBOTS: Record<LibraryRobotId, LibraryRobotInfo> = {
   checker: { name: 'Проверяющий', half: 52, job: 'Смотрит, поднялась ли страница', color: '#2BB1BA', shelves: ['approved', 'examples'] },
   writer: { name: 'Писатель', half: 36, job: 'Пишет черновики текстов', color: '#B04FA0', shelves: ['shopping', 'phrases', 'rules', 'gold', 'examples'] },
   assessor: { name: 'Оценщик', half: 36, job: 'Узнаёт, ищут ли новинки', color: '#86B428', shelves: ['words', 'demand'] },
-  describer: { name: 'Описатель', half: 41, job: 'Пишет тексты новинкам со спросом', color: '#B97F50', shelves: ['words', 'rules', 'gold'] },
+  describer: { name: 'Описатель', half: 41, job: 'Пишет тексты по вашей кнопке', color: '#B97F50', shelves: ['words', 'rules', 'gold'] },
 }
 /** Дома всегда; остальные роботы здесь гости */
 export const LIBRARY_RESIDENTS = ['main', 'cleaner', 'counter', 'checker', 'writer'] as const satisfies readonly LibraryRobotId[]

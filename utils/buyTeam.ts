@@ -1,6 +1,5 @@
 import type { TeamMain, TeamMood, TeamRobot, TeamStep, TeamView } from './aiAgentTeam'
 import { AI_BUDGET_OUT } from './aiAgentTeam'
-import { narrowLevel, offerNarrow, queryLists } from './offerQueries'
 import { plural } from './restockOrder'
 
 /*
@@ -20,37 +19,51 @@ import { plural } from './restockOrder'
  * месяц, $0,09 за 1 000 фраз, последний — 1.12. Товаров сайта без описания
  * нет (0 из 190 активных) — Описатель пишет тексты новинкам поставщиков с
  * высоким спросом: «Одобрить» открывает «На сайт» с готовым текстом.
+ *
+ * 24.12.2026 — Описатель сам больше не пишет. Владелец: «он может написать
+ * текст для товара, который я не хотел бы добавлять; давай сделаем так: он
+ * учится, принимает данные других агентов, а пишет только там, где я генерирую
+ * контент в форме». Шага «Написать тексты новинкам» в обходе нет; Описатель
+ * сидит в форме «На сайт» (components/admin/products/DescriberBrief.vue).
  */
 
 export type BuyAgentId = 'reader' | 'assessor' | 'describer'
-export type BuyStepId = 'collect' | 'assess' | 'demand' | 'serp' | 'describe'
+export type BuyStepId = 'collect' | 'assess' | 'demand' | 'serp'
 
 export const BUY_STEPS: readonly { id: BuyStepId, robot: BuyAgentId, title: string }[] = [
   { id: 'collect', robot: 'reader', title: 'Собрать и прочитать посты' },
   { id: 'assess', robot: 'assessor', title: 'Подобрать запросы новинкам' },
   { id: 'demand', robot: 'assessor', title: 'Узнать спрос в Google' },
   { id: 'serp', robot: 'assessor', title: 'Посмотреть выдачу Google' },
-  { id: 'describe', robot: 'describer', title: 'Написать тексты новинкам' },
 ]
 
 export const BUY_ROBOTS: Record<BuyAgentId, { name: string, whom: string, job: string }> = {
   reader: { name: 'Читатель', whom: 'Читателя', job: 'Собирает посты поставщиков и читает их' },
   assessor: { name: 'Оценщик', whom: 'Оценщика', job: 'Узнаёт, ищут ли новинки' },
-  describer: { name: 'Описатель', whom: 'Описателя', job: 'Пишет тексты новинкам со спросом' },
+  describer: { name: 'Описатель', whom: 'Описателя', job: 'Пишет тексты по вашей кнопке' },
 }
 
 /** Бюджет закупа на модель — свой, отдельно от «Прокачать ИИ» (владелец, 11.12.2026) */
 export const BUY_BUDGET_USD = 10
 
 /** Задачи закупа в журнале агента (ai_agent_log.task); расход — в своём бюджете */
-export const BUY_TASKS = { collect: 'buy_collect', assess: 'buy_assess', demand: 'buy_demand', serp: 'buy_serp', describe: 'buy_describe' } as const satisfies Record<BuyStepId, string>
+export const BUY_TASKS = { collect: 'buy_collect', assess: 'buy_assess', demand: 'buy_demand', serp: 'buy_serp' } as const satisfies Record<BuyStepId, string>
+/** Тексты, которые Описатель до 24.12.2026 писал сам: записи в журнале остались, новых нет */
+export const BUY_DESCRIBE_TASK = 'buy_describe'
 export const isBuyTask = (task: string) => task.startsWith('buy_')
 /**
  * Текст на группу вариантов из формы товара (14.12.2026): пишет Описатель по
- * кнопке владельца, платит бюджет закупа. В дневной лимит робота не входит —
- * это не новинка из очереди, а просьба владельца.
+ * кнопке владельца, платит бюджет закупа.
  */
 export const BUY_GROUP_TASK = 'buy_group'
+/**
+ * Текст по «Сгенерировать» в форме «На сайт» (24.12.2026). Платит, как и
+ * раньше, только общий бюджет ИИ, поэтому в журнале он без цены: иначе кнопки
+ * владельца съедали бы $10, на которые живут Читатель и Оценщик.
+ */
+export const BUY_FORM_TASK = 'buy_form'
+/** Всё, что написал Описатель, — для совета */
+export const DESCRIBER_TASKS: readonly string[] = [BUY_DESCRIBE_TASK, BUY_GROUP_TASK, BUY_FORM_TASK]
 
 /**
  * Не раньше ли `at` (время из базы) начала `since`. Только числами: база отдаёт
@@ -60,17 +73,13 @@ export const BUY_GROUP_TASK = 'buy_group'
 export function isSince(at: string | null | undefined, since: string): boolean {
   return !!at && Date.parse(at) >= Date.parse(since)
 }
-const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_serp: 'assessor', buy_describe: 'describer', buy_group: 'describer' }
+const TASK_ROBOT: Record<string, BuyAgentId> = { buy_collect: 'reader', buy_assess: 'assessor', buy_demand: 'assessor', buy_serp: 'assessor', buy_describe: 'describer', buy_group: 'describer', buy_form: 'describer' }
 
 /**
  * Канал — собрать, если прошлому сбору больше 6 ч. Посты выходят ~50 в день
  * на оба канала: цена — за прочитанные посты, а не за частоту сбора
  */
 export const COLLECT_EVERY_MS = 6 * 3_600_000
-/** Описателю — не больше 5 текстов в день: Claude Sonnet 5.5 с фото, ≈ 2 цента за текст */
-export const DESCRIBE_PER_DAY = 5
-/** Сбоев Описателя за день, после которых он ждёт завтра — модель не платится по кругу */
-export const DESCRIBE_FAILS_PER_DAY = 3
 
 export interface BuyFacts {
   /** Каналы: всего, пора собрать, последний сбор; null — миграции сбора нет */
@@ -93,15 +102,16 @@ export interface BuyFacts {
    */
   serp: { key: boolean, due: number, today: number, perDay: number, failing: boolean } | null
   /**
-   * Описатель: новинок с высоким спросом без текста, написано сегодня, в день
-   * можно, сбоил ли сегодня; pending — его тексты, ждущие владельца (пост ещё «новый»)
+   * Описатель: написано сегодня по кнопкам владельца; words — слов покупателей в
+   * базе знаний (null — миграции нет); pending — прежние тексты, которые он писал
+   * сам, ещё ждут владельца
    */
-  describe: { candidates: number, today: number, perDay: number, failing: boolean, pending: number } | null
+  describe: { today: number, words: number | null, pending: number }
   /** Ключи моделей: чтения постов и «Текстов для сайта» */
   key: { read: boolean, write: boolean }
   money: { spentUsd: number, budgetUsd: number, globalOut: boolean }
   /** Идёт прямо сейчас — в любой вкладке (аренды на сервере) */
-  busy: { collecting: boolean, assessing: boolean, checking: boolean, describing: boolean }
+  busy: { collecting: boolean, assessing: boolean, checking: boolean }
   /** Сбои сегодня по роботам (журнал агента) */
   failed: Record<BuyAgentId, number>
 }
@@ -184,22 +194,6 @@ export function buyWork(f: BuyFacts, id: BuyStepId): { has: boolean, why: string
         return { has: false, why: 'смотрит другая вкладка' }
       return { has: true, why: `${n(s.due)} ${plural(s.due, 'ходовая фраза ждёт', 'ходовые фразы ждут', 'ходовых фраз ждут')} выдачи Google` }
     }
-    case 'describe': {
-      const w = f.describe
-      if (!w?.candidates)
-        return { has: false, why: 'новинок с высоким спросом без текста нет' }
-      if (w.today >= w.perDay)
-        return { has: false, why: `на сегодня всё: ${n(w.today)} из ${n(w.perDay)}` }
-      if (w.failing)
-        return { has: false, why: 'модель сегодня сбоила — завтра' }
-      if (f.busy.describing)
-        return { has: false, why: 'пишет другая вкладка' }
-      if (!f.key.write)
-        return { has: false, why: 'нет ключа Anthropic' }
-      if (money)
-        return { has: false, why: buyMoneyWhy(f.money) }
-      return { has: true, why: `${n(w.candidates)} ${plural(w.candidates, 'новинка', 'новинки', 'новинок')} с высоким спросом без текста` }
-    }
   }
 }
 
@@ -219,38 +213,6 @@ export interface BuyText {
   postUrl: string
   /** Пост: new — ждёт владельца, added — на сайте, skipped — «Не брать» */
   status: 'new' | 'added' | 'skipped'
-}
-
-export interface BuyCandidate {
-  offerId: string
-  /** Номер товара в посте */
-  item: number
-  /** Лучшая проверенная фраза и поисков в месяц по ней */
-  phrase: string
-  volume: number
-}
-
-/**
- * Кому Описатель пишет текст: товары постов с высоким спросом — лучшая
- * проверенная фраза от 100 поисков в месяц (narrowLevel, как фильтр «Высокий
- * спрос» на «Товарах поставщиков»), от частых к редким. skip — `id:номер`
- * товаров с текстом, уже лежащих у нас или со сбоем сегодня.
- */
-export function describeCandidates(rows: readonly { id: string, search_queries: unknown }[], volumes: Record<string, number | null>, skip: ReadonlySet<string> = new Set()): BuyCandidate[] {
-  const out: BuyCandidate[] = []
-  for (const r of rows) {
-    const lists = queryLists(r.search_queries)
-    if (!lists)
-      continue
-    for (let item = 0; item < lists.length; item++) {
-      if (skip.has(`${r.id}:${item}`))
-        continue
-      const narrow = offerNarrow(lists, volumes, item)
-      if (narrow?.phrase && narrowLevel(narrow) === 'high')
-        out.push({ offerId: r.id, item, phrase: narrow.phrase, volume: narrow.volume })
-    }
-  }
-  return out.sort((a, b) => b.volume - a.volume || a.offerId.localeCompare(b.offerId) || a.item - b.item)
 }
 
 // ---------- облака ----------
@@ -320,7 +282,7 @@ function assessor(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   if (asking?.status === 'run')
     return bot('assessor', 'weigh', 'спрашивает Google', asking.note ? `Спрашиваю Google: ${asking.note}` : 'Спрашиваю Google, сколько ищут новинки', 'Потом — посмотрю, что Google показывает по ходовым', failed)
   if (looking?.status === 'run' || f.busy.checking)
-    return bot('assessor', 'weigh', 'смотрит Google', looking?.status === 'run' && looking.note ? `Смотрю выдачу Google: ${looking.note}` : 'Смотрю, что Google показывает по ходовым фразам: магазины или статьи', 'Потом — Описателю: тексты по живой выдаче', failed)
+    return bot('assessor', 'weigh', 'смотрит Google', looking?.status === 'run' && looking.note ? `Смотрю выдачу Google: ${looking.note}` : 'Смотрю, что Google показывает по ходовым фразам: магазины или статьи', 'Описатель возьмёт её, когда попросите текст', failed)
   const left = a ? Math.max(a.queries, a.guess ?? 0) : 0
   if (left && buyMoneyOut(f.money))
     return broke('assessor', f.money, failed)
@@ -342,27 +304,21 @@ function assessor(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
   return bot('assessor', 'sleep', 'спит', 'Все новинки оценены', 'Новые посты Читателя — оценю', failed)
 }
 
-function describer(f: BuyFacts, steps: readonly BuyStep[]): BuyRobot {
+/** Сам не пишет: ждёт кнопки в форме и держит под рукой то, что узнали другие */
+function describer(f: BuyFacts): BuyRobot {
   const failed = f.failed.describer > 0
-  const w = f.describe
-  const run = stepOf(steps, 'describe')
-  if (!w)
-    return bot('describer', 'sleep', 'спит', 'Спроса новинок ещё нет на этой базе', 'Проснусь после миграции', failed)
-  const link = w.pending ? BUY_TEXTS_LINK : undefined
-  const waiting = w.pending ? `Ждут вас: ${n(w.pending)} ${plural(w.pending, 'текст', 'текста', 'текстов')}` : null
-  if (run?.status === 'run' || f.busy.describing)
-    return bot('describer', 'write', 'пишет', 'Пишу текст новинке с высоким спросом: название, описание, раздел', 'Потом — вам на одобрение', failed, link)
-  if (!w.candidates)
-    return bot('describer', waiting ? 'wait' : 'sleep', waiting ? 'ждёт вас' : 'спит', waiting ?? 'Новинок с высоким спросом без текста нет', 'Оценщик найдёт ходовые — напишу', failed, link)
+  const { today, words, pending } = f.describe
+  const link = pending ? BUY_TEXTS_LINK : undefined
   if (!f.key.write)
     return bot('describer', 'wait', 'ждёт ключ', 'Пишет только Claude — нет ключа Anthropic', 'Ключ — на странице «Модели ИИ»', failed, MODELS_LINK)
-  if (buyMoneyOut(f.money))
+  if (f.money.globalOut)
     return broke('describer', f.money, failed, link)
-  if (w.failing)
-    return bot('describer', 'sleep', 'спит', 'Модель сегодня сбоила — не плачу за повтор', 'Попробую завтра', failed, link)
-  if (w.today >= w.perDay)
-    return bot('describer', waiting ? 'wait' : 'sleep', waiting ? 'ждёт вас' : 'спит', waiting ?? `На сегодня всё: ${n(w.today)} из ${n(w.perDay)}`, `Завтра — ещё до ${n(w.perDay)}`, failed, link)
-  return bot('describer', 'ready', 'ждёт очереди', `${n(w.candidates)} ${plural(w.candidates, 'новинка', 'новинки', 'новинок')} с высоким спросом без текста`, waiting ? `${waiting}; напишу ещё, когда Главный разбудит` : 'Напишу, когда Главный разбудит — до 5 в день', failed, link)
+  const next = 'Напишу, когда нажмёте «Сгенерировать» в форме товара'
+  if (pending)
+    return bot('describer', 'wait', 'ждёт вас', `Ждут вас: ${n(pending)} ${plural(pending, 'текст', 'текста', 'текстов')} из прежних`, next, failed, link)
+  if (today)
+    return bot('describer', 'ready', 'ждёт вас в форме', `Сегодня по вашей кнопке написал ${n(today)} ${plural(today, 'текст', 'текста', 'текстов')}`, next, failed)
+  return bot('describer', 'ready', 'ждёт вас в форме', words ? `Запомнил от других роботов ${n(words)} ${plural(words, 'слово', 'слова', 'слов')} покупателей` : 'Собираю, что узнают другие роботы', next, failed)
 }
 
 function main(f: BuyFacts, steps: readonly BuyStep[], now: Date): TeamMain<BuyAgentId, BuyStepId> {
@@ -399,5 +355,5 @@ function main(f: BuyFacts, steps: readonly BuyStep[], now: Date): TeamMain<BuyAg
 }
 
 export function buyView(f: BuyFacts, steps: readonly BuyStep[], now = new Date()): BuyView {
-  return { main: main(f, steps, now), agents: [reader(f, steps), assessor(f, steps), describer(f, steps)] }
+  return { main: main(f, steps, now), agents: [reader(f, steps), assessor(f, steps), describer(f)] }
 }
