@@ -842,3 +842,6 @@ export function libraryDraw(name: LibraryThingName, options: LibraryThingOptions
   ART[name]!(p, options)
   return { paths: p.paths, texts: p.texts, gradients: p.gradients }
 }
+
+/** Кисть, игрушки и контуры — «Складу» (utils/warehouseArt.ts). Одним именем: экспорт из utils виден всему сайту */
+export const libraryKit = { Pen, TOY, toy, box, oval, poly }

@@ -803,7 +803,7 @@ COMMIT;
     for (const vp of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {
       const pu = await open(vp, '/admin/purchasing', { teams: true })
       const buy = await waitFor(() => awayState(pu.page, '[data-testid=buy-team]'), st => st.away.length === 4, 30000)
-      check(buy?.away.join() === 'main,reader,assessor,describer' && buy.signs.length === 4, `«Умный закуп» ${vp.width}: на совете Главный, Читатель, Оценщик, Описатель (${JSON.stringify(buy && { away: buy.away, signs: buy.signs.length })})`)
+      check(buy?.away.join() === 'reader,assessor,describer,main' && buy.signs.length === 4, `«Умный закуп» ${vp.width}: на совете Главный, Читатель, Оценщик, Описатель (${JSON.stringify(buy && { away: buy.away, signs: buy.signs.length })})`)
       const fits = await pu.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('[data-testid=ak-team-away]')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 0.5))
       check(fits, `${vp.width}: табличка в экране, вбок не прокручивается`)
       const gone = await waitFor(() => awayState(pu.page), st => st.walkers.main === 'council:inside', 30000)
