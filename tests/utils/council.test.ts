@@ -13,7 +13,7 @@ function raw(over: Partial<CouncilRaw> = {}): CouncilRaw {
     reader: { offers: 0, read: 0, errors: 0, channels: 0, waiting: 0 },
     assessor: { checks: 0, phrases: [] },
     describer: { products: 0, words: 0 },
-    seller: { orders: 0, revenue: 0, cancelled: 0, carts: 0, cartsSum: 0, cartTop: [], unanswered: 0 },
+    seller: { orders: 0, revenue: 0, cancelled: 0, carts: 0, cartsSum: 0, cartTop: [], wishTop: [], unanswered: 0 },
     ...over,
   }
 }
@@ -36,7 +36,7 @@ describe('councilReports — доклады из цифр', () => {
     expect(r.map(x => x.speaker)).toEqual(['main', 'counter', 'checker', 'reader', 'assessor', 'describer', 'seller'])
     expect(r.every(x => x.facts.length === 0)).toBe(true)
     expect(r.find(x => x.speaker === 'counter')!.body).toBe('Цифр спроса пока нет.')
-    expect(r.find(x => x.speaker === 'seller')!.body).toBe('Заказов, брошенных корзин и вопросов за период нет.')
+    expect(r.find(x => x.speaker === 'seller')!.body).toBe('Заказов, брошенных корзин, избранного и вопросов за период нет.')
   })
 
   it('журнал: удачные и сбои с последней причиной', () => {
@@ -54,12 +54,13 @@ describe('councilReports — доклады из цифр', () => {
   })
 
   it('продавец: заказы, корзины и что в них — без имён покупателей', () => {
-    const s = councilReports(raw({ seller: { orders: 3, revenue: 45900, cancelled: 1, carts: 5, cartsSum: 120500, cartTop: [{ name: 'Робот-собака', qty: 6 }], unanswered: 2 } })).find(x => x.speaker === 'seller')!
+    const s = councilReports(raw({ seller: { orders: 3, revenue: 45900, cancelled: 1, carts: 5, cartsSum: 120500, cartTop: [{ name: 'Робот-собака', qty: 6 }], wishTop: [{ name: 'Мишка', people: 2 }], unanswered: 2 } })).find(x => x.speaker === 'seller')!
     expect(s.facts).toEqual([
       { label: 'Заказов', value: '3', hint: 'на 45 900 ₸' },
       { label: 'Отменено', value: '1' },
       { label: 'Брошенных корзин', value: '5', hint: 'на 120 500 ₸' },
       { label: 'Чаще всего лежит в корзинах', value: 'Робот-собака — 6 шт.' },
+      { label: 'Чаще всего добавляли в избранное', value: 'Мишка — 2 человека' },
       { label: 'Вопросы покупателей без ответа', value: '2' },
     ])
     expect(s.body.startsWith('Заказов: 3; Отменено: 1;')).toBe(true)

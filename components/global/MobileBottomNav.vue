@@ -29,7 +29,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { path: '/', icon: 'gravity-ui:house', iconActive: 'mdi:home', label: 'Главная' },
   { path: '/catalog', icon: 'lucide:layout-grid', iconActive: 'mdi:view-grid', label: 'Каталог' },
-  { path: '/profile/wishlist', icon: 'gravity-ui:heart', iconActive: 'mdi:heart', label: 'Избранное', badge: 'wish', requiresAuth: true },
+  { path: '/profile/wishlist', icon: 'gravity-ui:heart', iconActive: 'mdi:heart', label: 'Избранное', badge: 'wish' },
   { path: '/profile', icon: 'gravity-ui:person', iconActive: 'mdi:account', label: 'Профиль', requiresAuth: true },
   { path: '/cart', icon: 'gravity-ui:shopping-bag', iconActive: 'mdi:shopping', label: 'Корзина', badge: 'cart' },
 ]

@@ -1,6 +1,6 @@
 import type { ProductWithGallery } from '@/types'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
 import { mockQueryBuilder, mockSupabaseClient, mockToast } from '../setup'
 
@@ -47,8 +47,16 @@ vi.mock('@/stores/publicStore/productsStore', () => ({
   useProductsStore: () => mockProductsStore,
 }))
 
+// Автоимпорт Nuxt: без заглушки стор не создаётся и файл падает целиком
+const toasts = { wishAdded: vi.fn(), wishRemoved: vi.fn() }
+vi.stubGlobal('useToasts', () => toasts)
+
 describe('wishlistStore', () => {
   beforeEach(() => {
+    // Избранное гостя хранится в браузере — между тестами не переносим
+    localStorage.clear()
+    toasts.wishAdded.mockReset()
+    toasts.wishRemoved.mockReset()
     setActivePinia(createPinia())
 
     // mockReset, а не mockClear: последний оставляет очередь
@@ -179,9 +187,7 @@ describe('wishlistStore', () => {
 
       await store.toggleWishlist('product-1', 'Test Product')
 
-      expect(mockToast.success).toHaveBeenCalledWith(
-        expect.stringContaining('добавлен в избранное'),
-      )
+      expect(toasts.wishAdded).toHaveBeenCalledWith('Test Product')
       expect(store.wishlistProductIds).toContain('product-1')
     })
 
@@ -209,30 +215,71 @@ describe('wishlistStore', () => {
 
       await store.toggleWishlist('product-1', 'Test Product')
 
-      expect(mockToast.success).toHaveBeenCalledWith(
-        expect.stringContaining('удален из избранного'),
-      )
+      expect(toasts.wishRemoved).toHaveBeenCalledWith('Test Product')
     })
 
-    /**
-     * Раньше тест ждал тост «авторизуйтесь». Стор его больше не показывает,
-     * и это правильно: приглашение войти теперь дают компоненты, которые
-     * открывают модалку ДО обращения к стору — WishlistButton.vue и
-     * composables/useProductWishlist.ts. Сам стор для гостя обязан молча
-     * ничего не делать, иначе поверх модалки прилетал бы ещё и тост.
-     */
-    it('для гостя ничего не делает и не трогает состояние', async () => {
-      const store = useWishlistStore()
-      mockAuthStore.isLoggedIn = false
-      mockAuthStore.user = null
+    /** Гость (24.12.2026): сердечко без входа — список в браузере и копия без имени на сервере */
+    describe('гость', () => {
+      const user = { id: 'user-123', email: 'test@example.com' }
+      beforeEach(() => {
+        vi.useFakeTimers()
+        mockAuthStore.isLoggedIn = false
+        mockAuthStore.user = null as any
+        mockSupabaseClient.rpc.mockReset().mockResolvedValue({ data: null, error: null })
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+      })
 
-      await store.toggleWishlist('product-1', 'Test Product')
+      it('добавил и убрал — список в браузере, в таблицу аккаунтов ничего не идёт', async () => {
+        const store = useWishlistStore()
+        await store.toggleWishlist('product-1', 'Мишка')
+        await store.toggleWishlist('product-2', 'Кукла')
+        expect(store.wishlistProductIds).toEqual(['product-2', 'product-1'])
+        await store.toggleWishlist('product-2', 'Кукла')
+        expect(store.guestProductIds).toEqual(['product-1'])
+        expect(mockSupabaseClient.from).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1600)
+        expect(mockSupabaseClient.rpc).toHaveBeenCalledTimes(1)
+        expect(mockSupabaseClient.rpc).toHaveBeenCalledWith('save_guest_wishlist', { p_guest_id: store.guestWishlistId, p_product_ids: ['product-1'] })
+        expect(store.guestSynced).toBe(true)
+      })
 
-      expect(store.wishlistProductIds).toEqual([])
-      expect(mockSupabaseClient.from).not.toHaveBeenCalled()
-      expect(mockToast.success).not.toHaveBeenCalled()
-      expect(mockToast.error).not.toHaveBeenCalled()
-      expect(mockToast.info).not.toHaveBeenCalled()
+      it('сервер не принял — сердечко остаётся, список уйдёт при следующем заходе', async () => {
+        const store = useWishlistStore()
+        mockSupabaseClient.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'нет функции' } })
+        await store.toggleWishlist('product-1', 'Мишка')
+        await vi.advanceTimersByTimeAsync(1600)
+        expect(store.wishlistProductIds).toEqual(['product-1'])
+        expect(mockToast.error).not.toHaveBeenCalled()
+        expect(store.guestSynced).toBe(false)
+        await store.fetchWishlistIds()
+        expect(store.guestSynced).toBe(true)
+      })
+
+      it('вошёл — список переезжает в аккаунт, гостевой удаляется', async () => {
+        const store = useWishlistStore()
+        await store.toggleWishlist('product-1', 'Мишка')
+        await vi.advanceTimersByTimeAsync(1600)
+        const guest = store.guestWishlistId
+        mockAuthStore.isLoggedIn = true
+        mockAuthStore.user = user
+        mockQueryBuilder.in.mockResolvedValueOnce({ data: [{ id: 'product-1' }], error: null })
+        await store.fetchWishlistIds()
+        expect(mockQueryBuilder.upsert).toHaveBeenCalledWith([{ user_id: 'user-123', product_id: 'product-1' }], { onConflict: 'user_id,product_id', ignoreDuplicates: true })
+        expect(mockSupabaseClient.rpc).toHaveBeenLastCalledWith('save_guest_wishlist', { p_guest_id: guest, p_product_ids: [] })
+        expect([store.guestProductIds, store.guestWishlistId]).toEqual([[], null])
+      })
+
+      it('перенос не удался — список гостя не теряется', async () => {
+        const store = useWishlistStore()
+        await store.toggleWishlist('product-1', 'Мишка')
+        mockAuthStore.isLoggedIn = true
+        mockAuthStore.user = user
+        mockQueryBuilder.in.mockResolvedValueOnce({ data: null, error: new Error('сети нет') })
+        await store.fetchWishlistIds()
+        expect(store.guestProductIds).toEqual(['product-1'])
+      })
     })
 
     it('bUG: должен правильно форматировать ошибку', async () => {

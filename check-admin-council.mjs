@@ -313,6 +313,10 @@ async function main() {
   const product = psql(`SELECT id || '|' || split_part(name, ' — ', 1) FROM public.products WHERE is_active ORDER BY created_at LIMIT 1;`).split('|')
   ids.log = psql(`INSERT INTO public.ai_agent_log (task, status, summary) VALUES ('buy_serp', 'failed', :'f'), ('buy_describe', 'done', 'Проба совета: текст') RETURNING id;`, { f: FAIL_TEXT }).split('\n')
   ids.cart = psql(`INSERT INTO public.guest_carts (id, items, total_amount, item_count) VALUES (gen_random_uuid(), jsonb_build_array(jsonb_build_object('product_id', :'p', 'quantity', 4)), 99999, 4) RETURNING id;`, { p: product[0] })
+  // Избранное гостя — если миграция 20261224130000 применена: Продавец называет и его
+  const wishes = psql(`SELECT to_regclass('public.guest_wishlist') IS NOT NULL;`) === 't'
+  if (wishes)
+    ids.wish = psql(`INSERT INTO public.guest_wishlist (guest_id, product_id) VALUES (gen_random_uuid(), :'p') RETURNING guest_id;`, { p: product[0] })
   ids.question = psql(`INSERT INTO public.product_questions (product_id, question_text, is_published, is_auto_generated) VALUES (:'p', 'Проба совета: есть ли батарейки?', false, false) RETURNING id;`, { p: product[0] })
   const unanswered = psql(`SELECT count(*) FROM public.product_questions WHERE answer_text IS NULL AND NOT is_auto_generated;`)
 
@@ -393,6 +397,7 @@ COMMIT;
     check(describer.some(f => /^Написал текстов: \d+$/.test(f)), `Описатель — тексты из журнала: ${describer.join(' | ')}`)
     const seller = await facts('seller')
     check(seller.some(f => f.startsWith('Брошенных корзин: ')) && seller.some(f => f.includes(`${product[1]} — 4`)), `Продавец — корзина и товар в ней: ${seller.join(' | ')}`)
+    check(!wishes || seller.some(f => f.startsWith('Чаще всего добавляли в избранное: ') && f.includes(`${product[1]} — `)), 'Продавец — что добавляли в избранное')
     check(seller.includes(`Вопросы покупателей без ответа: ${unanswered}`), `Продавец — вопросы без ответа (${unanswered})`)
     const quiet = await p.locator('[data-testid=council-quiet]').allInnerTexts()
     check(quiet.every(t => sp(t).endsWith('.')), `тихие доклады — честной строкой: ${quiet.length}`)
@@ -929,6 +934,8 @@ finally {
     psql(`DELETE FROM public.ai_council_meetings; DELETE FROM public.ai_usage_daily; DELETE FROM vault.secrets WHERE name = 'ai_key_anthropic';`)
     if (ids.log.length)
       psql(`DELETE FROM public.ai_agent_log WHERE id IN (${ids.log.join(',')});`)
+    if (ids.wish)
+      psql(`DELETE FROM public.guest_wishlist WHERE guest_id = :'g';`, { g: ids.wish })
     if (ids.cart)
       psql(`DELETE FROM public.guest_carts WHERE id = :'c';`, { c: ids.cart })
     if (ids.question)

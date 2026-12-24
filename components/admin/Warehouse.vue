@@ -11,7 +11,7 @@ import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { BUY_TEXTS_LINK } from '@/utils/buyTeam'
 import { COUNCIL_SEAT_SET } from '@/utils/council'
 import { deliveryDay } from '@/utils/supplierOrders'
-import { stockLeft, WAREHOUSE_BAYS, warehouseSpeaker, warehouseStatus } from '@/utils/warehouse'
+import { stockLeft, wantedHint, WAREHOUSE_BAYS, warehouseSpeaker, warehouseStatus } from '@/utils/warehouse'
 import { warehouseDesk, warehousePhone, warehouseToy } from '@/utils/warehouseArt'
 
 /*
@@ -85,6 +85,8 @@ const crew = computed(() => ([...props.view.agents, props.view.main] as const).m
   const busy = props.view.main.target === r.id
   const collected = id === 'main' && !!props.ordering && !props.view.main.target
   const target = props.view.main.target
+  // Обход идёт или что-то сломалось — Главный говорит о деле, а не о спросе
+  const hint = id === 'main' && !target && !collected && !r.failed && status.value.mode === 'low' ? wantedHint(goods.value) : null
   return {
     id,
     name: r.name,
@@ -97,8 +99,8 @@ const crew = computed(() => ([...props.view.agents, props.view.main] as const).m
     face: FACE[r.mood] ?? 'calm' as const,
     look: target && target !== r.id ? { x: mid(target) > mid(id) ? 0.5 : -0.5, y: 0.3 } : null,
     label: gone ? AWAY.label : r.label,
-    think: gone ? AWAY.think : collected ? 'Заказ собран, проверьте' : r.think,
-    next: gone ? AWAY.next : collected ? 'Отправлять будете вы' : r.next,
+    think: gone ? AWAY.think : collected ? 'Заказ собран, проверьте' : hint?.think ?? r.think,
+    next: gone ? AWAY.next : collected ? 'Отправлять будете вы' : hint?.next ?? r.next,
     style: { left: `${spots.value.at[id][0]}px`, top: `${spots.value.at[id][1]}px`, width: `${spots.value.w}px`, height: `${spots.value.h}px` },
     nameStyle: { left: `${mid(id)}px`, top: `${spots.value.name[id]}px` },
   }

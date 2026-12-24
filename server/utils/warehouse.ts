@@ -88,6 +88,8 @@ export async function loadWarehouse(db: SupabaseClient, now = new Date()): Promi
       sold30: p.sold30,
       pending: p.pending,
       forming: p.forming,
+      carts: p.cartCustomers,
+      wishes: p.wishlist,
       offers: offers.get(p.id) ?? [],
     })),
     coming: orders && orders

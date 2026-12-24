@@ -3888,6 +3888,32 @@ export interface Database {
         }
         Relationships: []
       }
+      guest_wishlist: {
+        Row: {
+          created_at: string
+          guest_id: string
+          product_id: string
+        }
+        Insert: {
+          created_at?: string
+          guest_id: string
+          product_id: string
+        }
+        Update: {
+          created_at?: string
+          guest_id?: string
+          product_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'guest_wishlist_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       wishlist: {
         Row: {
           created_at: string | null
@@ -3939,6 +3965,10 @@ export interface Database {
       }
     }
     Functions: {
+      save_guest_wishlist: {
+        Args: { p_guest_id: string, p_product_ids: string[] }
+        Returns: undefined
+      }
       admin_cancel_receiving_task: {
         Args: { p_admin_id: string, p_task_id: string }
         Returns: Json

@@ -17,6 +17,11 @@ import { useAuthStore } from '@/stores/core/useAuthStore'
  * переходе — на этом уже спотыкались корзина и оформление (см. `grow` в
  * lib/shell.ts). Поэтому обвязку разворачивает сама страница.
  */
+defineProps<{
+  /** Страница открыта и гостю: без меню кабинета («Избранное», 24.12.2026) */
+  guest?: boolean
+}>()
+
 const authStore = useAuthStore()
 const { isLoggedIn } = storeToRefs(authStore)
 const route = useRoute()
@@ -68,6 +73,10 @@ useHead({
         </div>
       </div>
     </div>
+  </div>
+
+  <div v-else-if="guest" class="mx-auto w-full max-w-[1240px] px-4 pt-[76px] pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-10 lg:pt-5 lg:pb-10">
+    <slot />
   </div>
 
   <!-- Не авторизован — крутилка на случай гонки. -->

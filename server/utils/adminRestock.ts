@@ -112,7 +112,7 @@ export function aggregateSales(sold: SaleRow[], returned: SaleRow[], now: Date):
 const PAGE = 1000
 
 /** Все строки запроса страницами: PostgREST отдаёт не больше 1000 за раз. */
-async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null, error: { message: string } | null }>): Promise<T[]> {
+export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null, error: { message: string } | null }>): Promise<T[]> {
   const rows: T[] = []
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await page(from, from + PAGE - 1)
@@ -301,7 +301,7 @@ export async function loadRestock(db: SupabaseClient, now = new Date()): Promise
     loadSales(db, now),
     loadCarts(db, { guests: true }),
     fetchAll<{ product_id: string }>((from, to) => db.from('stock_alerts').select('product_id').order('product_id').order('user_id').range(from, to)),
-    fetchAll<{ product_id: string }>((from, to) => db.from('wishlist').select('product_id').order('product_id').order('user_id').range(from, to)),
+    loadWishlist(db),
     loadOrders(db, now),
   ])
   if (suppliersRes.error)
@@ -317,7 +317,7 @@ export async function loadRestock(db: SupabaseClient, now = new Date()): Promise
     }
   }
   const alertCount = countBy(alerts)
-  const wishlistCount = countBy(wishlist)
+  const wishlistCount = wishCounts(wishlist.rows)
   const pending = pendingByProduct(orders ?? [])
   const forming = formingByProduct(orders ?? [])
 

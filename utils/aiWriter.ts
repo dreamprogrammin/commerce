@@ -89,9 +89,11 @@ export interface WriterBrief {
   /** Правил владельца и эталонов товаров */
   rules: number
   gold: number
+  /** Продавец: у скольких человек этот товар в корзине и в избранном; товар ещё не заведён — нет */
+  interest?: { carts: number, wishes: number } | null
 }
 
-export interface BriefLine { who: 'reader' | 'assessor' | 'main' | 'you', name: string, text: string }
+export interface BriefLine { who: 'reader' | 'assessor' | 'main' | 'seller' | 'you', name: string, text: string }
 
 /** Кто что передал Описателю — строками карточки; пустое названо прямо, а не спрятано */
 export function briefLines(b: WriterBrief): BriefLine[] {
@@ -102,10 +104,14 @@ export function briefLines(b: WriterBrief): BriefLine[] {
     : 'Сколько ищут этот товар, пока неизвестно'
   const known = [b.words ? count(b.words, 'слово покупателей', 'слова покупателей', 'слов покупателей') : '', b.site ? count(b.site, 'запрос, по которому нас видно в Google', 'запроса, по которым нас видно в Google', 'запросов, по которым нас видно в Google') : ''].filter(Boolean)
   const yours = [b.rules ? count(b.rules, 'правило', 'правила', 'правил') : '', b.gold ? count(b.gold, 'эталон', 'эталона', 'эталонов') : ''].filter(Boolean)
+  const wanted = [b.interest?.carts ? `В корзине у ${count(b.interest.carts, 'человека', 'человек', 'человек')}` : '', b.interest?.wishes ? `в избранном у ${count(b.interest.wishes, 'человека', 'человек', 'человек')}` : ''].filter(Boolean)
+  if (wanted[0])
+    wanted[0] = wanted[0][0]!.toUpperCase() + wanted[0].slice(1)
   return [
     { who: 'reader', name: 'Читатель', text: `${b.read.form ? 'Поста нет, беру из формы' : 'Из поста'}: «${b.read.name}»${b.read.article ? `, арт. ${b.read.article}` : ''}` },
     { who: 'assessor', name: 'Оценщик', text: `${demand}${b.serp ? `. В выдаче Google магазинов ${b.serp.shops} из ${b.serp.total}` : ''}` },
     { who: 'main', name: 'Библиотека', text: known.length ? known.join(' и ') : 'О таком товаре пока ничего не накоплено' },
+    ...(b.interest ? [{ who: 'seller' as const, name: 'Продавец', text: wanted.length ? wanted.join(', ') : 'В корзинах и избранном этого товара сейчас нет' }] : []),
     { who: 'you', name: 'Вы', text: yours.length ? yours.join(' и ') : 'Правил и эталонов пока нет' },
   ]
 }

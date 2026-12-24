@@ -26,6 +26,9 @@ export interface WarehouseGood extends RestockItem {
   price: number
   supplierId: string | null
   sold30: number
+  /** У скольких человек в корзине и в избранном */
+  carts: number
+  wishes: number
   offers: WarehouseOffer[]
 }
 
@@ -51,6 +54,25 @@ export function stockLeftDays(g: Pick<WarehouseGood, 'stock' | 'sold30'>): strin
     return stockLeft(g.stock)
   const days = Math.max(1, Math.floor(g.stock / g.sold30 * 30))
   return `${stockLeft(g.stock)}, на ${days} ${plural(days, 'день', 'дня', 'дней')}`
+}
+
+/** «в корзинах 3, в избранном 5»; никто не хочет — пусто */
+export function interestText(g: { carts: number, wishes: number }): string {
+  return [g.carts ? `в корзинах ${g.carts}` : '', g.wishes ? `в избранном ${g.wishes}` : ''].filter(Boolean).join(', ')
+}
+
+/** Кончается то, что покупатели уже выбрали, — подсказка Главного; таких нет — null */
+export function wantedHint(goods: readonly WarehouseGood[]): { think: string, next: string } | null {
+  const wanted = goods.filter(g => g.carts + g.wishes > 0).sort((a, b) => (b.carts + b.wishes) - (a.carts + a.wishes))
+  const first = wanted[0]
+  if (!first)
+    return null
+  const more = wanted.length - 1
+  const name = first.name.length > 40 ? `${first.name.slice(0, 39).trimEnd()}…` : first.name
+  return {
+    think: first.stock > 0 ? 'Кончается то, что хотят покупатели' : 'Закончилось то, что хотят покупатели',
+    next: `«${name}»: ${interestText(first)}${more ? `, и ещё ${more} ${plural(more, 'такой товар', 'таких товара', 'таких товаров')}` : ''}`,
+  }
 }
 
 export interface PriceLine {
