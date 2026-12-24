@@ -62,8 +62,8 @@ if (await pickup.count()) {
 }
 
 const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
-check(/Амангельды, 100/.test(text), `адрес с номером дома виден: ${/Амангельды, 100/.test(text) ? 'да' : 'НЕТ'}`)
-check(/9:00 до 22:00/.test(text), `часы видны: ${(text.match(/ежедневно[^|]{0,30}/) ?? ['—'])[0]}`)
+check(/Амангельды, 100|дрес сообщим после оформления/.test(text), 'адрес с номером дома или когда его узнают (constants/shop.ts)')
+check(/9:00 до 22:00|дрес сообщим после оформления/.test(text), `часы видны: ${(text.match(/ежедневно[^|]{0,30}/) ?? ['—'])[0]}`)
 check(errors.length === 0, `ошибок страницы: ${errors.length}${errors.length ? ` — ${errors[0]}` : ''}`)
 
 await page.screenshot({ path: `${SCRATCH}/pickup-block.png`, fullPage: true })

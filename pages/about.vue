@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { SHOP, SHOP_ADDRESS_FULL } from '@/constants/shop'
+import { SHOP, SHOP_PLACE } from '@/constants/shop'
 import { pageShell } from '@/lib/shell'
 
 definePageMeta({ layout: 'shell', shell: pageShell })
@@ -330,7 +330,7 @@ useSeoMeta({
             аудит 24 сентября.
           -->
           <li>
-            <strong>Адрес:</strong> {{ SHOP_ADDRESS_FULL }}
+            <strong>Адрес:</strong> {{ SHOP_PLACE }}
           </li>
           <li><strong>Режим работы:</strong> {{ openingHoursCapitalized }}</li>
         </ul>

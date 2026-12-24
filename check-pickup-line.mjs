@@ -60,9 +60,10 @@ const spec = [store?.openingHoursSpecification ?? []].flat()[0] ?? {}
 // «мкр. Шапагат, ул. Амангельды, 100» → «Шапагат, Амангельды, 100»; «09:00» → «9:00»
 const shortAddress = streetAddress.replace(/(?:мкр|ул)\.\s/g, '')
 const hours = `${String(spec.opens ?? '').replace(/^0/, '')}–${spec.closes ?? ''}`
-const expected = `Самовывоз бесплатно: ${shortAddress} · ежедневно ${hours} · оплата Kaspi или наличными`
+// Магазина в разметке нет — адрес скрыт (SHOP_ADDRESS_PUBLIC в constants/shop.ts)
+const expected = !store ? 'Самовывоз в Алматы бесплатно · оплата Kaspi или наличными' : `Самовывоз бесплатно: ${shortAddress} · ежедневно ${hours} · оплата Kaspi или наличными`
 console.log(`сайт ${BASE}\nиз разметки магазина: «${streetAddress}», ${spec.opens}–${spec.closes}`)
-check(!!streetAddress && !!spec.opens && !!spec.closes, 'в разметке магазина есть адрес и часы')
+check(!store || !!streetAddress && !!spec.opens && !!spec.closes, 'в разметке магазина есть адрес и часы')
 
 console.log('\n== серверная разметка')
 for (const [kind, path] of PAGES) {
