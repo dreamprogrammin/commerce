@@ -8,8 +8,6 @@
 import type { ProductLine, ProductWithGallery } from '@/types'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
-import { useAuthStore } from '@/stores/core/useAuthStore'
-import { useModalStore } from '@/stores/modal/useModalStore'
 import { useCartStore } from '@/stores/publicStore/cartStore'
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
 import { formatPrice } from '@/utils/formatPrice'
@@ -25,8 +23,6 @@ const props = defineProps<{
 const { getVariantUrl } = useSupabaseStorage()
 const cartStore = useCartStore()
 const wishlistStore = useWishlistStore()
-const authStore = useAuthStore()
-const modalStore = useModalStore()
 const { flyToCart } = useCartFly()
 
 // Ссылка — компонент, поэтому для полёта в корзину берётся её `$el`.
@@ -131,10 +127,6 @@ function addToCart(event: MouseEvent) {
 async function toggleWish() {
   if (!hit.value)
     return
-  if (!authStore.isLoggedIn) {
-    modalStore.openLoginModal()
-    return
-  }
   await wishlistStore.toggleWishlist(hit.value.id, hit.value.name)
 }
 </script>

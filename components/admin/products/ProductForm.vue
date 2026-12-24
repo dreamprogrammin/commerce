@@ -481,6 +481,7 @@ function groupWriterInput() {
     article: formData.value.sku ?? null,
     age: formatAgeRange(formData.value.min_age_months, formData.value.max_age_months),
     notes: formData.value.description ?? null,
+    id: props.initialData?.id ?? null,
     photo: first?.type === 'new' ? first.new!.file : first?.previewUrl ?? null,
   }
 }

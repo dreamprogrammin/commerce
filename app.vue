@@ -59,6 +59,10 @@ if (import.meta.client) {
         profileStore.loadProfile(true, false, true)
       })
     }
+    else if (event === 'INITIAL_SESSION') {
+      // Гость: его сердечки лежат в браузере, на экран — после гидратации
+      requestIdleCallback(() => wishlistStore.fetchWishlistIds())
+    }
     else if (event === 'SIGNED_OUT') {
       wishlistStore.wishlistProductIds = []
       cartStore.cancelPendingSync()

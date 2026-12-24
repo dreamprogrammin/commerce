@@ -106,6 +106,13 @@ describe('что Описателю передали другие роботы (
     ])
   })
 
+  it('заведённый товар: Продавец говорит про корзины и избранное', () => {
+    const seller = (interest: { carts: number, wishes: number }) => briefLines({ ...full, interest }).find(l => l.who === 'seller')?.text
+    expect(seller({ carts: 1, wishes: 5 })).toBe('В корзине у 1 человека, в избранном у 5 человек')
+    expect(seller({ carts: 0, wishes: 2 })).toBe('В избранном у 2 человек')
+    expect(seller({ carts: 0, wishes: 0 })).toBe('В корзинах и избранном этого товара сейчас нет')
+  })
+
   it('пусто — так и сказано', () => {
     expect(briefLines({ read: { name: 'Кукла', article: null }, demand: [], serp: null, words: 0, site: 0, rules: 0, gold: 0 }).map(l => l.text)).toEqual([
       'Из поста: «Кукла»',

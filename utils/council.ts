@@ -134,7 +134,7 @@ export interface CouncilRaw {
   reader: { offers: number, read: number, errors: number, channels: number, waiting: number }
   assessor: { checks: number, phrases: string[] }
   describer: { products: number, words: number }
-  seller: { orders: number, revenue: number, cancelled: number, carts: number, cartsSum: number, cartTop: { name: string, qty: number }[], unanswered: number }
+  seller: { orders: number, revenue: number, cancelled: number, carts: number, cartsSum: number, cartTop: { name: string, qty: number }[], wishTop: { name: string, people: number }[], unanswered: number }
 }
 
 const n = (v: number) => v.toLocaleString('ru-RU').replace(/\s/g, ' ')
@@ -252,9 +252,11 @@ export function councilReports(raw: CouncilRaw): CouncilReport[] {
     sellerFacts.push({ label: 'Брошенных корзин', value: n(s.carts), hint: `на ${tenge(s.cartsSum)}` })
   if (s.cartTop.length)
     sellerFacts.push({ label: 'Чаще всего лежит в корзинах', value: s.cartTop.map(t => `${t.name} — ${n(t.qty)}\u00A0шт.`).join(', ') })
+  if (s.wishTop.length)
+    sellerFacts.push({ label: 'Чаще всего добавляли в избранное', value: s.wishTop.map(t => `${t.name} — ${count(t.people, 'человек', 'человека', 'человек')}`).join(', ') })
   if (s.unanswered)
     sellerFacts.push({ label: 'Вопросы покупателей без ответа', value: n(s.unanswered) })
-  out.push(report('seller', sellerFacts, 'Заказов, брошенных корзин и вопросов за период нет.'))
+  out.push(report('seller', sellerFacts, 'Заказов, брошенных корзин, избранного и вопросов за период нет.'))
 
   return out
 }

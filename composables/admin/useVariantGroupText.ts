@@ -17,6 +17,8 @@ export interface GroupWriterInput {
   article: string | null
   age: string | null
   notes: string | null
+  /** Номер заведённого товара: по нему — корзины и избранное */
+  id?: string | null
   /** Файл нового фото или адрес заведённого */
   photo: File | string | null
 }

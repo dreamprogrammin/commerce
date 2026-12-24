@@ -2,10 +2,10 @@ import type { BuyFacts } from '../../utils/buyTeam'
 import type { WarehouseGood } from '../../utils/warehouse'
 import { describe, expect, it } from 'vitest'
 import { buySteps, buyView } from '../../utils/buyTeam'
-import { priceLines, stockLeftDays, warehouseOrders, warehouseSpeaker, warehouseStatus } from '../../utils/warehouse'
+import { priceLines, stockLeftDays, wantedHint, warehouseOrders, warehouseSpeaker, warehouseStatus } from '../../utils/warehouse'
 
 /** «Склад Ухтышки» на «Умном закупе» (24.12.2026): пилюля, цены, заказы. */
-const good = (over: Partial<WarehouseGood> = {}): WarehouseGood => ({ id: 'g1', name: 'Машинка', sku: 'A-1', imageUrl: null, price: 4000, costPrice: 2300, stock: 2, minStock: 3, restockQty: 12, supplierId: 's1', sold30: 0, offers: [], ...over })
+const good = (over: Partial<WarehouseGood> = {}): WarehouseGood => ({ id: 'g1', name: 'Машинка', sku: 'A-1', imageUrl: null, price: 4000, costPrice: 2300, stock: 2, minStock: 3, restockQty: 12, supplierId: 's1', sold30: 0, carts: 0, wishes: 0, offers: [], ...over })
 const offer = (supplierId: string, price: number) => ({ supplierId, supplier: supplierId.toUpperCase(), price, note: null, postedAt: '2026-12-17T00:00:00Z', postUrl: 'https://t.me/x/1' })
 
 const facts: BuyFacts = {
@@ -26,6 +26,19 @@ describe('сколько осталось', () => {
     expect(stockLeftDays({ stock: 2, sold30: 10 })).toBe('осталось 2, на 6 дней')
     expect(stockLeftDays({ stock: 1, sold30: 90 })).toBe('осталось 1, на 1 день')
     expect(stockLeftDays({ stock: 0, sold30: 5 })).toBe('закончился')
+  })
+})
+
+describe('что хотят покупатели (24.12.2026)', () => {
+  it('никто не добавлял — подсказки нет', () => {
+    expect(wantedHint([good()])).toBeNull()
+  })
+  it('самый желанный первым, остальные — числом', () => {
+    const goods = [good({ id: 'a', name: 'Кукла', carts: 1 }), good({ id: 'b', name: 'Мишка', carts: 3, wishes: 5 }), good({ id: 'c' })]
+    expect(wantedHint(goods)).toEqual({ think: 'Кончается то, что хотят покупатели', next: '«Мишка»: в корзинах 3, в избранном 5, и ещё 1 такой товар' })
+  })
+  it('закончился — так и сказано', () => {
+    expect(wantedHint([good({ stock: 0, wishes: 1 })])).toEqual({ think: 'Закончилось то, что хотят покупатели', next: '«Машинка»: в избранном 1' })
   })
 })
 

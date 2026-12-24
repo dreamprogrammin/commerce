@@ -7,8 +7,6 @@ import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { useSeoAltText } from '@/composables/useSeoAltText'
 import { IMAGE_SIZES } from '@/config/images'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
-import { useAuthStore } from '@/stores/auth'
-import { useModalStore } from '@/stores/modal/useModalStore'
 import { useCartStore } from '@/stores/publicStore/cartStore'
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
 import { formatPrice } from '@/utils/formatPrice'
@@ -47,8 +45,6 @@ const isAboveTheFold = computed(() => props.position < EAGER_CARDS)
 
 const cartStore = useCartStore()
 const wishlistStore = useWishlistStore()
-const authStore = useAuthStore()
-const modalStore = useModalStore()
 const { getImageUrl, getVariantUrl } = useSupabaseStorage()
 const { triggerHaptic } = useHaptic()
 const { flyToCart } = useCartFly()
@@ -237,10 +233,6 @@ function onDec() {
 const isWishlisted = computed(() => wishlistStore.isProductInWishlist(props.product.id))
 
 async function onWish() {
-  if (!authStore.isLoggedIn) {
-    modalStore.openLoginModal()
-    return
-  }
   await wishlistStore.toggleWishlist(props.product.id, props.product.name)
 }
 </script>

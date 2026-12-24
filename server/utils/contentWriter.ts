@@ -195,9 +195,13 @@ export interface FormProductInput {
   age: string | null
   /** Описание, которое уже стоит в форме, — без разметки, как сведения о товаре */
   notes: string | null
+  /** Товар уже заведён: по номеру — корзины и избранное (24.12.2026) */
+  id?: string | null
 }
 
-export function formProductData(p: FormProductInput, colors: readonly string[]): string {
+interface Interest { carts: number, wishes: number }
+
+export function formProductData(p: FormProductInput, colors: readonly string[], interest: Interest | null = null): string {
   const notes = p.notes ? cleanCaption(p.notes.replace(/<[^>]*>/g, ' ')) : ''
   return [
     'ДАННЫЕ:',
@@ -207,6 +211,7 @@ export function formProductData(p: FormProductInput, colors: readonly string[]):
     `- Возраст: ${p.age ?? ''}`,
     colors.length ? groupVariantsLine(colors) : '',
     `- Что владелец уже написал о товаре (сведения, а не готовый текст; цены и телефоны не переносить):\n${notes || '(ничего)'}`,
+    interest && (interest.carts || interest.wishes) ? `- Интерес покупателей (сведения для вас, в текст не писать): в корзине у ${interest.carts} чел., в избранном у ${interest.wishes} чел.` : '',
   ].filter(Boolean).join('\n')
 }
 
@@ -640,7 +645,24 @@ export async function writerBrief(db: SupabaseClient, offerId: string, itemIndex
 
 /** То же для товара без поста — по вписанному в форму (24.12.2026) */
 export async function formWriterBrief(db: SupabaseClient, input: FormProductInput): Promise<WriterBrief> {
-  return briefOf(db, { name: input.name, article: input.article, form: true }, stops => formWriterDemand(db, input, stops))
+  const [brief, interest] = await Promise.all([
+    briefOf(db, { name: input.name, article: input.article, form: true }, stops => formWriterDemand(db, input, stops)),
+    interestOf(db, input),
+  ])
+  return { ...brief, interest }
+}
+
+/** Корзины и избранное — подсказка: не прочитались — Описатель пишет без них */
+async function interestOf(db: SupabaseClient, input: FormProductInput): Promise<Interest | null> {
+  if (!input.id)
+    return null
+  try {
+    return await productInterest(db, input.id)
+  }
+  catch (e) {
+    console.warn('[content-writer] корзины и избранное не прочитаны', (e as Error).message)
+    return null
+  }
 }
 
 async function briefOf(db: SupabaseClient, read: WriterBrief['read'], demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterBrief> {
@@ -662,12 +684,12 @@ async function briefOf(db: SupabaseClient, read: WriterBrief['read'], demandOf: 
  * товара. Ничего не сохраняет: текст ложится в поля формы, «Сохранить» — одобрение.
  */
 export async function writeFormProduct(db: SupabaseClient, input: FormProductInput, colors: readonly string[], photo: { mediaType: PhotoType, data: string } | null): Promise<WrittenOfferProduct> {
-  const lists = await siteLists(db)
+  const [lists, interest] = await Promise.all([siteLists(db), interestOf(db, input)])
   const result = await writeProduct(db, {
     lists,
     photo,
     source: 'form',
-    data: formProductData(input, colors),
+    data: formProductData(input, colors, interest),
     demandOf: stops => formWriterDemand(db, input, stops),
   })
   if (colors.length)
@@ -684,7 +706,7 @@ const inputText = (v: unknown, max: number): string | null => typeof v === 'stri
 export function formProductInput(raw: unknown): FormProductInput | null {
   const p = raw as Record<string, unknown> | undefined
   const name = inputText(p?.name, 300)
-  return name ? { name, brand: inputText(p!.brand, 120), article: inputText(p!.article, 80), age: inputText(p!.age, 80), notes: inputText(p!.notes, 6000) } : null
+  return name ? { name, brand: inputText(p!.brand, 120), article: inputText(p!.article, 80), age: inputText(p!.age, 80), notes: inputText(p!.notes, 6000), id: typeof p!.id === 'string' && /^[\da-f-]{36}$/i.test(p!.id) ? p!.id : null } : null
 }
 
 /** Главное фото из тела запроса формы; не то — null, текст пишется без фото */

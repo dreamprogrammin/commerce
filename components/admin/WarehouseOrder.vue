@@ -9,7 +9,7 @@ import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { useAdminRestockStore } from '@/stores/adminStore/adminRestockStore'
 import { formatPrice } from '@/utils/formatPrice'
 import { plural } from '@/utils/restockOrder'
-import { priceLines, stockLeftDays, WAREHOUSE_BAYS, warehouseOrders, warehouseQty } from '@/utils/warehouse'
+import { interestText, priceLines, stockLeftDays, WAREHOUSE_BAYS, warehouseOrders, warehouseQty } from '@/utils/warehouse'
 
 /*
  * «Пора заказать» под сценой склада (24.12.2026): отметить, поправить штуки,
@@ -183,6 +183,7 @@ const waiting = computed(() => orders.value.filter(o => !sentNames.value.has(o.s
                 <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
                   <span class="rounded-md px-2 font-bold" :class="g.stock > 0 ? 'bg-amber-100 text-amber-900' : 'bg-red-100 text-red-800'">{{ stockLeftDays(g) }}</span>
                   <span>{{ supplierOf(g) ?? 'Без поставщика' }}<template v-if="g.costPrice"> · {{ formatPrice(g.costPrice) }} ₸</template></span>
+                  <span v-if="interestText(g)" class="font-semibold text-primary" data-testid="warehouse-interest">{{ interestText(g) }}</span>
                 </span>
               </span>
             </button>
