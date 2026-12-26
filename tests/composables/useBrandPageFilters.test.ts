@@ -64,3 +64,63 @@ describe('useBrandPageFilters — границы ползунка цены', () 
     expect(fetchProducts).not.toHaveBeenCalled()
   })
 })
+
+/*
+ * Товары первой отрисовки приходят с сервера и кладутся в запрос начальными
+ * данными. Они обязаны относиться только к нетронутым фильтрам: до 26 декабря
+ * 2026 подставлялись под любой набор, запрос не уходил, и фильтр с сортировкой
+ * ничего не меняли, пока страницу открывали по прямой ссылке или из поиска.
+ */
+describe('useBrandPageFilters — фильтры отбирают товары и после первой отрисовки с сервера', () => {
+  const cheap = product('cheap', 4400, 3990)
+  const dear = product('dear', 17700, 15890)
+
+  it('ползунок: «до 4 000 ₸» уходит в запрос и меняет список', async () => {
+    const { state, fetchProducts } = setup([cheap, dear])
+    fetchProducts.mockResolvedValue({ products: [cheap], hasMore: false })
+    expect(state.products.value).toHaveLength(2)
+
+    state.commitPrice([state.priceRange.value.min, 4000])
+    await flushPromises()
+
+    expect(state.activeFiltersCount.value).toBe(1)
+    expect(fetchProducts).toHaveBeenCalledTimes(1)
+    const [filters] = fetchProducts.mock.calls[0]!
+    expect(filters.priceMax).toBe(4000)
+    expect(filters.priceMin).toBeUndefined()
+    expect(state.products.value.map(p => p.id)).toEqual(['cheap'])
+  })
+
+  it('материал, страна и сортировка — тоже', async () => {
+    const { state, fetchProducts } = setup([cheap, dear])
+    fetchProducts.mockResolvedValue({ products: [dear], hasMore: false })
+
+    state.toggleMaterial('7')
+    await flushPromises()
+    state.toggleCountry('3')
+    await flushPromises()
+    state.sortBy.value = 'price_desc'
+    await flushPromises()
+
+    expect(fetchProducts.mock.calls.map(([f]) => [f.materialIds, f.countryIds, f.sortBy])).toEqual([
+      [['7'], undefined, 'newest'],
+      [['7'], ['3'], 'newest'],
+      [['7'], ['3'], 'price_desc'],
+    ])
+    expect(state.products.value.map(p => p.id)).toEqual(['dear'])
+  })
+
+  it('сброс возвращает товары с сервера без нового запроса', async () => {
+    const { state, fetchProducts } = setup([cheap, dear])
+    fetchProducts.mockResolvedValue({ products: [cheap], hasMore: false })
+    state.commitPrice([state.priceRange.value.min, 4000])
+    await flushPromises()
+
+    state.resetFilters()
+    await flushPromises()
+
+    expect(state.products.value.map(p => p.id)).toEqual(['cheap', 'dear'])
+    expect(state.activeFiltersCount.value).toBe(0)
+    expect(fetchProducts).toHaveBeenCalledTimes(1)
+  })
+})

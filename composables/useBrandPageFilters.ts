@@ -6,7 +6,7 @@ import type {
   ProductWithGallery,
   SortByType,
 } from '@/types'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useProductsStore } from '@/stores/publicStore/productsStore'
 import { offerPrice } from '@/utils/offerSchema'
 import { failSsrOnDbError } from '@/utils/ssrDbError'
@@ -187,6 +187,8 @@ export function useBrandPageFilters(options: UseBrandPageFiltersOptions) {
   const queryClient = useQueryClient()
   if (options.ssrProducts)
     queryClient.setQueryData(queryKey.value, options.ssrProducts)
+  /** Ключ, под который пришли товары с сервера: фильтры и сортировка не тронуты. */
+  const ssrKey = hashKey(queryKey.value)
 
   const queryEnabled = computed(() => !!options.brandId.value)
 
@@ -202,8 +204,14 @@ export function useBrandPageFilters(options: UseBrandPageFiltersOptions) {
      *
      * Проверено запуском: с одним лишь `setQueryData` серверная разметка
      * оставалась со скелетоном и «0 товара» в счётчике.
+     *
+     * Функция, а не значение: значение подставлялось под ЛЮБОЙ ключ и
+     * считалось свежим две минуты. Покупатель двигал ползунок, счётчик
+     * фильтров загорался, а запрос не уходил и список не менялся. До 9
+     * октября 2026 это прикрывал лишний `refetch()` на странице, его убрали
+     * ради скорости. Посев относится только к нетронутым фильтрам.
      */
-    initialData: options.ssrProducts ?? undefined,
+    initialData: () => hashKey(queryKey.value) === ssrKey ? options.ssrProducts ?? undefined : undefined,
     queryFn: async () => {
       // ✅ Загружаем товары с рейтингами (avg_rating, review_count)
       const result = await productsStore.fetchProducts(
