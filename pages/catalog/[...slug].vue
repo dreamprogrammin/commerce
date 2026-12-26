@@ -15,6 +15,7 @@ import type {
   SortByType,
 } from '@/types'
 import type { CategoryFacts } from '@/utils/categoryFacts'
+import type { SectionProductLink } from '@/utils/sectionProducts'
 import { useQuery } from '@tanstack/vue-query'
 import { watchDebounced } from '@vueuse/core'
 import {
@@ -57,6 +58,7 @@ import { categoryFactsFromRows, composeCategoryFactsParagraph, insertAfterFirstP
 import { countProductsByCategory, isCategoryIndexable } from '@/utils/categoryLanding'
 import { validGtin } from '@/utils/gtin'
 import { merchantReturnPolicy, offerPrice, offerShippingDetails, stablePriceValidUntil, strikethroughPrice } from '@/utils/offerSchema'
+import { sectionProductLinks } from '@/utils/sectionProducts'
 import { composeCategoryMeta, composeCategoryOgLine, hasLegacyTemplateMarks } from '@/utils/seoDescription'
 import { failSsrOnDbError } from '@/utils/ssrDbError'
 
@@ -486,7 +488,8 @@ const { data: brandLandingAll } = await useAsyncData(
         .select('name, slug, price, final_price, stock_quantity, min_age_years, max_age_years, min_age_months, max_age_months, category_id, brand_id')
         .eq('is_active', true)
         .eq('brand_id', brandId)
-        .in('category_id', [...branch]),
+        .in('category_id', [...branch])
+        .order('name'),
       isBrandHub(activeBrandSeo.value?.name)
         ? supabase
             .from('products')
@@ -1606,9 +1609,9 @@ const minPrice = computed(() => {
  * `null` означает «сосчитать не удалось»; описание тогда просто обходится без
  * количества, а не показывает ноль.
  */
-const { data: categoryFacts } = await useAsyncData(
-  () => `catalog-facts-${currentCategorySlug.value}`,
-  async (): Promise<CategoryFacts | null> => {
+const { data: categoryBranch } = await useAsyncData(
+  () => `catalog-branch-${currentCategorySlug.value}`,
+  async (): Promise<{ facts: CategoryFacts, products: SectionProductLink[] } | null> => {
     if (currentCategorySlug.value === 'all')
       return null
 
@@ -1640,14 +1643,30 @@ const { data: categoryFacts } = await useAsyncData(
 
     const { data, error } = await supabase
       .from('products')
-      .select('brand_id, price, final_price, stock_quantity, min_age_months, brands(name)')
+      .select('name, slug, brand_id, price, final_price, stock_quantity, min_age_months, brands(name)')
       .in('category_id', ids)
       .eq('is_active', true)
+      .order('name')
 
-    return error || !data ? null : categoryFactsFromRows(data)
+    return error || !data
+      ? null
+      : { facts: categoryFactsFromRows(data), products: sectionProductLinks(data, PAGE_SIZE) }
   },
   { watch: [currentCategorySlug] },
 )
+const categoryFacts = computed(() => categoryBranch.value?.facts ?? null)
+
+/*
+ * «Все товары раздела» ссылками под сеткой — чтобы робот видел не только
+ * первую дюжину (utils/sectionProducts.ts). На связке «раздел + бренд» —
+ * товары связки, они уже выбраны для её текста.
+ */
+const allProductLinks = computed(() => activeBrandSlug.value
+  ? sectionProductLinks(brandLandingProducts.value, PAGE_SIZE)
+  : categoryBranch.value?.products ?? [])
+const allProductsTitle = computed(() => activeBrandSlug.value && activeBrandName.value
+  ? `Все товары ${activeBrandName.value} в разделе`
+  : 'Все товары раздела')
 
 const categoryProductsCount = computed(() => categoryFacts.value?.count ?? null)
 
@@ -3152,6 +3171,13 @@ else {
         </Transition>
       </div>
     </div>
+
+    <!-- Все товары раздела ссылками: в сетке их 12, остальные — за кнопкой. -->
+    <CategoryProductList
+      v-if="!hasActiveFilters"
+      :title="allProductsTitle"
+      :links="allProductLinks"
+    />
 
     <!-- Другие бренды внизу (показываем только когда бренд уже выбран) -->
     <CategoryBrands
