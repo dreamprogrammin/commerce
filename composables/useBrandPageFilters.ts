@@ -8,6 +8,7 @@ import type {
 } from '@/types'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useProductsStore } from '@/stores/publicStore/productsStore'
+import { offerPrice } from '@/utils/offerSchema'
 import { failSsrOnDbError } from '@/utils/ssrDbError'
 
 export type BrandPageContext = 'brand' | 'line'
@@ -234,9 +235,14 @@ export function useBrandPageFilters(options: UseBrandPageFiltersOptions) {
       if (data) {
         products.value = data
 
-        // Calculate price range from first load
+        /*
+         * Границы ползунка — по цене со скидкой: её видит покупатель, по ней
+         * же отбирает `get_filtered_products`. До 26 декабря 2026 бралась
+         * зачёркнутая `price`: у Huanger ползунок начинался с 4 400 ₸, хотя
+         * самый дешёвый товар стоил 3 990.
+         */
         if (!priceRangeInitialized && data.length > 0) {
-          const prices = data.map(p => Number(p.price)).filter(p => p > 0)
+          const prices = data.map(p => offerPrice(p)).filter(p => p > 0)
           if (prices.length > 0) {
             const min = Math.floor(Math.min(...prices) / 100) * 100
             const max = Math.ceil(Math.max(...prices) / 100) * 100
