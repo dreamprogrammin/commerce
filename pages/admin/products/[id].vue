@@ -362,6 +362,7 @@ async function handleUpdate(payload: {
         ref="productForm"
         :initial-data="data"
         :ai-fill="aiFill"
+        :describer="groupConfirm === 'none'"
         @update="handleUpdate"
       >
         <template #variants="{ preview }">

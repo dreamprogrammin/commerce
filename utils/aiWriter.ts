@@ -1,6 +1,7 @@
 import type { AiRequestUsage, WriterBudget } from './aiCost'
 import type { AkSentPhrase } from './aiKnowledge'
 import type { DemandPhrase } from './writerDemand'
+import { plural } from './restockOrder'
 
 /**
  * «Тексты для сайта» (23 ноября 2026) — что отвечает сервер
@@ -71,6 +72,48 @@ export interface WrittenOfferProduct extends WrittenProduct {
   eyes?: 'fresh' | 'checked' | 'no_money' | 'off' | 'limit' | 'failed' | 'none'
   /** Ушли ли модели слова из базы знаний «Как ищут покупатели» */
   knowledge?: boolean
+}
+
+/** Что Описатель знает о товаре до нажатия «Сгенерировать» (24.12.2026) */
+export interface WriterBrief {
+  /** Читатель: что прочитано в посте; form — поста нет, взято вписанное в форму */
+  read: { name: string, article: string | null, form?: boolean }
+  /** Оценщик: запросы покупателей и поисков в месяц — главный первым */
+  demand: DemandPhrase[]
+  /** Свежая выдача Google по виду товара; не смотрели 30 дней — null */
+  serp: { total: number, shops: number } | null
+  /** Слов о таком товаре в базе «Как ищут покупатели» */
+  words: number
+  /** Запросов, по которым Google уже показывает сайт */
+  site: number
+  /** Правил владельца и эталонов товаров */
+  rules: number
+  gold: number
+  /** Продавец: у скольких человек этот товар в корзине и в избранном; товар ещё не заведён — нет */
+  interest?: { carts: number, wishes: number } | null
+}
+
+export interface BriefLine { who: 'reader' | 'assessor' | 'main' | 'seller' | 'you', name: string, text: string }
+
+/** Кто что передал Описателю — строками карточки; пустое названо прямо, а не спрятано */
+export function briefLines(b: WriterBrief): BriefLine[] {
+  const count = (n: number, one: string, few: string, many: string) => `${n.toLocaleString('ru-RU')} ${plural(n, one, few, many)}`
+  const [main, ...more] = b.demand
+  const demand = main
+    ? `«${main.phrase}» ищут ${count(main.volume, 'раз', 'раза', 'раз')} в месяц${more.length ? `, и ещё ${count(more.length, 'запрос', 'запроса', 'запросов')}` : ''}`
+    : 'Сколько ищут этот товар, пока неизвестно'
+  const known = [b.words ? count(b.words, 'слово покупателей', 'слова покупателей', 'слов покупателей') : '', b.site ? count(b.site, 'запрос, по которому нас видно в Google', 'запроса, по которым нас видно в Google', 'запросов, по которым нас видно в Google') : ''].filter(Boolean)
+  const yours = [b.rules ? count(b.rules, 'правило', 'правила', 'правил') : '', b.gold ? count(b.gold, 'эталон', 'эталона', 'эталонов') : ''].filter(Boolean)
+  const wanted = [b.interest?.carts ? `В корзине у ${count(b.interest.carts, 'человека', 'человек', 'человек')}` : '', b.interest?.wishes ? `в избранном у ${count(b.interest.wishes, 'человека', 'человек', 'человек')}` : ''].filter(Boolean)
+  if (wanted[0])
+    wanted[0] = wanted[0][0]!.toUpperCase() + wanted[0].slice(1)
+  return [
+    { who: 'reader', name: 'Читатель', text: `${b.read.form ? 'Поста нет, беру из формы' : 'Из поста'}: «${b.read.name}»${b.read.article ? `, арт. ${b.read.article}` : ''}` },
+    { who: 'assessor', name: 'Оценщик', text: `${demand}${b.serp ? `. В выдаче Google магазинов ${b.serp.shops} из ${b.serp.total}` : ''}` },
+    { who: 'main', name: 'Библиотека', text: known.length ? known.join(' и ') : 'О таком товаре пока ничего не накоплено' },
+    ...(b.interest ? [{ who: 'seller' as const, name: 'Продавец', text: wanted.length ? wanted.join(', ') : 'В корзинах и избранном этого товара сейчас нет' }] : []),
+    { who: 'you', name: 'Вы', text: yours.length ? yours.join(' и ') : 'Правил и эталонов пока нет' },
+  ]
 }
 
 /**

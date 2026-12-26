@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { categoryStaticText } from '../../constants/categoryStaticText'
-import { SHOP } from '../../constants/shop'
+import { SHOP_PICKUP } from '../../constants/shop'
 import {
   ageBreakdown,
   categoryFactsFromRows,
@@ -218,8 +218,7 @@ describe('«Радиоуправляемые машинки»: вопросы с
   it('где забрать — адрес и часы из constants/shop.ts, первым среди написанных', () => {
     const [pickup] = categoryStaticText['radioupravlyaemye-mashinki']!.faq
     expect(pickup!.q).toBe('Где забрать радиоуправляемую машинку в Алматы?')
-    expect(pickup!.a).toContain(SHOP.street)
-    expect(pickup!.a).toContain(SHOP.openingHoursHuman)
+    expect(pickup!.a).toContain(SHOP_PICKUP)
     expect(plain(pickup!.a)).toContain('Курьер по Алматы — 1 000 ₸, от 15 000 ₸ — бесплатно')
   })
 })
@@ -296,8 +295,7 @@ describe('конструкторы: цифры', () => {
   it('где купить — первым среди написанных вопросов хаба, с адресом и часами', () => {
     const [where] = HUB_STATIC.faq
     expect(where!.q).toBe('Где купить конструктор в Алматы?')
-    expect(where!.a).toContain(SHOP.street)
-    expect(where!.a).toContain(SHOP.openingHoursHuman)
+    expect(where!.a).toContain(SHOP_PICKUP)
   })
 
   it('абзац встаёт в HTML сразу за первым абзацем, с экранированием', () => {
@@ -369,8 +367,7 @@ describe('«Куклы ЛОЛ» и «Толокары»: цифры', () => {
     for (const [entry, q] of [[LOL_STATIC, 'Где купить куклу ЛОЛ в Алматы?'], [TOLOKAR_STATIC, 'Где купить толокар в Алматы?']] as const) {
       const [where] = entry.faq
       expect(where!.q).toBe(q)
-      expect(where!.a).toContain(SHOP.street)
-      expect(where!.a).toContain(SHOP.openingHoursHuman)
+      expect(where!.a).toContain(SHOP_PICKUP)
       expect(plain(where!.a)).toContain('Курьер по Алматы — 1 000 ₸, от 15 000 ₸ — бесплатно')
     }
   })

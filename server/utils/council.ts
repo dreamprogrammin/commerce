@@ -75,7 +75,7 @@ const almatyDay = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asi
 
 /** Сырые цифры агентов за период */
 export async function councilRaw(db: SupabaseClient, from: string, to: string): Promise<CouncilRaw> {
-  const [log, refreshes, demand, results, pending, created, offers, offersRead, waiting, checks, products, words, orders, serverCarts, guestCarts, unanswered] = await Promise.all([
+  const [log, refreshes, demand, results, pending, created, offers, offersRead, waiting, checks, products, words, orders, serverCarts, guestCarts, unanswered, wishes] = await Promise.all([
     db.from('ai_agent_log').select('task, status, summary, at').gte('at', from).lt('at', to).order('id').limit(2000),
     db.from('ai_knowledge_refreshes').select('id, phrases, new_phrases').gte('created_at', from).lt('created_at', to).order('id'),
     db.rpc('market_demand_summary'),
@@ -92,6 +92,7 @@ export async function councilRaw(db: SupabaseClient, from: string, to: string): 
     db.from('server_carts').select('items, total_amount').gte('updated_at', from).lt('updated_at', to).limit(5000),
     db.from('guest_carts').select('items, total_amount').gte('updated_at', from).lt('updated_at', to).limit(5000),
     db.from('product_questions').select('id', { count: 'exact', head: true }).is('answer_text', null).eq('is_auto_generated', false),
+    loadWishlist(db, { from, to }),
   ])
   for (const r of [log, refreshes, results, pending, created, offers, offersRead, waiting, products, orders, serverCarts, guestCarts, unanswered]) {
     if (r.error)
@@ -160,13 +161,16 @@ export async function councilRaw(db: SupabaseClient, from: string, to: string): 
     }
   }
   const topIds = [...qty.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+  const topWishes = [...wishCounts(wishes.rows).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
   let cartTop: CouncilRaw['seller']['cartTop'] = []
-  if (topIds.length) {
-    const names = await db.from('products').select('id, name').in('id', topIds.map(([id]) => id))
+  let wishTop: CouncilRaw['seller']['wishTop'] = []
+  if (topIds.length || topWishes.length) {
+    const names = await db.from('products').select('id, name').in('id', [...topIds, ...topWishes].map(([id]) => id))
     if (names.error)
       fail(names.error)
     const name = new Map((names.data ?? []).map(p => [p.id as string, String(p.name).split(' — ')[0]!]))
     cartTop = topIds.filter(([id]) => name.has(id)).map(([id, q]) => ({ name: name.get(id)!, qty: q }))
+    wishTop = topWishes.filter(([id]) => name.has(id)).map(([id, people]) => ({ name: name.get(id)!, people }))
   }
 
   return {
@@ -195,6 +199,7 @@ export async function councilRaw(db: SupabaseClient, from: string, to: string): 
       carts: filled.length,
       cartsSum: filled.reduce((s, c) => s + Number(c.total_amount ?? 0), 0),
       cartTop,
+      wishTop,
       unanswered: unanswered.count ?? 0,
     },
   }

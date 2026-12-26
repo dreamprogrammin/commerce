@@ -20,7 +20,7 @@
  * и без них вышло бы «…100ежедневно…». Перед точкой — неразрывный пробел,
  * чтобы строка переносилась после неё, а не начиналась с неё.
  */
-import { SHOP } from '@/constants/shop'
+import { SHOP, SHOP_ADDRESS_PUBLIC } from '@/constants/shop'
 
 withDefaults(defineProps<{
   /** `center` — по центру на телефоне, как заголовок бренда и серии. */
@@ -67,6 +67,7 @@ const hours = `${SHOP.opens.replace(/^0/, '')}–${SHOP.closes}`
       ]"
       aria-hidden="true"
     />
-    <span>Самовывоз бесплатно: {{ street }}<template v-if="house">&nbsp;{{ house }}</template>&nbsp;· <span class="whitespace-nowrap">ежедневно {{ hours }}</span>&nbsp;· <span class="whitespace-nowrap">оплата Kaspi или наличными</span></span>
+    <span v-if="!SHOP_ADDRESS_PUBLIC">Самовывоз в Алматы бесплатно&nbsp;· <span class="whitespace-nowrap">оплата Kaspi или наличными</span></span>
+    <span v-else>Самовывоз бесплатно: {{ street }}<template v-if="house">&nbsp;{{ house }}</template>&nbsp;· <span class="whitespace-nowrap">ежедневно {{ hours }}</span>&nbsp;· <span class="whitespace-nowrap">оплата Kaspi или наличными</span></span>
   </p>
 </template>

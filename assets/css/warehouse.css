@@ -1,0 +1,410 @@
+/* «Склад Ухтышки» на «Умном закупе» (24.12.2026): components/admin/Warehouse.vue */
+@layer components {
+  .wh {
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--background);
+    box-shadow: 0 1px 3px rgb(28 39 64 / 0.1);
+  }
+  .wh-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 14px 16px 12px;
+    font-size: 15px;
+    line-height: 21px;
+  }
+  .wh-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 14px 6px 12px;
+    border-radius: 999px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .wh-pill i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: currentcolor;
+  }
+  .wh-blue {
+    background: #e3eefe;
+    color: #1a5bbb;
+  }
+  .wh-amber {
+    background: #fff1d2;
+    color: #7a4a00;
+  }
+  .wh-green {
+    background: #ddf7e6;
+    color: #0b6b35;
+  }
+  .wh-red {
+    background: #ffe3de;
+    color: #a32a15;
+  }
+
+  .wh-view {
+    position: relative;
+    overflow: hidden;
+    margin: 0 8px;
+    min-height: 480px;
+  }
+  .wh-scene {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform-origin: 0 0;
+    color: #1c2740;
+  }
+  .wh-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: block;
+    overflow: visible;
+  }
+
+  .wh-plate,
+  .wh-wood,
+  .wh-sign,
+  .wh-name {
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-weight: 700;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .wh-plate {
+    padding: 3px 10px;
+    border-radius: 9px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(74 46 12 / 0.22);
+  }
+  .wh-plate b,
+  .wh-wood b {
+    margin-left: 6px;
+    font-weight: 800;
+  }
+  .wh-wood {
+    padding: 2px 9px;
+    border-radius: 8px;
+    border: 1.5px solid #ddb079;
+    background: #fcebd0;
+    color: #6e4517;
+  }
+  .wh-sign {
+    padding: 5px 16px;
+    border-radius: 12px;
+    border: 3px solid #ddb079;
+    background: #fcebd0;
+    color: #6e4517;
+    font-size: 18px;
+    line-height: 22px;
+    font-weight: 800;
+  }
+  .wh-link:hover {
+    color: #1163df;
+  }
+  /* Нажимается вокруг подписи: сама она ниже 24 px */
+  .wh-link::after,
+  .wh-name::after {
+    content: '';
+    position: absolute;
+    inset: -9px -4px;
+  }
+  .wh-name {
+    padding: 1px 9px;
+    border-radius: 9px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(74 46 12 / 0.22);
+    cursor: pointer;
+  }
+  .wh-name:hover {
+    color: #1163df;
+  }
+  .wh-name.wh-lit {
+    background: #1c2740;
+    color: #fff;
+  }
+
+  .wh-bay {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .wh-bay:hover {
+    background: rgb(255 255 255 / 0.35);
+  }
+  .wh-bay.wh-on {
+    box-shadow: inset 0 0 0 2.5px #1163df;
+  }
+  .wh-goods {
+    display: flex;
+    gap: 3px;
+    margin-bottom: 1px;
+  }
+  .wh-goods > span {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .wh-thing {
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(74 46 12 / 0.3);
+  }
+  .wh-thing img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .wh-gap {
+    border: 1.6px dashed #c08f56;
+  }
+  .wh-tag {
+    padding: 0 7px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .wh-tag-low {
+    background: #fff1d2;
+    color: #6b4100;
+  }
+  .wh-tag-out {
+    background: #ffe3de;
+    color: #a32a15;
+  }
+  .wh-tag-ok {
+    background: #ddf7e6;
+    color: #0b6b35;
+  }
+  .wh-tag-off {
+    background: #eef1f5;
+    color: #4e5c74;
+  }
+
+  .wh-bot {
+    position: absolute;
+  }
+  .wh-parcel .wh-layer { left: 5px; top: 1px; border-radius: 3px; background: #fff; }
+  .wh-parcel {
+    position: absolute;
+    width: 32px;
+    height: 34px;
+    border-radius: 4px;
+    border-top: 7px solid rgb(255 255 255 / 0.55);
+    animation: wh-ride 1.1s cubic-bezier(0.4, 0, 0.3, 1);
+  }
+
+  .wh-bubble {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 9px 13px;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgb(74 46 12 / 0.2);
+    font-size: 13px;
+    line-height: 17px;
+  }
+  .wh-bubble > b {
+    font-weight: 700;
+    font-size: 14px;
+    line-height: 18px;
+  }
+  .wh-bubble > span {
+    color: #4e5c74;
+  }
+  .wh-bubble > a {
+    font-weight: 700;
+    color: #1163df;
+  }
+  .wh-bubble > a:hover {
+    text-decoration: underline;
+  }
+  .wh-bubble > i {
+    position: absolute;
+    bottom: -6px;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: #fff;
+    transform: rotate(45deg);
+  }
+
+  .wh-board {
+    position: absolute;
+    left: 862px;
+    top: 104px;
+    width: 152px;
+    height: 130px;
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 17px;
+  }
+  .wh-board > b {
+    text-align: center;
+  }
+  .wh-board > span {
+    color: #4e5c74;
+  }
+  .wh-board > span b {
+    color: #1c2740;
+  }
+  .wh-board small {
+    display: block;
+    font-size: 13px;
+  }
+
+  .wh-plan {
+    border-top: 1px solid var(--border);
+    padding: 0 16px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .wh-plan summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    cursor: pointer;
+    font-weight: 600;
+    list-style: none;
+  }
+  .wh-plan summary::-webkit-details-marker {
+    display: none;
+  }
+  .wh-plan[open] summary svg {
+    transform: rotate(180deg);
+  }
+  .wh-plan ol {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 12px;
+  }
+  .wh-plan li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .wh-plan small {
+    display: block;
+    font-size: 13px;
+    color: var(--muted-foreground);
+  }
+  .wh-plan p {
+    padding-bottom: 14px;
+    color: var(--muted-foreground);
+  }
+  .wh-mark {
+    flex-shrink: 0;
+    min-width: 104px;
+    padding: 0 8px;
+    border-radius: 8px;
+    background: #eef1f5;
+    color: #4e5c74;
+    font-size: 13px;
+    text-align: center;
+  }
+  .wh-mark-done {
+    background: #ddf7e6;
+    color: #0b6b35;
+  }
+  .wh-mark-run {
+    background: #e3eefe;
+    color: #1a5bbb;
+  }
+  .wh-mark-fail {
+    background: #ffe3de;
+    color: #a32a15;
+  }
+
+  /* Строка «Пора заказать»: на узком месте штуки и сумма — под названием */
+  .wh-row {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 10px 16px;
+  }
+  .wh-row > button {
+    grid-column: 2 / 4;
+  }
+  .wh-row > :is(.wh-step, .wh-assign) {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .wh-step {
+    display: grid;
+    grid-template-columns: 44px 40px 44px;
+    align-items: center;
+    border-radius: 12px;
+    background: #f1f4f8;
+    text-align: center;
+    font-weight: 800;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  .wh-step button {
+    display: flex;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  .wh-step button:hover {
+    background: #e3e9f1;
+  }
+  .wh-step button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .wh-sum {
+    text-align: right;
+    font-size: 15px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (width >= 1024px) {
+    .wh-row {
+      grid-template-columns: 22px minmax(0, 1fr) 132px 96px;
+      padding: 8px 20px;
+    }
+    .wh-row > button,
+    .wh-row > :is(.wh-step, .wh-assign) {
+      grid-column: auto;
+    }
+  }
+
+  @keyframes wh-ride {
+    from {
+      transform: translateX(-90px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wh-parcel {
+      animation: none;
+    }
+  }
+}

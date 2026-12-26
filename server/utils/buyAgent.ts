@@ -1,28 +1,27 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BuyCandidate, BuyFacts, BuyText } from '~/utils/buyTeam'
+import type { BuyFacts, BuyText } from '~/utils/buyTeam'
 import { agentDayStart } from '~/utils/aiAgentDrafts'
 import { aiRequestUsd } from '~/utils/aiCost'
 import { savedOfferTexts } from '~/utils/aiWriter'
-import { BUY_BUDGET_USD, BUY_TASKS, buyFailures, COLLECT_EVERY_MS, DESCRIBE_FAILS_PER_DAY, DESCRIBE_PER_DAY, describeCandidates, isSince } from '~/utils/buyTeam'
+import { BUY_BUDGET_USD, BUY_DESCRIBE_TASK, BUY_TASKS, buyFailures, COLLECT_EVERY_MS, DESCRIBER_TASKS, isSince } from '~/utils/buyTeam'
 import { GUESS_DUE_FILTER } from '~/utils/offerGuess'
 import { QUERIES_DUE_FILTER } from '~/utils/offerQueries'
-import { stockMatchesFor } from '~/utils/offerStock'
 import { SERP_FAILS_PER_DAY, SERP_PER_DAY, serpDue } from '~/utils/serpCheck'
 import { agentSpent, logEntry } from './aiKnowledgeCleanup'
-import { aiLeased, aiLeaseHeld, aiLeaseRows, BUY_ASSESS_LEASE, BUY_COLLECT_LEASE, BUY_DESCRIBE_LEASE, BUY_LEASE_KEYS, BUY_SERP_LEASE } from './aiLease'
+import { aiLeased, aiLeaseHeld, aiLeaseRows, BUY_ASSESS_LEASE, BUY_COLLECT_LEASE, BUY_LEASE_KEYS, BUY_SERP_LEASE } from './aiLease'
 import { aiTaskModel } from './aiProviders'
-import { writeOfferProduct } from './contentWriter'
 import { serpCheckedAt, serpCheckPhrase } from './serpCheck'
 import { fillOfferGuesses } from './supplierGuess'
-import { collectSupplierOffers, loadStockContext } from './supplierOffers'
+import { collectSupplierOffers } from './supplierOffers'
 import { fillOfferQueries } from './supplierQueries'
-import { offerItemsReader, visionModel } from './supplierVision'
+import { visionModel } from './supplierVision'
 import { recordTelegramFlood, writerBudget } from './usageMeters'
 
 /*
  * Роботы «Умного закупа» (11.12.2026): Читатель собирает и читает посты
  * каналов, Оценщик подбирает новинкам запросы и раз в день спрашивает
- * DataForSEO, Описатель пишет тексты новинкам с высоким спросом. Их будит
+ * DataForSEO. Описатель с 24.12.2026 сам не пишет — только по кнопке владельца
+ * в форме товара (server/utils/contentWriter.ts). Остальных будит
  * Главный — обход в макете админки, как у «Прокачать ИИ». Логика решений —
  * utils/buyTeam.ts; здесь — база, аренды и журнал.
  *
@@ -34,8 +33,6 @@ import { recordTelegramFlood, writerBudget } from './usageMeters'
 
 /** Товары поставщиков живут 30 дней — как OFFER_DAYS в supplierOffers.ts */
 const OFFER_DAYS = 30
-/** Сколько кандидатов Описателя сверять с текстами и нашим складом за раз */
-const DESCRIBE_LOOK = 60
 
 function fail(error: { message: string }): never {
   throw createError({ statusCode: 500, message: error.message })
@@ -84,13 +81,6 @@ async function todayLog(db: SupabaseClient, now: Date) {
   return (data ?? []) as { task: string, status: string, details: { offer_id?: unknown, item?: unknown } | null }[]
 }
 
-/** `id:номер` товаров, на которых Описатель сегодня сбоил: второй раз за день за них не платим */
-function failedItems(log: Awaited<ReturnType<typeof todayLog>>): Set<string> {
-  return new Set(log
-    .filter(l => l.task === BUY_TASKS.describe && l.status === 'failed' && typeof l.details?.offer_id === 'string')
-    .map(l => `${l.details!.offer_id}:${Number(l.details!.item ?? 0)}`))
-}
-
 const isDue = (collectedAt: string | null, now: Date) => !collectedAt || Date.parse(collectedAt) < now.getTime() - COLLECT_EVERY_MS
 
 /**
@@ -110,42 +100,6 @@ async function failedChannels(db: SupabaseClient, now: Date): Promise<Map<string
       out.set(d.channel_id, typeof d.error === 'string' ? d.error : null)
   }
   return out
-}
-
-/**
- * Очередь Описателя: товары новых постов с высоким спросом — без текста, не
- * лежащие у нас (артикул совпал с нашим товаром — это «Дозаказать», а не новинка)
- * и без сбоя сегодня. volumes — ответы DataForSEO (supplier_offer_demand)
- */
-async function describeQueue(db: SupabaseClient, now: Date, volumes: Record<string, number | null>, failed: Set<string>): Promise<BuyCandidate[]> {
-  const { data, error } = await db.from('supplier_offers')
-    .select('id, search_queries')
-    .eq('status', 'new')
-    .gte('posted_at', sinceIso(now))
-    .not('search_queries', 'is', null)
-  if (error)
-    fail(error)
-  const top = describeCandidates(data ?? [], volumes, failed)
-  if (!top.length)
-    return []
-  const look = top.slice(0, DESCRIBE_LOOK)
-  const [rows, stock, items] = await Promise.all([
-    db.from('supplier_offers').select('id, read_items, written_texts').in('id', [...new Set(look.map(c => c.offerId))]),
-    loadStockContext(db),
-    offerItemsReader(),
-  ])
-  if (rows.error)
-    fail(rows.error)
-  const byId = new Map(((rows.data ?? []) as { id: string, read_items: unknown, written_texts: unknown }[]).map(r => [r.id, r]))
-  return look.filter((c) => {
-    const row = byId.get(c.offerId)
-    if (!row || savedOfferTexts(row.written_texts)[String(c.item)])
-      return false
-    const it = items(row.read_items)?.[c.item]
-    if (!it?.name)
-      return false
-    return !stock || !stockMatchesFor(it.article, stock, null).length
-  })
 }
 
 /** Ответы DataForSEO по фразам новинок; миграции точного спроса нет — null */
@@ -186,8 +140,7 @@ async function dueCount(db: SupabaseClient, now: Date, filter: string): Promise<
 
 /**
  * Сводка для обхода: у кого из троих есть работа. Читается при открытии
- * админки и после каждого шага, не в пульсе: очередь Описателя — сверка
- * новинок с ответами DataForSEO и нашим складом.
+ * админки и после каждого шага, не в пульсе.
  */
 export async function buyFacts(db: SupabaseClient, now = new Date()): Promise<BuyFacts> {
   const [channels, queries, guess, demand, lastRun, demandKey, aiKeys, readModel, writeModel, money, leases, log, broken] = await Promise.all([
@@ -210,18 +163,15 @@ export async function buyFacts(db: SupabaseClient, now = new Date()): Promise<Bu
   const keyed = new Set(aiKeys.error ? [] : ((aiKeys.data ?? []) as { provider: string }[]).map(k => k.provider))
   const providerOf = (spec: string) => spec.slice(0, spec.indexOf('/'))
   const held = (key: string) => {
-    const lease = [BUY_COLLECT_LEASE, BUY_ASSESS_LEASE, BUY_SERP_LEASE, BUY_DESCRIBE_LEASE].find(l => l.key === key)!
+    const lease = [BUY_COLLECT_LEASE, BUY_ASSESS_LEASE, BUY_SERP_LEASE].find(l => l.key === key)!
     return aiLeaseHeld(leases.find(r => r.key === key), lease, now)
   }
   const chRows = channels.error ? null : (channels.data ?? []) as { id: string, collected_at: string | null }[]
   const failing = chRows?.filter(c => isDue(c.collected_at, now) && broken.has(c.id)) ?? []
   const last = chRows?.map(c => c.collected_at).filter((v): v is string => !!v).sort().at(-1) ?? null
   const runAt = lastRun.error ? null : (lastRun.data?.[0] as { requested_at: string } | undefined)?.requested_at ?? null
-  const failed = failedItems(log)
-  const describedToday = log.filter(l => l.task === BUY_TASKS.describe && l.status === 'done').length
-  const describeFails = log.filter(l => l.task === BUY_TASKS.describe && l.status === 'failed').length
-  const [queue, texts, serpDueList] = await Promise.all([
-    demand ? describeQueue(db, now, demand.volumes ?? {}, failed) : null,
+  const [words, texts, serpDueList] = await Promise.all([
+    buyerWordsCount(db),
     buyTexts(db, now),
     demand ? serpQueue(db, now, demand.guess_volumes ?? {}) : null,
   ])
@@ -255,12 +205,14 @@ export async function buyFacts(db: SupabaseClient, now = new Date()): Promise<Bu
           failing: log.filter(l => l.task === BUY_TASKS.serp && l.status === 'failed').length >= SERP_FAILS_PER_DAY,
         }
       : null,
-    describe: queue
-      ? { candidates: queue.length, today: describedToday, perDay: DESCRIBE_PER_DAY, failing: describeFails >= DESCRIBE_FAILS_PER_DAY, pending: texts.filter(x => x.status === 'new').length }
-      : null,
+    describe: {
+      today: log.filter(l => DESCRIBER_TASKS.includes(l.task) && l.status === 'done').length,
+      words,
+      pending: texts.filter(x => x.status === 'new').length,
+    },
     key: { read: keyed.has(providerOf(readModel)), write: providerOf(writeModel) === 'anthropic' && keyed.has('anthropic') },
     money,
-    busy: { collecting: held(BUY_COLLECT_LEASE.key), assessing: held(BUY_ASSESS_LEASE.key), checking: held(BUY_SERP_LEASE.key), describing: held(BUY_DESCRIBE_LEASE.key) },
+    busy: { collecting: held(BUY_COLLECT_LEASE.key), assessing: held(BUY_ASSESS_LEASE.key), checking: held(BUY_SERP_LEASE.key) },
     failed: buyFailures(log),
   }
 }
@@ -431,55 +383,15 @@ export async function buySerp(db: SupabaseClient, adminId: string | null, now = 
 
 export interface BuyDescribeRun { off?: BuyOff, name?: string, offerId?: string, item?: number, volume?: number, more?: boolean, error?: string }
 
-/** Описатель: текст для сайта самой ходовой новинке без текста — черновиком, на сайт только через «На сайт» */
-export async function buyDescribe(db: SupabaseClient, adminId: string | null, now = new Date()): Promise<BuyDescribeRun> {
-  if (moneyOut(await buyMoney(db, now)))
-    return { off: 'money' }
-  const log = await todayLog(db, now)
-  const done = log.filter(l => l.task === BUY_TASKS.describe && l.status === 'done').length
-  if (done >= DESCRIBE_PER_DAY)
-    return { off: 'limit' }
-  if (log.filter(l => l.task === BUY_TASKS.describe && l.status === 'failed').length >= DESCRIBE_FAILS_PER_DAY)
-    return { off: 'failing' }
-  const r = await aiLeased(db, BUY_DESCRIBE_LEASE, async (): Promise<BuyDescribeRun> => {
-    const demand = await offerDemand(db)
-    const queue = demand ? await describeQueue(db, now, demand.volumes ?? {}, failedItems(log)) : []
-    const c = queue[0]
-    if (!c)
-      return { off: 'none' }
-    try {
-      const w = await writeOfferProduct(db, c.offerId, c.item)
-      const u = w.usage ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
-      const cost = aiRequestUsd(w.model, u) ?? 0
-      await logEntry(db, {
-        task: BUY_TASKS.describe,
-        status: 'done',
-        summary: `«${w.name}» — ${c.volume} поисков в месяц по «${c.phrase}»`,
-        details: { offer_id: c.offerId, item: c.item, name: w.name, phrase: c.phrase, volume: c.volume },
-        model: w.model,
-        input: u.input + u.cacheWrite + u.cacheRead,
-        output: u.output,
-        cost,
-        adminId,
-      })
-      return { name: w.name, offerId: c.offerId, item: c.item, volume: c.volume, more: queue.length > 1 && done + 1 < DESCRIBE_PER_DAY }
-    }
-    catch (e) {
-      await logEntry(db, { task: BUY_TASKS.describe, status: 'failed', summary: message(e), details: { offer_id: c.offerId, item: c.item }, adminId })
-      return { error: message(e) }
-    }
-  })
-  return r === 'busy' ? { off: 'busy' } : r
-}
-
 /**
- * Тексты Описателя за 30 дней — для «На одобрение»: что написано, по какой
+ * Тексты, которые Описатель писал сам до 24.12.2026, за 30 дней — для «На
+ * одобрение»: они оплачены, решает владелец. Что написано, по какой
  * фразе и сколько её ищут; status — что с постом (new — ждёт владельца).
  * Текст живёт у товара поставщика (written_texts): «На сайт» берёт его, не
  * прося модель снова.
  */
 export async function buyTexts(db: SupabaseClient, now = new Date()): Promise<BuyText[]> {
-  const { data, error } = await db.from('ai_agent_log').select('details').eq('task', BUY_TASKS.describe).eq('status', 'done').gte('at', sinceIso(now)).order('id', { ascending: false }).limit(300)
+  const { data, error } = await db.from('ai_agent_log').select('details').eq('task', BUY_DESCRIBE_TASK).eq('status', 'done').gte('at', sinceIso(now)).order('id', { ascending: false }).limit(300)
   if (error)
     fail(error)
   const seen = new Set<string>()

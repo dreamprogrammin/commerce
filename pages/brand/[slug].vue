@@ -57,7 +57,7 @@ const { data: brand, pending: brandPending, error: brandError } = await useAsync
     // Сбой запроса — не «бренда нет»: иначе 404 лёг бы в кеш ISR
     if (error)
       throw error
-    return data ?? null
+    return withoutShopAddress(data ?? null)
   },
 )
 failSsrOnDbError(brandError.value, 'бренд')

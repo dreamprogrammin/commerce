@@ -3,6 +3,8 @@ import { storeToRefs } from 'pinia'
 
 import { computed } from 'vue'
 import { profilePageShell } from '@/lib/shell'
+import { useAuthStore } from '@/stores/core/useAuthStore'
+import { useModalStore } from '@/stores/modal/useModalStore'
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
 
 definePageMeta({
@@ -16,21 +18,24 @@ useHead({ title: 'Избранное' })
 const wishlistStore = useWishlistStore()
 const { wishlistProducts: products, isLoading } = storeToRefs(wishlistStore)
 
+const { isLoggedIn } = storeToRefs(useAuthStore())
+const modalStore = useModalStore()
+
 /*
- * Доступ к странице закрывает `middleware/auth.global.ts`: неавторизованного
- * сюда не пустят, поэтому собственной проверки с редиректом здесь нет.
+ * Страница открыта и гостю (24.12.2026): его избранное лежит в браузере.
+ * Вошёл прямо отсюда — список переезжает в аккаунт и перечитывается.
  */
 await useAsyncData('user-wishlist-page', async () => {
   await wishlistStore.fetchWishlistProducts()
   // Данные живут в сторе, возвращать нечего
   return true
-})
+}, { watch: [isLoggedIn] })
 
 const count = computed(() => products.value.length)
 </script>
 
 <template>
-  <ProfileShell>
+  <ProfileShell guest>
     <div class="flex flex-col gap-[18px]">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h1
@@ -44,6 +49,15 @@ const count = computed(() => products.value.length)
         <span v-if="count > 0" class="text-sm font-medium text-muted-foreground">
           Товары, которые вам понравились
         </span>
+      </div>
+
+      <div v-if="!isLoggedIn && count > 0" class="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border bg-white px-4 py-3 shadow-sm">
+        <p class="min-w-0 flex-[1_1_240px] text-sm font-medium text-muted-foreground">
+          Список хранится в этом браузере. Войдите, чтобы видеть его на всех устройствах.
+        </p>
+        <Button class="h-11 rounded-full px-5" @click="modalStore.openLoginModal()">
+          Войти
+        </Button>
       </div>
 
       <!-- ⏳ Загрузка: скелетоны в той же сетке, чтобы не прыгала высота -->

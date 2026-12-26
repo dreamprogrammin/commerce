@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { RefreshCw } from 'lucide-vue-next'
+import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
+import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { formatPrice } from '@/utils/formatPrice'
+import { plural } from '@/utils/restockOrder'
 
 /*
- * Корзины (29 сентября 2026) — два разных источника, и это не случайно:
+ * Корзины (29 сентября 2026) — разные источники, и это не случайно:
  *  • «Брошенные корзины» — наша база: вошедшие (`server_carts`) с именем,
  *    телефоном и email — им можно написать; с 31.10.2026 и гости
  *    (`guest_carts`) — без имени, только что лежит в корзине;
+ *  • «Избранное» (24.12.2026) — тоже наша база: `wishlist` вошедших и
+ *    `guest_wishlist` гостей, без администраторов;
  *  • «Что добавляют в корзину» — Google Analytics: все посетители, но
  *    обезличенно. Имён GA не даёт и давать не должна.
  */
@@ -20,6 +25,11 @@ interface AbandonedCart {
   updatedAt: string | null
   total: number
   items: { name: string, slug: string | null, quantity: number, price: number, inStock: boolean }[]
+}
+
+interface WishDemand {
+  guests: boolean
+  products: { id: string, name: string, slug: string | null, imageUrl: string | null, price: number, stock: number, lastAt: string, guests: number, customers: { id: string, name: string | null }[] }[]
 }
 
 interface CartAnalytics {
@@ -46,6 +56,8 @@ const days = ref(30)
 // куке он сессию не видит (см. utils/adminFetch.ts).
 const { data: carts, pending: cartsPending, refresh: refreshCarts, error: cartsError }
   = useAsyncData('admin-abandoned-carts', () => adminFetch<AbandonedCart[]>('/api/admin/abandoned-carts'), { server: false })
+const { data: wishes, pending: wishesPending, refresh: refreshWishes, error: wishesError }
+  = useAsyncData('admin-wishlist-demand', () => adminFetch<WishDemand>('/api/admin/wishlist-demand'), { server: false })
 const { data: analytics, pending: analyticsPending, refresh: refreshAnalytics, error: analyticsError }
   = useAsyncData(
     'admin-cart-analytics',
@@ -55,8 +67,15 @@ const { data: analytics, pending: analyticsPending, refresh: refreshAnalytics, e
 
 function refreshAll() {
   refreshCarts()
+  refreshWishes()
   refreshAnalytics()
 }
+
+const { getVariantUrl } = useSupabaseStorage()
+const WISH_ROWS = 10
+const allWishes = ref(false)
+const wishRows = computed(() => (wishes.value?.products ?? []).slice(0, allWishes.value ? undefined : WISH_ROWS))
+const people = (n: number) => `${n} ${plural(n, 'человек', 'человека', 'человек')}`
 
 function ago(iso: string | null) {
   if (!iso)
@@ -84,11 +103,11 @@ const maxFunnel = computed(() => Math.max(1, ...(analytics.value?.funnel ?? []).
           Корзины
         </h1>
         <p class="text-sm text-muted-foreground mt-1">
-          Кто не оформил заказ и что кладут в корзину
+          Кто не оформил заказ, что кладут в корзину и в избранное
         </p>
       </div>
-      <Button variant="outline" size="sm" :disabled="cartsPending || analyticsPending" @click="refreshAll">
-        <RefreshCw class="w-4 h-4 mr-2" :class="{ 'animate-spin': cartsPending || analyticsPending }" />
+      <Button variant="outline" size="sm" :disabled="cartsPending || wishesPending || analyticsPending" @click="refreshAll">
+        <RefreshCw class="w-4 h-4 mr-2" :class="{ 'animate-spin': cartsPending || wishesPending || analyticsPending }" />
         Обновить
       </Button>
     </div>
@@ -148,6 +167,69 @@ const maxFunnel = computed(() => Math.max(1, ...(analytics.value?.funnel ?? []).
               </li>
             </ul>
           </div>
+        </ClientOnly>
+      </CardContent>
+    </Card>
+
+    <!-- Избранное: наша база, вошедшие и гости -->
+    <Card data-testid="wish-demand">
+      <CardHeader>
+        <CardTitle>Избранное</CardTitle>
+        <CardDescription>
+          Что покупатели отметили сердечком. Администраторы не считаются.
+          <template v-if="wishes && !wishes.guests">
+            Гости появятся здесь после миграции базы.
+          </template>
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ClientOnly>
+          <template #fallback>
+            <Skeleton class="h-20 w-full" />
+          </template>
+          <p v-if="wishesError" class="text-sm text-destructive">
+            Не удалось загрузить: {{ wishesError.statusMessage || wishesError.message }}
+          </p>
+          <Skeleton v-else-if="!wishes" class="h-20 w-full" />
+          <p v-else-if="!wishes.products.length" class="text-sm text-muted-foreground" data-testid="wish-empty">
+            Пока никто ничего не добавил.
+          </p>
+          <template v-else>
+            <ul class="divide-y">
+              <li v-for="w in wishRows" :key="w.id" class="flex flex-wrap items-start gap-x-3 py-3 first:pt-0 sm:flex-nowrap" data-testid="wish-row" :data-product="w.id">
+                <span class="size-14 shrink-0 overflow-hidden rounded-lg border bg-white">
+                  <img v-if="w.imageUrl" :src="getVariantUrl(BUCKET_NAME_PRODUCT, w.imageUrl, 'sm') ?? undefined" alt="" width="56" height="56" loading="lazy" class="size-full object-contain">
+                </span>
+                <div class="min-w-0 flex-[1_1_0] text-sm">
+                  <NuxtLink v-if="w.slug" :to="`/catalog/products/${w.slug}`" target="_blank" class="font-semibold hover:underline">
+                    {{ w.name }}
+                  </NuxtLink>
+                  <span v-else class="font-semibold">{{ w.name }}</span>
+                  <p class="text-muted-foreground">
+                    {{ formatPrice(w.price) }}&nbsp;₸ ·
+                    <span :class="{ 'text-destructive': w.stock <= 0 }">{{ w.stock > 0 ? `на складе ${w.stock}` : 'нет в наличии' }}</span>
+                    <template v-if="!w.slug">
+                      · снят с продажи
+                    </template>
+                  </p>
+                  <p class="flex flex-wrap gap-x-3" data-testid="wish-people">
+                    <NuxtLink v-for="c in w.customers" :key="c.id" :to="`/admin/users/${c.id}`" class="text-primary hover:underline">
+                      {{ c.name || 'Без имени' }}
+                    </NuxtLink>
+                    <span v-if="w.guests">{{ w.guests > 1 ? `Гости: ${w.guests}` : 'Гость' }}</span>
+                  </p>
+                </div>
+                <!-- На телефоне — строкой под товаром: рядом сжимало бы название -->
+                <div class="flex shrink-0 basis-full gap-2 pl-[68px] text-sm sm:block sm:basis-auto sm:pl-0 sm:text-right">
+                  <b class="tabular-nums sm:block">{{ people(w.customers.length + w.guests) }}</b>
+                  <span class="text-muted-foreground">{{ ago(w.lastAt) }}</span>
+                </div>
+              </li>
+            </ul>
+            <Button v-if="wishes.products.length > WISH_ROWS" variant="outline" class="mt-3 h-11 w-full" @click="allWishes = !allWishes">
+              {{ allWishes ? 'Свернуть' : `Показать ещё ${wishes.products.length - WISH_ROWS}` }}
+            </Button>
+          </template>
         </ClientOnly>
       </CardContent>
     </Card>

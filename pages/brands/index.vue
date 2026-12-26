@@ -24,7 +24,7 @@ const { data: brandsSsrData } = await useAsyncData('all-brands-ssr', async () =>
     return []
   }
 
-  return data as Brand[]
+  return (data as Brand[]).map(b => withoutShopAddress(b))
 }, { server: true, lazy: false })
 
 // Загрузка брендов с TanStack Query для persistence
@@ -41,7 +41,7 @@ const { data: brands } = useQuery<Brand[]>({
       return []
     }
 
-    return data as Brand[]
+    return (data as Brand[]).map(b => withoutShopAddress(b))
   },
   staleTime: 5 * 60 * 1000, // 5 минут
   gcTime: 15 * 60 * 1000, // 15 минут

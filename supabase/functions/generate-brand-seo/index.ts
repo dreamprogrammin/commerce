@@ -39,7 +39,6 @@ import type { GeneratedBrandSeo } from './validate.ts'
 import Anthropic from 'https://esm.sh/@anthropic-ai/sdk@0.123.0'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3'
 import { corsHeaders } from '../_shared/cors.ts'
-import { PICKUP_POINT } from '../_shared/shopInfo.ts'
 import { checkLengths, sanitizeBrandHtml } from './validate.ts'
 
 /** За раз — не больше, чем успевает один запрос до таймаута функции. */
@@ -74,10 +73,10 @@ const SAMPLE_PRODUCTS = 8
  * заказе до 18:00» — на сайте такого обещания нет, по условиям 1–3 рабочих дня.
  */
 const SHOP_FACTS = [
-  'Магазин «Ухтышка», сайт uhti.kz, собственный склад в Алматы (мкр. Шапагат).',
+  'Магазин «Ухтышка», сайт uhti.kz, собственный склад в Алматы.',
   'Доставка по Алматы — 1–3 рабочих дня, курьер 1 000 ₸, от 15 000 ₸ — бесплатно.',
   'Доставка по Казахстану — 3–7 рабочих дней, стоимость зависит от адреса и веса.',
-  `Самовывоз бесплатно: ${PICKUP_POINT.address}, ${PICKUP_POINT.hours}.`,
+  'Самовывоз в Алматы бесплатно, адрес сообщаем после оформления заказа. Улицу, дом и микрорайон в тексте не называть.',
   'Оплата: наличными при получении (Алматы), переводом или по QR через Kaspi.',
   'За каждую покупку начисляются бонусы: 1 бонус = 1 ₸ скидки на следующий заказ, активируются через 14 дней.',
 ].join('\n')

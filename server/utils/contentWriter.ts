@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { WriterEyes } from './writerEyes'
 import type { AkSiteTopic } from '~/utils/aiKnowledge'
-import type { SavedOfferProduct, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
+import type { SavedOfferProduct, WriterBrief, WriterCategory, WrittenOfferProduct, WrittenProduct } from '~/utils/aiWriter'
 import type { SerpCheck } from '~/utils/serpCheck'
 import type { OfferItem } from '~/utils/supplierOfferList'
 import type { WriterDemand } from '~/utils/writerDemand'
@@ -18,7 +18,8 @@ import { kindStems } from '~/utils/offerKind'
 import { serpWriterBlock } from '~/utils/serpCheck'
 import { demandBlock, demandPhrases, normPhrase, writerDemand, writerTopics } from '~/utils/writerDemand'
 import { sanitizeBrandHtml } from '../../supabase/functions/generate-brand-seo/validate'
-import { goldExamplesFor } from './aiGoldExamples'
+import { goldCounts, goldExamplesFor } from './aiGoldExamples'
+import { serpFreshCheck } from './serpCheck'
 
 /**
  * «Тексты для сайта» (23 ноября 2026). Владелец: «чтобы кнопка на сайт
@@ -194,9 +195,13 @@ export interface FormProductInput {
   age: string | null
   /** Описание, которое уже стоит в форме, — без разметки, как сведения о товаре */
   notes: string | null
+  /** Товар уже заведён: по номеру — корзины и избранное (24.12.2026) */
+  id?: string | null
 }
 
-export function formProductData(p: FormProductInput, colors: readonly string[]): string {
+interface Interest { carts: number, wishes: number }
+
+export function formProductData(p: FormProductInput, colors: readonly string[], interest: Interest | null = null): string {
   const notes = p.notes ? cleanCaption(p.notes.replace(/<[^>]*>/g, ' ')) : ''
   return [
     'ДАННЫЕ:',
@@ -206,6 +211,7 @@ export function formProductData(p: FormProductInput, colors: readonly string[]):
     `- Возраст: ${p.age ?? ''}`,
     colors.length ? groupVariantsLine(colors) : '',
     `- Что владелец уже написал о товаре (сведения, а не готовый текст; цены и телефоны не переносить):\n${notes || '(ничего)'}`,
+    interest && (interest.carts || interest.wishes) ? `- Интерес покупателей (сведения для вас, в текст не писать): в корзине у ${interest.carts} чел., в избранном у ${interest.wishes} чел.` : '',
   ].filter(Boolean).join('\n')
 }
 
@@ -348,11 +354,19 @@ interface WriterContext {
   eyes: WriterEyes
   /** База знаний «Как ищут покупатели» по виду — блоком для модели; '' — нечего отдать */
   words: string
+  /** Сколько слов о таком товаре накоплено */
+  known: number
   allowed: Set<string>
   site: AkSiteTopic[]
   /** Выдача Google по запросу вида (13.12.2026); не смотрели 30 дней — null */
   serp: SerpCheck | null
   rules: string[]
+}
+
+/** Глаза без траты: только уже сохранённая выдача — форма показывает её до нажатия */
+async function savedEyes(db: SupabaseClient, kind: string | null): Promise<WriterEyes> {
+  const serp = kind ? await serpFreshCheck(db, kind) : null
+  return { status: serp ? 'fresh' : 'none', serp }
 }
 
 /**
@@ -362,8 +376,11 @@ interface WriterContext {
  * 13.12.2026 — и ВЫДАЧА GOOGLE по запросу вида: что Google показывает
  * покупателю. Её смотрит Оценщик или владелец кнопкой; здесь — только
  * сохранённая, Описатель за выдачу не платит и не ждёт её.
+ *
+ * peek (24.12.2026) — только посмотреть, что уйдёт в текст: выдачу не
+ * покупает и в базу знаний не пишет.
  */
-async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterContext> {
+async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>, peek = false): Promise<WriterContext> {
   const knowledge = await aiKnowledgeForWriter(db)
   const { demand, topics, foreign, kind, allowed = new Set<string>(), unmeasured = [] } = await demandOf(knowledge.stops)
   const skip = new Set(demandPhrases(demand).map(p => p.phrase))
@@ -374,14 +391,14 @@ async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<s
     kind && kindStems(kind).length
       ? aiKnowledgeKindSite(db, knowledge, kind, skip, foreign)
       : aiKnowledgeSiteTopics(db, knowledge, topics, skip, foreign),
-    writerEyes(db, kind),
+    peek ? savedEyes(db, kind) : writerEyes(db, kind),
     buyerWordsOf(db, kind),
   ])
   // Запросы сайта — тем же фильтром, что запросы темы (14.12.2026): «кибер собака» и «гидроэлектрический
   // робот» уходили роботу, который управляется жестами, а «сколько стоит» — любому товару
   const site = siteFitsProduct(siteAll, allowed, topics)
   // База знаний копит, что Описатель узнал: запросы с числами, показы Search Console, синонимы без чисел
-  if (kind) {
+  if (kind && !peek) {
     const k = buyerPhrase(kind)
     await saveBuyerWords(db, [
       ...demandPhrases(demand).map(p => ({ kind: k, phrase: p.phrase, source: 'volume' as const, volume: p.volume, domain: null })),
@@ -392,7 +409,7 @@ async function writerContext(db: SupabaseClient, demandOf: (stops: ReadonlySet<s
   // Что уже отдано другими блоками — в блок базы знаний не повторяется
   const given = new Set([...skip, ...akSentPhrases(site).map(p => buyerPhrase(p.phrase)), ...(eyes.serp?.related ?? []).map(buyerPhrase), ...(eyes.serp?.questions ?? []).map(buyerPhrase), ...(eyes.serp?.results ?? []).map(r => buyerPhrase(r.title))])
   const words = buyerWordsBlock(kind ? buyerPhrase(kind) : null, known, given, allowed)
-  return { demand, kind, eyes, words, allowed, site, serp: eyes.serp, rules: knowledge.rules }
+  return { demand, kind, eyes, words, known: known.length, allowed, site, serp: eyes.serp, rules: knowledge.rules }
 }
 
 // ---------- ответ модели ----------
@@ -614,24 +631,91 @@ export async function writeOfferProduct(db: SupabaseClient, offerId: string, ite
 }
 
 /**
- * Один текст на группу вариантов из формы товара, когда поста поставщика нет
- * (14.12.2026): данные — что владелец вписал в форму, фото — главное фото
+ * Что Описатель уже знает о товаре — для карточки в форме до нажатия
+ * (24.12.2026). Собирает тот же код, что и текст; только свежую выдачу
+ * Google он докупает уже по кнопке. Модель не зовёт, ничего не пишет.
+ */
+export async function writerBrief(db: SupabaseClient, offerId: string, itemIndex: number): Promise<WriterBrief> {
+  const offer = await supplierOfferDraft(db, offerId)
+  const item = offer.items?.[itemIndex]
+  if (!item?.name)
+    throw createError({ statusCode: 409, message: 'ИИ ещё не прочитал этот товар' })
+  return briefOf(db, { name: item.name, article: item.article ?? null, form: false }, stops => offerWriterDemand(db, offerId, itemIndex, offer, stops))
+}
+
+/** То же для товара без поста — по вписанному в форму (24.12.2026) */
+export async function formWriterBrief(db: SupabaseClient, input: FormProductInput): Promise<WriterBrief> {
+  const [brief, interest] = await Promise.all([
+    briefOf(db, { name: input.name, article: input.article, form: true }, stops => formWriterDemand(db, input, stops)),
+    interestOf(db, input),
+  ])
+  return { ...brief, interest }
+}
+
+/** Корзины и избранное — подсказка: не прочитались — Описатель пишет без них */
+async function interestOf(db: SupabaseClient, input: FormProductInput): Promise<Interest | null> {
+  if (!input.id)
+    return null
+  try {
+    return await productInterest(db, input.id)
+  }
+  catch (e) {
+    console.warn('[content-writer] корзины и избранное не прочитаны', (e as Error).message)
+    return null
+  }
+}
+
+async function briefOf(db: SupabaseClient, read: WriterBrief['read'], demandOf: (stops: ReadonlySet<string>) => Promise<OfferWriterDemand>): Promise<WriterBrief> {
+  const [context, gold] = await Promise.all([writerContext(db, demandOf, true), goldCounts(db)])
+  return {
+    read,
+    demand: demandPhrases(context.demand),
+    serp: context.serp && { total: context.serp.total, shops: context.serp.shops },
+    words: context.known,
+    site: akSentPhrases(context.site).length,
+    rules: context.rules.length,
+    gold: gold?.product ?? 0,
+  }
+}
+
+/**
+ * Текст товара из формы, когда поста поставщика нет: один на группу вариантов
+ * (14.12.2026) или на сам товар — цветов нет (24.12.2026): данные — что владелец вписал в форму, фото — главное фото
  * товара. Ничего не сохраняет: текст ложится в поля формы, «Сохранить» — одобрение.
  */
 export async function writeFormProduct(db: SupabaseClient, input: FormProductInput, colors: readonly string[], photo: { mediaType: PhotoType, data: string } | null): Promise<WrittenOfferProduct> {
-  const lists = await siteLists(db)
+  const [lists, interest] = await Promise.all([siteLists(db), interestOf(db, input)])
   const result = await writeProduct(db, {
     lists,
     photo,
     source: 'form',
-    data: formProductData(input, colors),
+    data: formProductData(input, colors, interest),
     demandOf: stops => formWriterDemand(db, input, stops),
   })
-  result.colors = [...colors]
+  if (colors.length)
+    result.colors = [...colors]
   return result
 }
 
 export const isPhotoType = (t: string): t is PhotoType => (PHOTO_TYPES as readonly string[]).includes(t)
+
+const MAX_PHOTO_CHARS = 3_000_000
+const inputText = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
+
+/** Товар из тела запроса формы; без названия — null: писать не по чему */
+export function formProductInput(raw: unknown): FormProductInput | null {
+  const p = raw as Record<string, unknown> | undefined
+  const name = inputText(p?.name, 300)
+  return name ? { name, brand: inputText(p!.brand, 120), article: inputText(p!.article, 80), age: inputText(p!.age, 80), notes: inputText(p!.notes, 6000), id: typeof p!.id === 'string' && /^[\da-f-]{36}$/i.test(p!.id) ? p!.id : null } : null
+}
+
+/** Главное фото из тела запроса формы; не то — null, текст пишется без фото */
+export function formProductPhoto(raw: unknown): { mediaType: PhotoType, data: string } | null {
+  const ph = raw as { type?: unknown, data?: unknown } | null | undefined
+  return typeof ph?.type === 'string' && isPhotoType(ph.type) && typeof ph.data === 'string' && ph.data.length <= MAX_PHOTO_CHARS && /^[\w+/]+=*$/.test(ph.data.slice(0, 200))
+    ? { mediaType: ph.type, data: ph.data }
+    : null
+}
 
 /** Запрос к модели и разбор ответа — общее у поста и формы */
 async function writeProduct(db: SupabaseClient, job: {

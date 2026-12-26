@@ -32,7 +32,7 @@
 
 import { formatPrice } from '@/utils/formatPrice'
 import { COURIER_DELIVERY_COST, FREE_SHIPPING_THRESHOLD, REGIONAL_DELIVERY_COST_NOTE } from './index'
-import { SHOP } from './shop'
+import { SHOP_PICKUP } from './shop'
 
 export interface BrandFaqItem {
   q: string
@@ -51,7 +51,7 @@ export interface BrandStaticContent {
  * адреса, менеджер назовёт» расходилась с корзиной: по Алматы курьер стоит
  * фиксированно, от порога — бесплатно.
  */
-const PICKUP = `${SHOP.street}, ${SHOP.openingHoursHuman}`
+const PICKUP = SHOP_PICKUP
 const COURIER = `по Алматы ${formatPrice(COURIER_DELIVERY_COST)} ₸, от ${formatPrice(FREE_SHIPPING_THRESHOLD)} ₸ — бесплатно`
 
 const LEGO_HTML = `

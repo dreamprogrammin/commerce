@@ -577,7 +577,7 @@ const { data: currentCategoryDetails } = await useAsyncData(
       .eq('slug', slug)
       .maybeSingle()
 
-    return (data as Partial<CategoryRow> | null) ?? null
+    return withoutShopAddress((data as Partial<CategoryRow> | null) ?? null)
   },
   { watch: [currentCategorySlug] },
 )
@@ -1080,7 +1080,7 @@ async function loadFilterData(slug: string) {
           p_brand_slug: brandSlugParam,
         })
         categoryBrandSeo.value
-          = seoData && seoData.length > 0 ? seoData[0] : null
+          = seoData && seoData.length > 0 ? withoutShopAddress(seoData[0]) : null
       }
       catch {
         categoryBrandSeo.value = null
@@ -1282,7 +1282,7 @@ watch(activeBrandSlug, async (newSlug) => {
         p_brand_slug: newSlug,
       })
       categoryBrandSeo.value
-        = seoData && seoData.length > 0 ? seoData[0] : null
+        = seoData && seoData.length > 0 ? withoutShopAddress(seoData[0]) : null
     }
     catch {
       categoryBrandSeo.value = null

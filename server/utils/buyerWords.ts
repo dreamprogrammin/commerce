@@ -58,6 +58,13 @@ export async function saveBuyerWords(db: SupabaseClient, words: readonly Omit<Bu
   }
 }
 
+/** Сколько слов накоплено — для облака Описателя; null — миграции нет или база не ответила */
+export async function buyerWordsCount(db: SupabaseClient): Promise<number | null> {
+  // limit(1), а не head: HEAD к таблице, которой нет, отвечает 204 без ошибки
+  const { count, error } = await db.from('ai_buyer_words').select('phrase', { count: 'exact' }).limit(1)
+  return error ? null : count
+}
+
 export interface BuyerWordsKind {
   kind: string
   words: BuyerWord[]

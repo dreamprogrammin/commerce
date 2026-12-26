@@ -35,7 +35,7 @@
 
 import { formatTenge } from '@/utils/formatPrice'
 import { COURIER_DELIVERY_COST, FREE_SHIPPING_THRESHOLD, REGIONAL_DELIVERY_COST_NOTE } from './index'
-import { SHOP } from './shop'
+import { SHOP_PICKUP } from './shop'
 
 /**
  * Цену доставки собираем из тех же констант, по которым считает корзина.
@@ -52,7 +52,7 @@ export const FREE_FROM = formatTenge(FREE_SHIPPING_THRESHOLD)
  * им получают 42 заказа из 45, и ответ «где забрать» должен быть здесь же
  * (аудит 24 сентября 2026). Данные — из constants/shop.ts, как на «Условиях».
  */
-export const PICKUP = `${SHOP.street}, ${SHOP.openingHoursHuman}`
+export const PICKUP = SHOP_PICKUP
 
 export interface CatalogFaqItem {
   q: string

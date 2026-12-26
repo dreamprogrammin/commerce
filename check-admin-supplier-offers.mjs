@@ -1679,7 +1679,7 @@ INSERT INTO public.market_demand_monthly (keyword, month, search_volume) SELECT 
     await form.locator('[data-testid=ai-writer]').screenshot({ path: `${SHOTS}/ai-writer-idle-1366.png` })
   await clickIf(start14)
   const writing = await appeared(form.locator('[data-testid=ai-writer-status]'))
-  check(writing && (await textOf(form.locator('[data-testid=ai-writer]'))).includes('ИИ пишет название и описание, подбирает раздел и бренд'), '«Сгенерировать» — ИИ пишет тексты, «Пишу…» над формой')
+  check(writing && (await textOf(form.locator('[data-testid=ai-writer]'))).includes('Пишу название и описание, подбираю раздел и бренд'), '«Сгенерировать» — ИИ пишет тексты, «Пишу…» над формой')
   await form.locator('#seo_description').fill(OWN_SEO)
   ai.release()
   ai.hold = null

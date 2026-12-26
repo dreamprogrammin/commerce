@@ -259,7 +259,7 @@ describe('что на сцене', () => {
   })
   it('гость: кто пришёл и что несёт; доска остаётся своей', () => {
     const p = page(source(), { job: 'describe' })
-    expect(p).toMatchObject({ mode: 'guests', pill: 'Пришли гости', line: 'Описатель берёт слова, правила и эталоны', plan: { clean: 'skip' }, words: { describer: { now: 'Беру слова, ваши правила и эталоны' } } })
+    expect(p).toMatchObject({ mode: 'guests', pill: 'Пришли гости', line: 'Описатель забирает новые слова, правила и эталоны', plan: { clean: 'skip' }, words: { describer: { now: 'Беру новые слова, ваши правила и эталоны' } } })
   })
 })
 
@@ -302,9 +302,9 @@ describe('libraryLive — кто работает на самом деле', () 
     expect(libraryLive(source({ f: { busy: { ...idle, writing: true } } })).busy.drafts).toBe(true)
   })
   it('гости — по шагам «Умного закупа»; пропущенный шаг никого не зовёт', () => {
-    expect(libraryLive(source({ buy: buying({ serp: 'done' }) })).busy).toMatchObject({ words: true, paid: false, describe: false })
-    expect(libraryLive(source({ buy: buying({ demand: 'done', describe: 'run' }) })).busy).toMatchObject({ words: false, paid: true, describe: true })
-    expect(libraryLive(source({ buy: buying({ serp: 'skip', demand: 'run', describe: 'fail' }) })).busy).toMatchObject({ words: false, paid: false, describe: false })
+    expect(libraryLive(source({ buy: buying({ serp: 'done' }) })).busy).toMatchObject({ words: true, paid: false, describe: true })
+    expect(libraryLive(source({ buy: buying({ demand: 'done', serp: 'run' }) })).busy).toMatchObject({ words: false, paid: true, describe: false })
+    expect(libraryLive(source({ buy: buying({ serp: 'skip', demand: 'run' }) })).busy).toMatchObject({ words: false, paid: false, describe: false })
   })
   it('по чему видно, что вышло', () => {
     expect(libraryLive(source()).marks).toEqual({ gsc: at('05:12'), merchant: at('05:12'), stops: 102, examples: 2, tray: 3 })

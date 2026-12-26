@@ -291,7 +291,7 @@ check(!!priceQa?.[1].startsWith(`${priceHead}. Сейчас в разделе ${
 check(ageQa?.[0] === 'С какого возраста радиоуправляемые машинки в Ухтышке?', `второй вопрос — «${ageQa?.[0]}»`)
 const ageHead = ages.length === 1 && agesKnown === count ? `Все ${models(count)} раздела` : `${models(ages[0]?.[1] ?? 0)} из ${count}`
 check(!!ageQa?.[1].includes(ageHead), `возраст в ответе: «${ageQa?.[1]}»`)
-check(pickupQa?.[0] === 'Где забрать радиоуправляемую машинку в Алматы?' && /Амангельды, 100/.test(pickupQa?.[1] ?? '') && /с 9:00 до 22:00/.test(pickupQa?.[1] ?? ''), `третий — где забрать, с адресом и часами: «${pickupQa?.[1].slice(0, 80)}…»`)
+check(pickupQa?.[0] === 'Где забрать радиоуправляемую машинку в Алматы?' && /Амангельды, 100.*с 9:00 до 22:00|адрес сообщим после оформления/.test(pickupQa?.[1] ?? ''), `третий — где забрать, с адресом и часами: «${pickupQa?.[1].slice(0, 80)}…»`)
 const faqLd = ldNode(rcHtml, 'FAQPage')?.mainEntity?.map(q => [q.name, q.acceptedAnswer?.text?.replace(/\s+/g, ' ')]) ?? []
 check(qa.length > 0 && JSON.stringify(faqLd) === JSON.stringify(qa), `FAQPage совпадает с видимыми вопросами слово в слово (${faqLd.length} / ${qa.length})`)
 
@@ -365,7 +365,7 @@ for (const page of CONSTRUCTOR_PAGES) {
   const priceHead = `${cRange.replace(/^от/, 'От').replace(/^за /, '')}. Сейчас в разделе ${constructorsWord(f.count)}${bands.length ? `, ${bands.join(', ')}` : ''}.`
   check(pairs[0]?.[0] === page.priceQ && !!pairs[0]?.[1].startsWith(priceHead), `${page.path}: первый вопрос «${pairs[0]?.[0]}» — «${pairs[0]?.[1].slice(0, 110)}…»`)
   if (page.whereQ)
-    check(pairs[1]?.[0] === page.whereQ && /Амангельды, 100/.test(pairs[1]?.[1] ?? '') && /с 9:00 до 22:00/.test(pairs[1]?.[1] ?? ''), `${page.path}: второй — «${pairs[1]?.[0]}», с адресом и часами`)
+    check(pairs[1]?.[0] === page.whereQ && /Амангельды, 100.*с 9:00 до 22:00|адрес сообщим после оформления/.test(pairs[1]?.[1] ?? ''), `${page.path}: второй — «${pairs[1]?.[0]}», с адресом и часами`)
   const ld = ldNode(html, 'FAQPage')?.mainEntity?.map(q => [q.name, q.acceptedAnswer?.text?.replace(/\s+/g, ' ')]) ?? []
   check(pairs.length > 0 && JSON.stringify(ld) === JSON.stringify(pairs), `${page.path}: FAQPage совпадает с видимыми вопросами (${ld.length} / ${pairs.length})`)
 

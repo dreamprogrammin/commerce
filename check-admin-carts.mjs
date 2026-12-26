@@ -132,7 +132,8 @@ try {
 
     await page.goto(`${BASE}/admin/restock`, { waitUntil: 'load', timeout: 120000 })
     await page.getByText('В корзинах у покупателей').waitFor({ timeout: 30000 })
-    await page.getByText(`в корзинах ${p.stock_quantity + 3} шт.`).waitFor({ timeout: 10000 })
+    // Столько же штук бывает и у другого товара базы
+    await page.getByText(`в корзинах ${p.stock_quantity + 3} шт.`).first().waitFor({ timeout: 10000 })
     check(true, '«К закупке»: блок корзин с товаром')
     if (process.env.SHOT)
       await page.screenshot({ path: `${process.env.SHOT}-restock.png`, fullPage: true })

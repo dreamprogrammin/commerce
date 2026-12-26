@@ -101,11 +101,11 @@ const count = (n: number, one: string, few: string, many: string) => `${n.toLoca
 
 /** По этим лицам видно, что робот правда работает: в обходе, по кнопке и из другой вкладки */
 const WORKS: Record<TeamStepId, TeamMood> = { pour: 'drink', clean: 'clean', demand: 'count', results: 'check', drafts: 'type' }
-/** Гость приходит, когда шаг «Умного закупа» сделан; Описатель — перед работой */
+/** Гость приходит, когда шаг «Умного закупа» сделан; Описатель — следом за Оценщиком, за новыми словами */
 const CALLS: Record<LibraryVisit, { step: BuyStep['id'], when: readonly TeamStepStatus[] }> = {
   words: { step: 'serp', when: ['done'] },
   paid: { step: 'demand', when: ['done'] },
-  describe: { step: 'describe', when: ['run', 'done'] },
+  describe: { step: 'serp', when: ['done'] },
 }
 
 function planOf(s: LibrarySource) {
@@ -221,7 +221,7 @@ export function libraryUpdated(s: Pick<LibrarySource, 'panel' | 'drafts' | 'word
 const VISIT: Record<LibraryVisit, { line: string, now: string, next: string }> = {
   words: { line: 'Оценщик несёт новые слова из «Умного закупа»', now: 'Несу новые слова в «Как ищут покупатели»', next: 'Потом — назад, в «Умный закуп»' },
   paid: { line: 'Оценщик встречает платную капсулу', now: 'Встречаю платную капсулу: цифры спроса про новинки', next: 'Потом — назад, в «Умный закуп»' },
-  describe: { line: 'Описатель берёт слова, правила и эталоны', now: 'Беру слова, ваши правила и эталоны', next: 'Потом — писать тексты новинкам' },
+  describe: { line: 'Описатель забирает новые слова, правила и эталоны', now: 'Беру новые слова, ваши правила и эталоны', next: 'Потом — ждать вас в форме товара' },
 }
 /** Не вышло — простыми словами */
 const FAIL: Record<TeamStepId, string> = {
