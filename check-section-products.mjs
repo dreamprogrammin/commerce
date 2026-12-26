@@ -113,16 +113,16 @@ async function inBrowser() {
     const { page, list, close } = await open(`/catalog/${CAT}`, { width: 1440, height: 900 })
     check(await cards(page) === GRID, `широкий экран: в сетке ${await cards(page)} карточек`)
     check(!await list.locator('li').first().isVisible(), 'список свёрнут')
-    // Карточки сетки Nuxt готовит заранее, когда они на экране, — считаем только товары, которых в сетке нет
+    // Nuxt заранее готовит ссылки, попавшие на экран: главную, подразделы, карточки сетки. Считаем только товары не из сетки.
     const inGrid = await page.locator('.pc-card a[href^="/catalog/products/"]').evaluateAll(as => as.map(a => a.getAttribute('href')))
     const loaded = []
-    page.on('request', r => /_payload\.json/.test(r.url()) && !inGrid.some(href => r.url().includes(href)) && loaded.push(r.url()))
+    page.on('request', r => /\/catalog\/products\/[^/]+\/_payload\.json/.test(r.url()) && !inGrid.some(href => r.url().includes(href)) && loaded.push(r.url()))
     await list.locator('summary').click()
     await list.locator('li').first().waitFor()
     await list.scrollIntoViewIfNeeded()
     await page.waitForTimeout(1200)
     check(await list.locator('li').count() === 18, `по нажатию раскрылся: строк ${await list.locator('li').count()}`)
-    check(loaded.length === 0, `раскрытый список не скачивает карточки заранее: ${loaded.length}`)
+    check(loaded.length === 0, `раскрытый список не скачивает карточки заранее: ${loaded.length}${loaded.length ? ` (${loaded.map(u => u.replace(/^.*products\/|\/_payload.*$/g, '')).join(', ')})` : ''}`)
     const first = (await list.locator('li').first().textContent()).replace(/\s+/g, ' ')
     check(/Пробная игрушка 01.*3 990 ₸/.test(first), `цена — со скидкой: «${first}»`)
     if (SHOTS)
