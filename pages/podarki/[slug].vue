@@ -83,7 +83,7 @@ const shots = computed(() => {
   return [...new Set([...wanted, ...spare])].slice(0, 3).map(p => ({
     slug: p.slug!,
     name: p.name,
-    image: p.product_images![0]!.image_url,
+    image: p.product_images![0]!.image_url!,
     price: offerPrice(p),
   }))
 })
