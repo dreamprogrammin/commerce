@@ -18,6 +18,10 @@
 export const PRODUCT_TILE_SELECT
   = 'id, name, slug, price, final_price, discount_percentage, stock_quantity, bonus_points_award, is_new, avg_rating, review_count, brand_id, category_id, product_images(id, image_url, display_order), cover:product_images(blur_placeholder)'
 
+/** То же без размытого превью — для сеток, до которых надо доскроллить. */
+export const PRODUCT_TILE_SELECT_BELOW_FOLD
+  = 'id, name, slug, price, final_price, discount_percentage, stock_quantity, bonus_points_award, is_new, avg_rating, review_count, brand_id, category_id, product_images(id, image_url, display_order)'
+
 /** Сколько первых карточек получают превью — совпадает с `EAGER_CARDS`. */
 export const TILE_BLUR_LIMIT = 4
 

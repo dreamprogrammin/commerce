@@ -14,9 +14,10 @@ import type { GiftPage } from '@/constants/giftPages'
 import type { BaseProduct } from '@/types'
 import { useMounted } from '@vueuse/core'
 import { FREE_SHIPPING_THRESHOLD } from '@/constants'
+import { SHOP } from '@/constants/shop'
 import { useCartStore } from '@/stores/publicStore/cartStore'
 import { formatTenge } from '@/utils/formatPrice'
-import { ageFromLabel, orderLimit } from '@/utils/giftPages'
+import { ageLabel, orderLimit } from '@/utils/giftPages'
 import { offerPrice } from '@/utils/offerSchema'
 import { pluralRu } from '@/utils/seoDescription'
 
@@ -47,12 +48,16 @@ const rows = computed(() => props.products.map((product) => {
   const pieces = Math.min(kids.value, available)
   return {
     product,
-    age: ageFromLabel(props.ages[product.id]),
+    age: ageLabel(props.ages[product.id]),
     pieces,
     enough: available >= kids.value,
     total: offerPrice(product) * pieces,
   }
 }))
+
+/** Письмо уже с числом детей и поводом — остаётся дописать пожелания. */
+const whatsapp = computed(() =>
+  `https://wa.me/${SHOP.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Здравствуйте! ${props.page.h1}: нужны одинаковые подарки, ${kids.value} шт.`)}`)
 
 /** Самый недорогой подарок, которого хватает на всех. */
 const cheapest = computed(() => rows.value.find(row => row.enough) ?? null)
@@ -114,9 +119,9 @@ function take(product: BaseProduct, pieces: number) {
         <ProductCard :product="row.product" class="!h-auto flex-1" />
         <div class="gc__foot">
           <p class="gc__note">
-            <span v-if="row.age">{{ row.age }}</span>
+            <span v-if="row.age" class="gc__age">{{ row.age }}</span>
             <span v-if="row.enough" class="gc__enough">хватит на всех</span>
-            <span v-else class="gc__few">есть только {{ row.pieces }} шт</span>
+            <span v-else class="gc__few">хватит на {{ row.pieces }} из {{ kids }}</span>
           </p>
           <button
             type="button"
@@ -132,6 +137,14 @@ function take(product: BaseProduct, pieces: number) {
             </template>
           </button>
         </div>
+      </li>
+
+      <li class="gc__item">
+        <a :href="whatsapp" target="_blank" rel="noopener noreferrer" class="gc__ask">
+          <Icon name="ic:baseline-whatsapp" class="size-8 text-[#1f9d55]" />
+          <span class="gc__ask-title">Не нашли на весь класс?</span>
+          <span class="gc__ask-text">Напишите нам — подскажем по наличию и возрасту.</span>
+        </a>
       </li>
     </ul>
   </section>
@@ -273,6 +286,14 @@ function take(product: BaseProduct, pieces: number) {
     line-height: 1.35;
   }
 
+  .gc__age {
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--muted);
+    color: var(--foreground);
+    font-weight: 700;
+  }
+
   .gc__enough {
     color: var(--success);
     font-weight: 700;
@@ -316,6 +337,38 @@ function take(product: BaseProduct, pieces: number) {
     }
   }
 
+  /* Последняя клетка — вопрос в WhatsApp. */
+  .gc__ask {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 200px;
+    padding: 18px 14px;
+    border: 1.5px dashed #f0a9c3;
+    border-radius: 20px;
+    background: #fff5f8;
+    text-align: center;
+  }
+
+  .gc__ask-title {
+    color: #2b0a1c;
+    font-weight: 800;
+    font-size: 16px;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  .gc__ask-text {
+    color: #6b4356;
+    font-size: 13px;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+
+  .gc__ask:focus-visible,
   .gc__step:focus-visible,
   .gc__take:focus-visible {
     outline: 3px solid #d81b60;

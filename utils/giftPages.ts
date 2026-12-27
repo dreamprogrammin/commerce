@@ -26,6 +26,7 @@ export interface GiftCandidate {
   gender: string | null
   min_age_months: number | null
   category_id: string | null
+  brand_id: string | null
 }
 
 export interface GiftRules {
@@ -117,17 +118,21 @@ function byPrice(a: GiftCandidate, b: GiftCandidate): number {
   return offerPrice(a) - offerPrice(b) || ((a.slug ?? '') < (b.slug ?? '') ? -1 : 1)
 }
 
-/** Одинаковые подарки «всему классу»: недорогие, и штук хватает. Дешёвые — первыми. */
-export function classGifts<T extends GiftCandidate>(products: readonly T[], rules: ClassRules): T[] {
+/**
+ * Одинаковые подарки «всему классу»: недорогие, и штук хватает. Первыми — те,
+ * которых достаточно на обычный класс (`classSize`), внутри — от дешёвых.
+ */
+export function classGifts<T extends GiftCandidate>(products: readonly T[], rules: ClassRules, classSize: number): T[] {
+  const short = (p: T) => Number(orderLimit(p.stock_quantity) < classSize)
   return products
     .filter(p => offerPrice(p) <= rules.maxPrice && orderLimit(p.stock_quantity) >= rules.minPieces)
-    .sort(byPrice)
+    .sort((a, b) => short(a) - short(b) || byPrice(a, b))
 }
 
 /**
- * До `limit` товаров на бюджет, из разных разделов по очереди: иначе в «от
- * 10 000 ₸» встали бы одни куклы. Внутри раздела первым берётся тот, у которого
- * больше остаток, — он дольше простоит на странице.
+ * До `limit` товаров на бюджет — по очереди из разных разделов и марок: иначе в
+ * «дороже 10 000 ₸» встали бы десять кукол одного бренда. Очередь за остатком:
+ * чего больше на складе, то дольше простоит на странице.
  */
 export function pickVaried<T extends GiftCandidate>(products: readonly T[], limit: number, gender: GiftRules['gender']): T[] {
   const queues = new Map<string, T[]>()
@@ -136,7 +141,7 @@ export function pickVaried<T extends GiftCandidate>(products: readonly T[], limi
     || (b.stock_quantity ?? 0) - (a.stock_quantity ?? 0)
     || byPrice(a, b))
   for (const product of ranked) {
-    const key = product.category_id ?? ''
+    const key = `${product.category_id}|${product.brand_id}`
     const queue = queues.get(key)
     if (queue)
       queue.push(product)
@@ -166,10 +171,10 @@ export interface GiftSelection<T> {
 export function selectGifts<T extends GiftCandidate>(
   products: readonly T[],
   categories: readonly GiftCategory[],
-  page: { rules: GiftRules, forClass: ClassRules, bands: readonly BudgetBand[], perBand: number },
+  page: { rules: GiftRules, forClass: ClassRules, classSize: number, bands: readonly BudgetBand[], perBand: number },
 ): GiftSelection<T> {
   const suitable = giftCandidates(products, categories, page.rules)
-  const forClass = classGifts(suitable, page.forClass)
+  const forClass = classGifts(suitable, page.forClass, page.classSize)
   const taken = new Set(forClass.map(p => p.id))
   const rest = suitable.filter(p => !taken.has(p.id))
   return {
@@ -188,12 +193,10 @@ export function selectGifts<T extends GiftCandidate>(
   }
 }
 
-/** «от 6 лет» — возраст с коробки. */
-export function ageFromLabel(months: number | null | undefined): string {
+/** «6+» — возраст с коробки, как его пишут на самой коробке. */
+export function ageLabel(months: number | null | undefined): string {
   const years = Math.floor((months ?? 0) / 12)
-  if (years <= 0)
-    return ''
-  return `от ${years} ${years % 10 === 1 && years % 100 !== 11 ? 'года' : 'лет'}`
+  return years > 0 ? `${years}+` : ''
 }
 
 /** «Антистресс-брелок Кейкап HZJJ-9» — название до тире, без перечня свойств. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TILE_BLUR_LIMIT, toProductTiles } from '@/utils/productTiles'
+import { PRODUCT_TILE_SELECT, PRODUCT_TILE_SELECT_BELOW_FOLD, TILE_BLUR_LIMIT, toProductTiles } from '@/utils/productTiles'
 
 function row(id: string) {
   return {
@@ -48,6 +48,13 @@ describe('toProductTiles', () => {
     expect(tile!.product_images[0]!.blur_placeholder).toBe('data:главное')
     // Исходную строку не трогаем
     expect(mixed.product_images[0]!.image_url).toBe('второе')
+  })
+
+  it('выборка «ниже первого экрана» — та же плитка, только без размытого превью', () => {
+    expect(`${PRODUCT_TILE_SELECT_BELOW_FOLD}, cover:product_images(blur_placeholder)`).toBe(PRODUCT_TILE_SELECT)
+    // Без `cover` превью просто нет ни у кого
+    const { cover: _, ...plain } = row('p')
+    expect(toProductTiles([plain])[0]!.product_images.map(i => i.blur_placeholder)).toEqual([null, null])
   })
 
   it('товар без картинок — пустой список, не падение', () => {

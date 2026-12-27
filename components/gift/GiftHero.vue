@@ -34,7 +34,7 @@ function headingParts(h1: string): [string, string] {
 
 <template>
   <section class="gh">
-    <span class="gh__digit" aria-hidden="true">8</span>
+    <span class="gh__digit" aria-hidden="true">{{ page.digit }}</span>
 
     <div class="gh__copy">
       <h1 class="gh__h1">
@@ -50,7 +50,7 @@ function headingParts(h1: string): [string, string] {
           <Icon name="lucide:arrow-down" class="size-[17px]" />
         </NuxtLink>
         <NuxtLink to="#dochke" class="gh__ghost">
-          Дочке или внучке
+          Дочке, внучке
           <Icon name="lucide:arrow-down" class="size-[17px]" />
         </NuxtLink>
       </div>
@@ -145,7 +145,7 @@ function headingParts(h1: string): [string, string] {
 
   .gh__buttons {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
     margin-top: 4px;
   }
@@ -184,7 +184,7 @@ function headingParts(h1: string): [string, string] {
     transform: scale(0.97);
   }
 
-  /* ── Товары: на телефоне — ряд из трёх, на компьютере — коллаж ── */
+  /* ── Товары: на телефоне — ряд из трёх, на компьютере — веер ── */
   .gh__shots {
     position: relative;
     display: grid;
@@ -253,28 +253,28 @@ function headingParts(h1: string): [string, string] {
   @media (min-width: 1024px) {
     .gh {
       display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       align-items: center;
-      gap: 32px;
-      min-height: 400px;
-      padding: 34px 40px 34px 48px;
+      gap: 40px;
+      padding: 32px 44px 34px 48px;
       border-radius: 32px;
     }
 
     .gh__digit {
       top: 50%;
-      right: 21%;
+      right: auto;
+      left: 34%;
       font-size: 560px;
       transform: translateY(-53%);
     }
 
     .gh__copy {
-      gap: 16px;
+      gap: 14px;
     }
 
     .gh__h1 {
-      font-size: 50px;
-      line-height: 1.08;
+      font-size: 48px;
+      line-height: 1.1;
     }
 
     .gh__mark {
@@ -283,51 +283,50 @@ function headingParts(h1: string): [string, string] {
     }
 
     .gh__lead {
-      font-size: 17px;
+      font-size: 16.5px;
     }
 
     .gh__buttons {
       gap: 12px;
-      margin-top: 8px;
+      margin-top: 6px;
     }
 
     .gh__cta,
     .gh__ghost {
-      min-height: 54px;
+      min-height: 52px;
       padding: 0 28px;
       font-size: 16px;
     }
 
+    /* Три карточки веером: ровный ряд рядом с заголовком смотрелся бы ещё одной полкой каталога. */
     .gh__shots {
-      grid-template-columns: 1.42fr 1fr;
-      grid-template-rows: 1fr 1fr;
       gap: 16px;
       width: 100%;
-      max-width: 560px;
+      max-width: 660px;
+      padding: 14px 0;
       justify-self: end;
     }
 
     .gh__shot--1 {
-      grid-row: 1 / span 2;
+      transform: rotate(-3deg) translateY(8px);
+    }
+
+    .gh__shot--2 {
+      transform: translateY(-8px);
+    }
+
+    .gh__shot--3 {
+      transform: rotate(3deg) translateY(8px);
     }
 
     .gh__shot-link {
       gap: 8px;
-      padding: 14px 16px 14px;
+      padding: 14px 14px 13px;
       border-radius: 24px;
       box-shadow: 0 16px 36px rgb(120 20 62 / 0.12);
       transition:
         transform 0.2s ease,
         box-shadow 0.2s ease;
-    }
-
-    .gh__shot-media {
-      aspect-ratio: 5 / 4;
-    }
-
-    .gh__shot--1 .gh__shot-media {
-      flex: 1;
-      aspect-ratio: auto;
     }
 
     .gh__shot-name {

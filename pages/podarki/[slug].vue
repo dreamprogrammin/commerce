@@ -7,7 +7,7 @@ import { carouselContainerVariants } from '@/lib/variants'
 import { formatTenge } from '@/utils/formatPrice'
 import { orderLimit, selectGifts, shortGiftName } from '@/utils/giftPages'
 import { offerPrice } from '@/utils/offerSchema'
-import { PRODUCT_TILE_SELECT, toProductTiles } from '@/utils/productTiles'
+import { PRODUCT_TILE_SELECT_BELOW_FOLD, toProductTiles } from '@/utils/productTiles'
 import { failSsrOnDbError } from '@/utils/ssrDbError'
 
 /**
@@ -35,7 +35,7 @@ const { data, pending, error } = await useAsyncData(
     const [products, categories] = await Promise.all([
       supabase
         .from('products')
-        .select('id, slug, price, final_price, stock_quantity, gender, min_age_months, category_id')
+        .select('id, slug, price, final_price, stock_quantity, gender, min_age_months, category_id, brand_id')
         .eq('is_active', true)
         .gt('stock_quantity', 0)
         .in('gender', [page.rules.gender, 'unisex']),
@@ -52,11 +52,8 @@ const { data, pending, error } = await useAsyncData(
 
     const tiles = await supabase
       .from('products')
-      .select(PRODUCT_TILE_SELECT)
+      .select(PRODUCT_TILE_SELECT_BELOW_FOLD)
       .in('id', ids)
-      .order('display_order', { referencedTable: 'product_images', ascending: true })
-      .order('display_order', { referencedTable: 'cover', ascending: true })
-      .limit(1, { referencedTable: 'cover' })
     if (tiles.error)
       throw tiles.error
 
@@ -189,7 +186,7 @@ useSchemaOrg(computed(() => hasProducts.value
 <template>
   <div class="bg-background">
     <div :class="containerClass" class="pt-4 pb-10 md:pt-6 md:pb-16">
-      <Breadcrumbs :items="breadcrumbs" />
+      <Breadcrumbs :items="breadcrumbs" compact />
 
       <GiftHero :page="page" :shots="shots" :has-class-gifts="forClass.length > 0" />
 

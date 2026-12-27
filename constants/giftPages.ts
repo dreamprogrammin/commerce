@@ -22,7 +22,7 @@
  */
 import type { CatalogFaqItem } from './catalogStaticText'
 import type { BudgetBand, ClassRules, GiftRules } from '@/utils/giftPages'
-import { formatTenge } from '@/utils/formatPrice'
+import { formatPrice, formatTenge } from '@/utils/formatPrice'
 import { DELIVERY_ALMATY_AND_KZ, pluralRu } from '@/utils/seoDescription'
 import { DELIVERY_PRICE, FREE_FROM } from './catalogStaticText'
 import { REGIONAL_DELIVERY_COST_NOTE } from './index'
@@ -38,6 +38,8 @@ export interface GiftFacts {
 export interface GiftPage {
   slug: string
   h1: string
+  /** Число праздника — крупно на заставке. */
+  digit: string
   /** Последняя крошка — короче заголовка. */
   crumb: string
   /** Раздел, из которого растёт страница: вторая крошка и ссылка «назад». */
@@ -55,7 +57,7 @@ export interface GiftPage {
   sections: { name: string, href: string }[]
   /** Товары для заставки — по порядку желания; нет в наличии — берётся следующий. */
   heroSlugs: readonly string[]
-  /** Картинка превью ссылки: 1200×630, файл в `public/`. */
+  /** Картинка превью ссылки: 1200×630, файл в `public/`. Делает `scripts/gift-og.mjs`. */
   ogImage: string
   rules: GiftRules
   forClass: ClassRules
@@ -69,19 +71,23 @@ export interface GiftPage {
 /** Бюджеты у всех страниц одни: так думают о подарке — «до пяти», «до десяти». */
 const BANDS: readonly BudgetBand[] = [
   { id: 'do-5000', title: `До ${formatTenge(5_000)}`, from: 0, to: 5_000 },
-  { id: 'do-10000', title: `От 5 до 10 тысяч ₸`, from: 5_000, to: 10_000 },
+  { id: 'do-10000', title: `${formatPrice(5_000)}–${formatTenge(10_000)}`, from: 5_000, to: 10_000 },
   { id: 'ot-10000', title: `Дороже ${formatTenge(10_000)}`, from: 10_000, to: Number.POSITIVE_INFINITY },
 ]
+
+/** «Всему классу» у всех страниц одно: до трёх тысяч и не меньше восьми одинаковых. */
+const FOR_CLASS: ClassRules = { maxPrice: 3_000, minPieces: 8 }
 
 const EIGHTH_OF_MARCH: GiftPage = {
   slug: '8-marta-devochkam',
   h1: 'Подарки девочкам на 8 марта',
+  digit: '8',
   crumb: 'Подарки на 8 марта',
   parent: { name: 'Девочкам', href: '/catalog/girls' },
   lead: 'Одинаковые подарки на весь класс и подарок для дочки, внучки или сестры. Здесь только то, что сейчас есть в наличии.',
   kids: ['девочка', 'девочки', 'девочек'],
   classTitle: 'Что подарить девочкам на 8 марта в школе и садике',
-  classLead: `Одинаковые подарки до ${formatTenge(3_000)}, которых сейчас хватает на группу. Укажите, сколько девочек, — посчитаем сумму на всех.`,
+  classLead: `Одинаковые подарки до ${formatTenge(FOR_CLASS.maxPrice)}, каждого — от ${FOR_CLASS.minPieces} штук в наличии. Укажите, сколько девочек, — посчитаем сумму на всех.`,
   classSize: 12,
   budgetTitle: 'Подарок девочке на 8 марта по бюджету',
   budgetLead: 'Для дочки, внучки, сестры или племянницы — от небольшого знака внимания до главного подарка.',
@@ -120,7 +126,7 @@ const EIGHTH_OF_MARCH: GiftPage = {
     ageFrom: 36,
     ageTo: 144,
   },
-  forClass: { maxPrice: 3_000, minPieces: 8 },
+  forClass: FOR_CLASS,
   bands: BANDS,
   perBand: 10,
   description: ({ minPrice }) =>
@@ -147,7 +153,7 @@ const EIGHTH_OF_MARCH: GiftPage = {
 <ul>
 <li>Берите одинаковое всем: разные подарки девочки сравнят сразу.</li>
 <li>Смотрите возраст с коробки — он подписан под каждым подарком. Садику подойдёт
-«от 3 лет», школьницам лучше «от 6 лет».</li>
+«3+», школьницам лучше «6+».</li>
 <li>Закажите на один больше, чем в списке: в класс могла прийти новенькая.</li>
 </ul>
 `.trim(),
