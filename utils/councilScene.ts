@@ -1,4 +1,5 @@
 import type { CouncilSeatId } from '@/utils/council'
+import { COUNCIL_TITLE_MAX } from '@/utils/council'
 
 /*
  * Раскладка сцены «Совета» — макет CouncilBoard.dc.html (Claude Design, 22.12.2026).
@@ -131,4 +132,18 @@ export const COUNCIL_SCENE: Record<'desk' | 'phone', CouncilSceneLayout> = {
     toybox: [279, 6, 46],
     mugs: { scale: 0.62, at: [[-70, -75], [66, -77], [-27, 105], [27, 105]] },
   },
+}
+
+/**
+ * Кегль строки плана. Заголовок входит целиком: самый длинный — чуть мельче. Длиннее
+ * COUNCIL_TITLE_MAX — это фраза старого вывода без заголовка, её обрежет многоточие.
+ */
+export function councilRowFont(text: string, { plan }: Pick<CouncilSceneLayout, 'plan'>, taken: number): number {
+  return text.length > COUNCIL_TITLE_MAX ? plan.font : Math.min(plan.font, (plan.width - taken) / (text.length * 0.58))
+}
+
+/** Кнопки «Совета»: главная — с тенью, вторая — с обводкой 1,5 px */
+export const COUNCIL_BUTTON = {
+  main: 'h-[52px] rounded-[14px] text-[19px] font-extrabold shadow-[0_8px_18px_rgba(47,128,237,.32)] active:scale-[.985] disabled:shadow-none md:h-14',
+  second: 'h-[46px] rounded-xl border-[1.5px] border-[#D3DAE6] text-base font-bold shadow-none hover:border-[#A9C8F5] hover:bg-[#F3F7FE]',
 }

@@ -13,7 +13,8 @@ import { COUNCIL_MOTION, councilIdeas, councilIdeaSteps, councilSeatOf, councilS
  * ждут очереди; стенограмма идёт за сценой и вперёд не забегает. Итог на
  * глазах — идеи ложатся стикерами, складываются в план, потом Главный говорит
  * владельцу. Открыл страницу посреди совета — сразу последняя реплика, открыл
- * законченный — сразу последний кадр: прошлое не проигрывается.
+ * законченный — сразу последний кадр: прошлое не проигрывается. Ушёл на другую
+ * страницу или вкладку — сцена ждёт: вернётся и досмотрит с того же места.
  */
 export interface CouncilStageSource {
   meeting: CouncilMeeting
@@ -25,6 +26,8 @@ export interface CouncilStageSource {
   next: CouncilSpeaker
   /** Реплика пишется прямо сейчас */
   typing: boolean
+  /** Владелец не смотрит: ушёл со страницы или на другую вкладку */
+  away: boolean
 }
 
 const SEATS = COUNCIL_SEATS.length
@@ -83,7 +86,7 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
   /** Следующий шаг сцены */
   function play() {
     clearTimeout(timer)
-    if (!src.value || settled.value || status.value === 'cancelled')
+    if (!src.value || src.value.away || settled.value || status.value === 'cancelled')
       return
     if (status.value === 'gathered') {
       if (seated.value < SEATS)
@@ -126,18 +129,13 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
     settled.value = over.value
     shownId.value = plan.value.at(-1)?.id ?? null
     shownAt = Date.now()
-    // Входят и садятся один раз за открытие страницы
+    // Входят и садятся один раз за открытие страницы. Ждали совета за столом — ходили за докладами
     const enter = status.value === 'gathered' && !entered
     seated.value = enter && !still() ? 0 : SEATS
-    // Ждали за столом — новый совет собирается, а они уже сидят
-    entered ||= enter || status.value === 'cancelled'
-  }
-  /** Роботы уже за столом: советов ещё не было, а сцена на экране */
-  const sit = () => {
-    entered = true
+    entered ||= enter
   }
 
-  watch(() => [src.value?.meeting.id, status.value, plan.value.map(m => m.id).join(), ideas.value.length] as const, ([id], before) => {
+  watch(() => [src.value?.meeting.id, status.value, plan.value.map(m => m.id).join(), ideas.value.length, src.value?.away] as const, ([id], before) => {
     if (id !== before?.[0])
       reset()
     play()
@@ -174,7 +172,6 @@ export function useCouncilStage(source: () => CouncilStageSource | null) {
   })
 
   return {
-    sit,
     phase,
     seated,
     ideas,

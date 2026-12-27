@@ -11,7 +11,8 @@
  * Сцена (22.12.2026, вместо стола шага 3) — семеро за круглым столом, ведёт
  * Главный. Роботы садятся по одному; говорит один, вопрос — «Главный →
  * Продавец», три точки у того, кто пишет; стенограмма идёт за сценой, итог
- * раньше сцены не показываем. Дальше идеи стикерами с «за», «Договорились»,
+ * раньше сцены не показываем. Совета нет — ждут за столом; «Собрать совет» —
+ * уходят за докладами и возвращаются. Дальше идеи стикерами с «за», «Договорились»,
  * Главный говорит владельцу: справа карточкой, на телефоне нижним листом —
  * один раз. Закрыт — все радуются, перенесён — задумались. Гуляющих роботов
  * и кнопки «Спрятать роботов» на этой странице нет.
@@ -20,7 +21,7 @@
  * «Сегодня ничего не меняем» и «Вернуть план»; до миграции — прежняя кнопка.
  * Шаг 4 (21.12.2026) — пока совет идёт, участники уходят со своих мест на
  * «Прокачать ИИ» и «Умном закупе» (стул с табличкой «На совете»), гуляющие —
- * в пункт меню «Совет»; брошенный дольше 5 минут — все возвращаются.
+ * в пункт меню «Совет агентов»; брошенный дольше 5 минут — все возвращаются.
  * Шаг 5 (21.12.2026) — расписание: адрес сайта в админке, база в 10:00 зовёт
  * сайт с секретом из Vault, сайт собирает совет, база пишет владельцу через
  * send-user-telegram (здесь — заглушка 0.0.0.0:8795, настоящий Telegram не
@@ -165,6 +166,11 @@ function tableState(page) {
       moods: Object.fromEntries(seats.map(e => [e.dataset.speaker, e.dataset.mood])),
       talks: who('data-talks'),
       late: who('data-late'),
+      // Кто ещё идёт, а в карточке его уже видно (ноги, половина робота у края)
+      peeks: seats.filter(e => e.hasAttribute('data-late')).filter((e) => {
+        const r = e.querySelector('svg').getBoundingClientRect()
+        return r.right > sr.left + 1 && r.left < sr.right - 1
+      }).map(e => e.dataset.speaker),
       bubble: b ? { speaker: b.dataset.speaker, kind: b.dataset.kind, name: text('council-bubble-name', b), text: text('council-bubble-text', b), inScene: br.left >= sr.left - 0.5 && br.right <= sr.right + 0.5 && br.top >= sr.top - 0.5, inView: br.left >= -0.5 && br.right <= window.innerWidth + 0.5 } : null,
       typing: scene.querySelector('[data-testid=council-seat-typing]')?.dataset.speaker ?? null,
       ideas: [...scene.querySelectorAll('[data-testid=council-idea][data-shown]')].map(e => ({ text: e.textContent.replace(/\s+/g, ' ').trim(), votes: Number(e.dataset.votes), row: e.hasAttribute('data-row'), weak: e.hasAttribute('data-weak') })),
@@ -173,6 +179,9 @@ function tableState(page) {
       line: text('council-strip-line'),
       lines: [...document.querySelectorAll('[data-testid=council-line]')].map(e => `${e.dataset.speaker}:${e.dataset.kind}`).join(),
       verdict: !!document.querySelector('[data-testid=council-conclusions]'),
+      gather: !!document.querySelector('[data-testid=council-gather]'),
+      // Низ карточки со сценой — видно ли её целиком без прокрутки
+      bottom: Math.round(scene.closest('section').getBoundingClientRect().bottom + window.scrollY),
       pageWidth: document.documentElement.scrollWidth,
     }
   })
@@ -377,17 +386,20 @@ COMMIT;
     if (SHOTS)
       await p.screenshot({ path: `${SHOTS}/idle-1366.png` })
     const navLink = p.locator('nav[aria-label="Разделы админки"] a[href="/admin/council"]')
-    check(await navLink.count() >= 1 && sp(await navLink.first().textContent()) === 'Совет', 'пункт меню «Совет»')
+    check(await navLink.count() >= 1 && sp(await navLink.first().textContent()) === 'Совет агентов', 'пункт меню «Совет агентов»')
     const gathered = p.waitForResponse(r => r.url().includes('/api/admin/council/gather'), { timeout: 60000 })
     await p.locator('[data-testid=council-gather]').click()
+    const gone = await waitTable(p, st => st.phase === 'gather', 5000)
+    check(gone?.line === 'Роботы пошли за докладами' && gone.pill === 'Совет собирается' && gone.late.length === 6 && !gone.late.includes('main'), `нажали «Собрать совет» — шестеро ушли за докладами, Главный ждёт («${gone?.pill}», «${gone?.line}»)`)
     check((await gathered).status() === 200, 'сбор — 200')
+    const came = await waitTable(p, st => st.phase === 'gather' && st.late.length > 0 && st.late.length < 6)
+    check(/^За столом \d из 7$/.test(came?.line) && !came.late.includes('main'), `доклады готовы — возвращаются по одному: «${came?.line}»`)
     await p.locator('[data-testid=council-report]').first().waitFor({ timeout: 30000 })
     const speakers = await p.locator('[data-testid=council-report]').evaluateAll(els => els.map(e => e.dataset.speaker))
     check(speakers.join() === 'main,counter,checker,reader,assessor,describer,seller', `семь докладов по порядку: ${speakers.join(', ')}`)
     check(await p.locator('[data-testid=council-head]').getAttribute('data-status') === 'gathered' && sp(await p.locator('[data-testid=council-status]').textContent()) === 'Собрался, ждёт вас', 'совет — «Собрался, ждёт вас»')
     check(await p.locator('[data-testid=council-next]').count() === 1 && await p.locator('[data-testid=council-start]').isEnabled(), 'справа от стола — «Начать совет»')
-    const gatherBtn = p.locator('[data-testid=council-gather]')
-    check(await gatherBtn.isDisabled() && sp(await gatherBtn.textContent()) === 'Совет уже собран', 'кнопка — «Совет уже собран», нажать нельзя')
+    check(await p.locator('[data-testid=council-gather]').count() === 0, 'совет собран — второй раз собирать не предлагаем')
 
     const report = id => p.locator(`[data-testid=council-report][data-speaker=${id}]`)
     const facts = async id => (await report(id).locator('[data-testid=council-fact]').allInnerTexts()).map(sp)
@@ -438,7 +450,6 @@ COMMIT;
     psql(`UPDATE public.ai_council_meetings SET gathered_at = now() - interval '1 day' WHERE id = ${meeting.id};`)
     await p.reload({ waitUntil: 'load' })
     await p.locator('[data-testid=council-report]').first().waitFor({ timeout: 30000 })
-    check(!(await p.locator('[data-testid=council-gather]').isDisabled()) || true, 'страница перечитана')
     const second = await api(desk.token, '/api/admin/council/gather', 'POST')
     const old = JSON.parse(psql(`SELECT json_build_object('status', status, 'summary', summary) FROM public.ai_council_meetings WHERE id = ${meeting.id};`))
     check(second.json?.created === true && second.json.id !== meeting.id && old.status === 'cancelled' && /вас не было/.test(old.summary), `вчерашний — «не состоялся», собран новый (${old.status}: «${old.summary}»)`)
@@ -452,6 +463,10 @@ COMMIT;
     await p.locator('[data-testid=council-head][data-status=cancelled]').waitFor({ timeout: 15000 })
     check(/вас не было/.test(sp(await p.locator('[data-testid=council-summary]').textContent())) && await p.locator('[data-testid=council-report]').count() === 7, 'старый протокол открывается: причина и его доклады')
     check(await p.locator('[data-testid=council-table]').count() === 0 && await p.locator('[data-testid=council-latest]').count() === 1, 'старый несостоявшийся — без сцены, есть «К последнему совету»')
+    // Планшет: рядом меню админки и две кнопки
+    await p.setViewportSize({ width: 768, height: 1024 })
+    const name = await p.locator('h1').evaluate(e => ({ text: e.textContent.trim(), cut: e.scrollWidth - e.clientWidth }))
+    check(name.text === 'Совет агентов' && name.cut === 0, `768: имя страницы в строке админки целиком (${JSON.stringify(name)})`)
     await desk.ctx.close()
 
     // 4) 390: без прокрутки вбок, доклады в один столбец
@@ -467,6 +482,26 @@ COMMIT;
     check(phoneTable?.order === SEAT_ORDER && !phoneTable.late.length && phoneTable.pageWidth <= 390 && /^Совет собирается · \d\d:\d\d$/.test(phoneTable.pill) && phoneTable.line === 'Все за столом', `390: семеро сели за стол, вбок не прокручивается (${JSON.stringify(phoneTable && { order: phoneTable.order, pill: phoneTable.pill, line: phoneTable.line, page: phoneTable.pageWidth })})`)
     if (SHOTS)
       await phone.page.screenshot({ path: `${SHOTS}/council-390.png`, fullPage: true })
+    // Safari с адресной строкой на том же телефоне: сцена чуть меньше, «Начать совет» — над нижней панелью
+    await phone.page.setViewportSize({ width: 390, height: 664 })
+    await phone.page.waitForTimeout(400)
+    const short = await phone.page.evaluate(() => {
+      const box = id => document.querySelector(`[data-testid=${id}]`).getBoundingClientRect()
+      return { room: Math.round(box('admin-bottom-bar').top - box('council-start').bottom), scene: Math.round(box('council-table').height) }
+    })
+    check(short.room >= 0 && short.scene >= 340, `390×664: «Начать совет» целиком над нижней панелью (${JSON.stringify(short)})`)
+    if (SHOTS)
+      await phone.page.screenshot({ path: `${SHOTS}/council-390-short.png` })
+    await phone.page.setViewportSize({ width: 390, height: 844 })
+
+    // 4б) окно владельца: сцена видна целиком; карточка шире сцены — кто ещё не подошёл, ждёт за её краем
+    const own = await open({ width: 1680, height: 853 })
+    const wait6 = await waitTable(own.page, st => st.phase === 'gather' && st.late.length > 1 && st.late.length < 6)
+    check(wait6?.bottom <= 853, `1680×853: сцена видна целиком без прокрутки (низ карточки — ${wait6?.bottom})`)
+    check(wait6?.late.length > 1 && wait6.peeks.length <= 1, `1680×853: в карточке видно только того, кто подходит (ещё идут ${wait6?.late.join(', ')}; видно ${wait6?.peeks.join(', ') || 'никого'})`)
+    if (SHOTS)
+      await own.page.screenshot({ path: `${SHOTS}/gather-1680.png` })
+    await own.ctx.close()
 
     // 5) шаг 2: разговор. Совет сегодняшний, собран, ждёт владельца
     const todayId = second.json.id
@@ -497,6 +532,23 @@ COMMIT;
     check(asked?.typing === 'seller' && asked.talks.join() === 'main' && asked.lines === 'host:note,host:question', `Продавец пишет — три точки у него, говорит Главный (${asked?.lines})`)
     check(asked?.bubble?.inScene, 'облачко не выходит за сцену')
     await shotTable(t, 'table-asked-1366')
+    await phone.page.goto(`${BASE}/admin/council`, { waitUntil: 'load' })
+    await waitTable(phone.page, st => st.phase === 'talk' && st.bubble)
+    const fold = await phone.page.evaluate(() => {
+      const box = e => e.getBoundingClientRect()
+      const one = id => document.querySelector(`[data-testid=${id}]`)
+      const title = [...document.querySelectorAll('h1, h1 *')].filter(e => e.offsetWidth && !e.childElementCount)
+      return {
+        title: title.map(e => e.textContent.trim()).join('|'),
+        gap: Math.round(box(one('council-table').closest('section')).top - box(title[0].closest('header')).bottom),
+        room: Math.round(box(one('admin-bottom-bar')).top - box(one('council-talk')).bottom),
+      }
+    })
+    check(fold.title === 'Совет агентов' && fold.gap === 0 && fold.room >= 0 && fold.room < 40, `390: имя страницы в строке админки, сцена сразу под ней, стенограмма над нижней панелью (${JSON.stringify(fold)})`)
+    if (SHOTS)
+      await phone.page.screenshot({ path: `${SHOTS}/talk-390.png` })
+    // Страница того же сайта, но без админки: телефон больше не просит реплик
+    await phone.page.goto(`${BASE}/robots.txt`)
     const questions = psql(`SELECT string_agg(addressee, ',' ORDER BY id) FROM public.ai_council_messages WHERE meeting_id = ${todayId} AND kind = 'question';`)
     check(questions === 'seller,assessor', `Главный: два вопроса, вопросы самому себе отброшены (${questions})`)
     // Вторая вкладка не шлёт вторую реплику, пока пишется первая
@@ -510,9 +562,10 @@ COMMIT;
     hold.release()
     const turnsNow = async () => psql(`SELECT turns || '|' || (lock_until IS NULL) FROM public.ai_council_meetings WHERE id = ${todayId};`)
     await waitFor(turnsNow, v => v === '2|true')
-    await new Promise(r => setTimeout(r, 4000))
+    // Дольше, чем держится его реплика: без владельца сцена стоит, и он её не пропустит
+    await new Promise(r => setTimeout(r, 5500))
     check(await turnsNow() === '2|true' && !ai.calls.some(c => c.who === 'assessor'), `ушли на другую страницу — совет на паузе: Продавец договорил, Оценщика не спросили (${await turnsNow()})`)
-    // Облачка пишет наблюдатель в самой странице: ответ Продавца показывают ещё до «Продолжить», опрос снаружи его проскакивал
+    // Облачка пишет наблюдатель в самой странице: опрос снаружи короткое проскакивал
     await t.evaluate(() => {
       const seen = window.__bubbles = []
       const note = () => {
@@ -546,18 +599,16 @@ COMMIT;
     const asks = await waitTable(t, (st) => {
       if (phases.at(-1) !== st.phase)
         phases.push(st.phase)
-      early ||= st.phase !== 'ask' && st.verdict
+      early ||= st.phase !== 'ask' && (st.verdict || st.gather)
       if (st.phase === 'ideas' && st.ideas.length === 2)
         ideas = st
       if (st.phase === 'agree' && st.agreed)
         plan = st
       return st.phase === 'ask'
     }, 90000)
-    check(phases.join() === 'talk,ideas,agree,ask' && !early, `кадры по порядку, итог — только в конце: ${phases.join(' → ')}`)
+    check(phases.join() === 'talk,ideas,agree,ask' && !early, `кадры по порядку, итог и «Собрать совет» — только в конце: ${phases.join(' → ')}`)
     const bubbles = await t.evaluate(() => window.__bubbles)
-    // Порядок разговора: каждое следующее — после предыдущего
-    const inTurn = ['seller:answer', 'host:question', 'assessor:answer', 'host:note'].reduce((from, k) => from < 0 ? -1 : bubbles.indexOf(k, from) + 1 || -1, 0) > 0
-    check(inTurn, `облачки по очереди, ни одно не проскочило: ${bubbles.join(', ')}`)
+    check(bubbles.join().includes('seller:answer,host:question,assessor:answer,host:note'), `вернулись — сцена играет с того места, где ушли, ни одно облачко не проскочило: ${bubbles.join(', ')}`)
     check(ideas?.ideas[0].votes === 1 && !ideas.ideas[0].weak && ideas.ideas[1].votes === 0 && ideas.ideas[1].weak && ideas.moods.seller === 'happy' && ideas.moods.reader === 'calm' && ideas.line === 'Предлагаем идеи и голосуем', `идеи: «за» — тот, чей факт, перенесённая бледнеет (${JSON.stringify(ideas?.ideas)})`)
     check(plan?.ideas.length === 1 && plan.ideas[0].row && plan.ideas[0].text === '1Напомнить о корзинах' && plan.talks.join() === 'main' && plan.line === 'Договорились: 1 дело на сегодня', `вывод: «Договорились», на столе — план (${JSON.stringify(plan?.ideas)}, «${plan?.line}»)`)
     check(/^Совет ждёт вас · \d\d:\d\d$/.test(asks?.pill) && asks.line === 'Нужно ваше решение: 1 дело на сегодня' && asks.talks.join() === 'main' && !asks.bubble && !asks.typing, `Главный говорит владельцу: «${asks?.pill}», «${asks?.line}»`)
@@ -835,7 +886,7 @@ COMMIT;
     await new Promise(r => setTimeout(r, 1500))
     const off = await open({ width: 1366, height: 900 })
     await off.page.locator('[data-testid=council-not-installed]').waitFor({ timeout: 30000 })
-    check(await off.page.locator('[data-testid=council-gather]').isDisabled(), 'без миграции: строка про миграцию, кнопка не нажимается')
+    check(await off.page.locator('[data-testid=council-gather]').count() === 0, 'без миграции: строка про миграцию, кнопки нет')
     const gOff = await api(off.token, '/api/admin/council/gather', 'POST')
     check(gOff.status === 409 && /20261218120000/.test(gOff.json?.message ?? ''), `без миграции сбор — 409: «${gOff.json?.message}»`)
     await off.ctx.close()
