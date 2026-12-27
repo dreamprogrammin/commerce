@@ -1028,7 +1028,8 @@ watch(minAge, (age) => {
   formData.value.min_age_months = ageToMonths(age.value, age.unit)
 }, { deep: true })
 watch(maxAge, (age) => {
-  formData.value.max_age_months = ageToMonths(age.value, age.unit)
+  // Ноль в «до» — «границы нет», а не «до 0 лет»
+  formData.value.max_age_months = ageToMonths(age.value, age.unit) || null
 }, { deep: true })
 
 /** Как возраст увидит покупатель — подсказка под полями. */
