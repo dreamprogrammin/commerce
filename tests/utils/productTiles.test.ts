@@ -27,6 +27,29 @@ describe('toProductTiles', () => {
     expect(tiles.every(t => !('cover' in t))).toBe(true)
   })
 
+  /*
+   * 27 декабря 2026: рядом с `cover:product_images(...)` база порядок у самой
+   * галереи не соблюдает — на бою у 22 из 46 карточек «Акций» первым стояло не
+   * то фото. Порядок наводит эта функция, а не запрос.
+   */
+  it('фото — в порядке display_order, даже если база отдала вразнобой', () => {
+    const mixed = {
+      id: 'x',
+      product_images: [
+        { image_url: 'второе', display_order: 1 },
+        { image_url: 'главное', display_order: 0 },
+        { image_url: 'третье', display_order: 2 },
+      ],
+      cover: [{ blur_placeholder: 'data:главное' }],
+    }
+    const [tile] = toProductTiles([mixed])
+    expect(tile!.product_images.map(i => i.image_url)).toEqual(['главное', 'второе', 'третье'])
+    // Размытое превью — того же фото, что стоит первым
+    expect(tile!.product_images[0]!.blur_placeholder).toBe('data:главное')
+    // Исходную строку не трогаем
+    expect(mixed.product_images[0]!.image_url).toBe('второе')
+  })
+
   it('товар без картинок — пустой список, не падение', () => {
     expect(toProductTiles([{ id: 'x', product_images: null, cover: null }])[0]!.product_images).toEqual([])
   })

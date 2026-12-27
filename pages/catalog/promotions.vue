@@ -32,7 +32,6 @@ const { data: products, pending } = await useAsyncData(
       .eq('is_on_promotion', true)
       .eq('is_active', true)
       .order('created_at', { ascending: false })
-      .order('display_order', { referencedTable: 'product_images', ascending: true })
       .order('display_order', { referencedTable: 'cover', ascending: true })
       .limit(1, { referencedTable: 'cover' })
       .limit(50)
