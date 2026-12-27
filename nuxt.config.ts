@@ -804,6 +804,12 @@ export default defineNuxtConfig({
       '/privacy-policy': { isr: isrIgnoringQuery(ISR_DAY) },
       '/promo/**': { isr: isrIgnoringQuery(ISR_HOUR) },
       /*
+       * Подборки подарков: цены и наличие, параметров адреса не читают. После
+       * правки товара в админке сбрасываются вместе с акциями и новинками
+       * (server/utils/isrRevalidate.ts), поэтому срок суточный.
+       */
+      '/podarki/**': { isr: isrIgnoringQuery(ISR_DAY) },
+      /*
        * Карточка товара — `isr`, как главная, каталог и бренды. Было
        * `swr: 3600` плюс явный `Cache-Control`, и это давало две беды разом.
        *

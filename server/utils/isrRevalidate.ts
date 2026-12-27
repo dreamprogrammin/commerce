@@ -17,12 +17,17 @@
  * (остаток). Что именно сбросить, говорит `RevalidateRequest`.
  */
 
+import { GIFT_PAGES, giftPagePath } from '../../constants/giftPages'
+
 export interface RevalidateCategory {
   id: string
   parent_id: string | null
   slug: string | null
   href: string | null
 }
+
+/** Подборки подарков — `/podarki/**`: товары туда попадают правилом, поэтому сбрасываются при любой правке товара. */
+const GIFT_PATHS = GIFT_PAGES.map(page => giftPagePath(page.slug))
 
 export interface RevalidateTarget {
   productSlug?: string | null
@@ -62,7 +67,8 @@ export function withPayloads(pages: readonly string[]): string[] {
  * Страницы, где виден товар: карточка, его раздел и все разделы выше (списки
  * показывают товары подразделов), связки «раздел + бренд» на этих разделах
  * (кроме корневых), страница бренда и серии, главная (хиты, новинки), списки
- * новинок и акций (`/catalog/new`, `/catalog/promotions` — тоже суточный кеш).
+ * новинок и акций (`/catalog/new`, `/catalog/promotions` — тоже суточный кеш),
+ * подборки подарков.
  */
 export function productPages(target: RevalidateTarget, categories: readonly RevalidateCategory[]): string[] {
   const byId = new Map(categories.map(c => [c.id, c]))
@@ -82,7 +88,7 @@ export function productPages(target: RevalidateTarget, categories: readonly Reva
     if (target.lineSlug)
       pages.push(`/brand/${target.brandSlug}/${target.lineSlug}`)
   }
-  pages.push('/catalog/new', '/catalog/promotions', '/')
+  pages.push('/catalog/new', '/catalog/promotions', ...GIFT_PATHS, '/')
   return pages
 }
 
@@ -186,7 +192,7 @@ export function pathsForRequest(req: RevalidateRequest, data: RevalidateData): s
       if (slug && l.slug)
         pages.push(`/brand/${slug}/${l.slug}`)
     }
-    pages.push('/', '/catalog', '/catalog/new', '/catalog/promotions', '/brands')
+    pages.push('/', '/catalog', '/catalog/new', '/catalog/promotions', ...GIFT_PATHS, '/brands')
   }
 
   pages.push(...sanitizePaths(req.paths))
