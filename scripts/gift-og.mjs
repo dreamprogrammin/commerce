@@ -2,10 +2,11 @@
  * Картинка превью для подборки подарков (`/podarki/<слаг>`): 1200×630, её
  * показывают WhatsApp, Telegram и соцсети под ссылкой.
  *
- *   node scripts/gift-og.mjs --slug=8-marta-devochkam --base=http://127.0.0.1:3144
+ *   node scripts/gift-og.mjs --slug=8-marta-devochkam --sub='Всему классу и дочке' --base=http://127.0.0.1:3145
+ *   node scripts/gift-og.mjs --slug=na-godik --sub='Мальчику и девочке' --base=http://127.0.0.1:3145
  *
- * Заголовок, число праздника и три товара берутся с самой страницы, логотип и
- * шрифт — оттуда же. На картинке нарочно НЕТ цены и года: файл лежит в
+ * Заголовок, число праздника, цвета и три товара берутся с самой страницы,
+ * логотип и шрифт — оттуда же. На картинке нарочно НЕТ цены и года: файл лежит в
  * `public/`, соцсети держат его в кеше месяцами, а страница живёт по одному
  * адресу каждый год.
  */
@@ -17,6 +18,7 @@ import { chromium } from 'playwright'
 const arg = (name, fallback) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) || fallback
 const base = arg('base', 'https://uhti.kz')
 const slug = arg('slug', '8-marta-devochkam')
+const sub = arg('sub', '')
 const file = arg('out', `public/images/podarki-${slug}.jpg`)
 
 async function dataUri(url) {
@@ -24,6 +26,17 @@ async function dataUri(url) {
   if (!res.ok)
     throw new Error(`${res.status} ${url}`)
   return `data:${res.headers.get('content-type')};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`
+}
+
+/** Строки заголовка: слова собираются по ширине, предлог остаётся при празднике — «на годик». */
+function headingLines(heading) {
+  const words = heading.split(' ')
+  const preposition = words.pop()
+  const lines = words.reduce((all, word) => {
+    const last = all.at(-1)
+    return last && `${last} ${word}`.length <= 13 ? [...all.slice(0, -1), `${last} ${word}`] : [...all, word]
+  }, [])
+  return [...lines, preposition]
 }
 
 async function run() {
@@ -44,6 +57,7 @@ async function run() {
       digit: document.querySelector('.gh__digit').textContent.trim(),
       day: document.querySelector('.gh__mark').textContent.trim(),
       heading: document.querySelector('.gh__h1').firstChild.textContent.trim(),
+      tone: document.querySelector('[style*="--gift-bg"]').getAttribute('style'),
       photos: [...document.querySelectorAll('.gh__shot-media img')].map(i => i.currentSrc || i.src).filter(src => src.includes('/product-images/')),
       fonts: [...document.styleSheets].flatMap((sheet) => {
         try {
@@ -78,23 +92,24 @@ async function run() {
     await sheet.setContent(`<!doctype html><meta charset="utf-8"><style>
 ${faces}
 *{box-sizing:border-box;margin:0}
-body{position:relative;width:1200px;height:630px;overflow:hidden;background:linear-gradient(118deg,#ffd3e3 0%,#ffe6ee 48%,#ffecc8 100%);font-family:Nunito,sans-serif;color:#2b0a1c}
+body{position:relative;width:1200px;height:630px;overflow:hidden;background:var(--gift-bg);font-family:Nunito,sans-serif;color:var(--gift-ink)}
 .digit{position:absolute;left:330px;top:50%;transform:translateY(-54%);font-weight:900;font-size:860px;line-height:1;color:rgb(255 255 255/.5)}
 .logo{position:absolute;left:60px;top:46px;height:60px}
 .copy{position:absolute;left:62px;top:176px}
 h1{font-weight:800;font-size:82px;line-height:1.08;letter-spacing:-.035em}
-.day{display:inline-block;margin-top:6px;padding:0 24px 8px;border-radius:22px;background:#d81b60;color:#fff;box-shadow:0 14px 34px rgb(216 27 96/.3)}
-.sub{margin-top:34px;font-weight:600;font-size:31px;color:#6b2a48}
-.card{position:absolute;display:grid;place-content:center;padding:20px;border-radius:40px;background:#fff;box-shadow:0 26px 56px rgb(120 20 62/.17)}
+.day{display:inline-block;margin-top:6px;padding:0 24px 8px;border-radius:22px;background:var(--gift-accent);color:#fff;box-shadow:0 14px 34px rgb(var(--gift-glow)/.3)}
+.sub{margin-top:34px;font-weight:600;font-size:31px;color:var(--gift-ink-soft)}
+.card{position:absolute;display:grid;place-content:center;padding:20px;border-radius:40px;background:#fff;box-shadow:0 26px 56px rgb(var(--gift-shade)/.17)}
 .card img{width:100%;height:100%;object-fit:contain}
 .a{left:618px;top:92px;width:318px;height:318px;transform:rotate(-5deg)}
 .b{left:926px;top:44px;width:222px;height:222px;transform:rotate(6deg)}
 .c{left:872px;top:316px;width:272px;height:272px;transform:rotate(4deg)}
 </style>
+<body style="${found.tone.replace(/"/g, '&quot;')}">
 <div class="digit">${found.digit}</div>
 <img class="logo" src="${logoUri}">
-<div class="copy"><h1>${found.heading.split(' ').reduce((lines, word, i, all) => i === all.length - 1 ? lines : `${lines}${word}<br>`, '')}${found.heading.split(' ').at(-1)} <span class="day">${found.day}</span></h1>
-<p class="sub">Всему классу и дочке</p></div>
+<div class="copy"><h1>${headingLines(found.heading).join('<br>')} <span class="day">${found.day}</span></h1>
+<p class="sub">${sub}</p></div>
 <div class="card c"><img src="${photos[2]}"></div>
 <div class="card b"><img src="${photos[1]}"></div>
 <div class="card a"><img src="${photos[0]}"></div>`, { waitUntil: 'load' })

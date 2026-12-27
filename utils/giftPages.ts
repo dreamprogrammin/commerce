@@ -30,10 +30,13 @@ export interface GiftCandidate {
 }
 
 export interface GiftRules {
-  /** Кому подарок. Товар этого пола годится из любого раздела. */
-  gender: 'female' | 'male'
-  /** Товары «для всех» — только из этих разделов и всего, что под ними. */
-  unisexSections: readonly string[]
+  /**
+   * Кому подарок: товар этого пола годится из любого раздела. `null` — и
+   * мальчику, и девочке: пол не важен, решают раздел и возраст.
+   */
+  gender: 'female' | 'male' | null
+  /** Товары «для всех» (а при `gender: null` — любые) — только из этих разделов и всего, что под ними. */
+  sections: readonly string[]
   /** Разделы, которые к этому дню не подарок. */
   excludedSections?: readonly string[]
   /** Товары, которые правило пропускает, а по смыслу они лишние. */
@@ -48,14 +51,25 @@ export interface ClassRules {
   maxPrice: number
   /** Сколько одинаковых штук должно быть можно заказать. */
   minPieces: number
+  /** Обычный класс: столько детей стоит в счётчике сначала. */
+  size: number
 }
 
-export interface BudgetBand {
+/** Полка страницы. Товар встаёт на первую, которой подошёл, — один раз на страницу. */
+export interface GiftShelf {
   id: string
-  title: string
-  /** Граница снизу не входит, сверху — входит. */
-  from: number
-  to: number
+  /** Подзаголовок. У единственной полки блока его нет: хватает заголовка блока. */
+  title?: string
+  /** Цена: граница снизу не входит, сверху — входит. */
+  from?: number
+  to?: number
+  /** Возраст с коробки, месяцев: от и до включительно. */
+  ageFrom?: number
+  ageTo?: number
+  /** Только из этих разделов и всего, что под ними. */
+  sections?: readonly string[]
+  /** И эти товары: по смыслу они с этой полки, а в каталоге лежат в другом разделе. */
+  slugs?: readonly string[]
 }
 
 /**
@@ -88,17 +102,22 @@ function sectionChains(categories: readonly GiftCategory[]): Map<string, Set<str
   return chains
 }
 
+/** Лежит ли товар в одном из этих разделов или глубже. */
+function sectionMatcher(categories: readonly GiftCategory[]) {
+  const chains = sectionChains(categories)
+  return (categoryId: string | null, sections: readonly string[] = []) => {
+    const chain = categoryId ? chains.get(categoryId) : undefined
+    return !!chain && sections.some(slug => chain.has(slug))
+  }
+}
+
 /** Товары в наличии, которые годятся в подарок по правилам страницы. */
 export function giftCandidates<T extends GiftCandidate>(
   products: readonly T[],
   categories: readonly GiftCategory[],
   rules: GiftRules,
 ): T[] {
-  const chains = sectionChains(categories)
-  const inAny = (categoryId: string | null, sections: readonly string[] = []) => {
-    const chain = categoryId ? chains.get(categoryId) : undefined
-    return !!chain && sections.some(slug => chain.has(slug))
-  }
+  const inAny = sectionMatcher(categories)
 
   return products.filter((p) => {
     if (!p.slug || orderLimit(p.stock_quantity) === 0 || offerPrice(p) <= 0)
@@ -108,8 +127,9 @@ export function giftCandidates<T extends GiftCandidate>(
       return false
     if (rules.excludedSlugs?.includes(p.slug) || inAny(p.category_id, rules.excludedSections))
       return false
-    return p.gender === rules.gender
-      || (p.gender === 'unisex' && inAny(p.category_id, rules.unisexSections))
+    if (rules.gender && p.gender === rules.gender)
+      return true
+    return (!rules.gender || p.gender === 'unisex') && inAny(p.category_id, rules.sections)
   })
 }
 
@@ -120,24 +140,25 @@ function byPrice(a: GiftCandidate, b: GiftCandidate): number {
 
 /**
  * Одинаковые подарки «всему классу»: недорогие, и штук хватает. Первыми — те,
- * которых достаточно на обычный класс (`classSize`), внутри — от дешёвых.
+ * которых достаточно на обычный класс (`size`), внутри — от дешёвых.
  */
-export function classGifts<T extends GiftCandidate>(products: readonly T[], rules: ClassRules, classSize: number): T[] {
-  const short = (p: T) => Number(orderLimit(p.stock_quantity) < classSize)
+export function classGifts<T extends GiftCandidate>(products: readonly T[], rules: ClassRules): T[] {
+  const short = (p: T) => Number(orderLimit(p.stock_quantity) < rules.size)
   return products
     .filter(p => offerPrice(p) <= rules.maxPrice && orderLimit(p.stock_quantity) >= rules.minPieces)
     .sort((a, b) => short(a) - short(b) || byPrice(a, b))
 }
 
 /**
- * До `limit` товаров на бюджет — по очереди из разных разделов и марок: иначе в
+ * До `limit` товаров на полку — по очереди из разных разделов и марок: иначе в
  * «дороже 10 000 ₸» встали бы десять кукол одного бренда. Очередь за остатком:
  * чего больше на складе, то дольше простоит на странице.
  */
 export function pickVaried<T extends GiftCandidate>(products: readonly T[], limit: number, gender: GiftRules['gender']): T[] {
   const queues = new Map<string, T[]>()
+  const own = (p: T) => Number(!!gender && p.gender === gender)
   const ranked = [...products].sort((a, b) =>
-    Number(b.gender === gender) - Number(a.gender === gender)
+    own(b) - own(a)
     || (b.stock_quantity ?? 0) - (a.stock_quantity ?? 0)
     || byPrice(a, b))
   for (const product of ranked) {
@@ -161,36 +182,48 @@ export function pickVaried<T extends GiftCandidate>(products: readonly T[], limi
 }
 
 export interface GiftSelection<T> {
-  /** «Всему классу». */
+  /** «Всему классу»; у страницы без такого блока — пусто. */
   forClass: T[]
-  /** По бюджетам; пустые бюджеты сюда не попадают. */
-  bands: { id: string, title: string, products: T[] }[]
+  /** Полки в порядке страницы; пустые сюда не попадают. */
+  shelves: { id: string, products: T[] }[]
 }
 
 /** Весь набор страницы. Один товар стоит на странице один раз. */
 export function selectGifts<T extends GiftCandidate>(
   products: readonly T[],
   categories: readonly GiftCategory[],
-  page: { rules: GiftRules, forClass: ClassRules, classSize: number, bands: readonly BudgetBand[], perBand: number },
+  page: {
+    rules: GiftRules
+    forClass?: ClassRules
+    blocks: readonly { shelves: readonly GiftShelf[] }[]
+    perShelf: number
+  },
 ): GiftSelection<T> {
   const suitable = giftCandidates(products, categories, page.rules)
-  const forClass = classGifts(suitable, page.forClass, page.classSize)
+  const forClass = page.forClass ? classGifts(suitable, page.forClass) : []
+  const inAny = sectionMatcher(categories)
   const taken = new Set(forClass.map(p => p.id))
-  const rest = suitable.filter(p => !taken.has(p.id))
-  return {
-    forClass,
-    bands: page.bands
-      .map(band => ({
-        id: band.id,
-        title: band.title,
-        products: pickVaried(
-          rest.filter(p => offerPrice(p) > band.from && offerPrice(p) <= band.to),
-          page.perBand,
-          page.rules.gender,
-        ),
-      }))
-      .filter(band => band.products.length > 0),
-  }
+
+  const shelves = page.blocks.flatMap(block => block.shelves).map((shelf) => {
+    const { from = 0, to = Number.POSITIVE_INFINITY, ageFrom = 0, ageTo = Number.POSITIVE_INFINITY } = shelf
+    const fits = suitable.filter((p) => {
+      const price = offerPrice(p)
+      const age = p.min_age_months ?? 0
+      return !taken.has(p.id)
+        && price > from && price <= to
+        && age >= ageFrom && age <= ageTo
+        && (!shelf.sections || inAny(p.category_id, shelf.sections) || !!shelf.slugs?.includes(p.slug ?? ''))
+    })
+    // Не влезшие на полку дальше тоже не идут: лишний толокар — не «развивающая игрушка»
+    fits.forEach(p => taken.add(p.id))
+    return { id: shelf.id, products: pickVaried(fits, page.perShelf, page.rules.gender) }
+  })
+  return { forClass, shelves: shelves.filter(shelf => shelf.products.length > 0) }
+}
+
+/** Все товары страницы в том порядке, в каком они на ней стоят. */
+export function allGifts<T>({ forClass, shelves }: GiftSelection<T>): T[] {
+  return [...forClass, ...shelves.flatMap(shelf => shelf.products)]
 }
 
 /** «6+» — возраст с коробки, как его пишут на самой коробке. */
@@ -199,7 +232,7 @@ export function ageLabel(months: number | null | undefined): string {
   return years > 0 ? `${years}+` : ''
 }
 
-/** «Антистресс-брелок Кейкап HZJJ-9» — название до тире, без перечня свойств. */
+/** «Антистресс-брелок Кейкап HZJJ-9» — название до тире или запятой, без перечня свойств. */
 export function shortGiftName(name: string): string {
-  return name.replace(/\s+/g, ' ').trim().split(/\s[—–-]\s/)[0]!.trim()
+  return name.replace(/\s+/g, ' ').trim().split(/\s[—–-]\s|,\s/)[0]!.trim()
 }

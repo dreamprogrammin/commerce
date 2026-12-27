@@ -1,18 +1,19 @@
 <script setup lang="ts">
+import type { GiftFacts } from '@/constants/giftPages'
 import type { BaseProduct, Database } from '@/types'
 import type { GiftCandidate, GiftCategory } from '@/utils/giftPages'
+import { GIFT_TONES } from '@/constants/giftLinks'
 import { giftPageBySlug, giftPagePath } from '@/constants/giftPages'
 import { pageShell } from '@/lib/shell'
 import { carouselContainerVariants } from '@/lib/variants'
-import { formatTenge } from '@/utils/formatPrice'
-import { orderLimit, selectGifts, shortGiftName } from '@/utils/giftPages'
+import { allGifts, orderLimit, selectGifts, shortGiftName } from '@/utils/giftPages'
 import { offerPrice } from '@/utils/offerSchema'
 import { PRODUCT_TILE_SELECT_BELOW_FOLD, toProductTiles } from '@/utils/productTiles'
 import { failSsrOnDbError } from '@/utils/ssrDbError'
 
 /**
- * Подборка подарков к празднику — `/podarki/<слаг>`. Зачем она, откуда тексты
- * и правила отбора — в `constants/giftPages.ts`.
+ * Подборка подарков — `/podarki/<слаг>`. Зачем она, откуда тексты и правила
+ * отбора — в `constants/giftPages.ts`.
  */
 definePageMeta({ layout: 'shell', shell: pageShell, key: route => route.path })
 
@@ -32,13 +33,16 @@ const { data, pending, error } = await useAsyncData(
      * «девочкам и всем» они весят больше всего остального: сначала лёгкие
      * строки, потом плитки — только у тех сорока, что встанут на страницу.
      */
+    const { gender, ageFrom, ageTo } = page.rules
+    const suitable = supabase
+      .from('products')
+      .select('id, slug, price, final_price, stock_quantity, gender, min_age_months, category_id, brand_id')
+      .eq('is_active', true)
+      .gt('stock_quantity', 0)
+      .gte('min_age_months', ageFrom)
+      .lte('min_age_months', ageTo)
     const [products, categories] = await Promise.all([
-      supabase
-        .from('products')
-        .select('id, slug, price, final_price, stock_quantity, gender, min_age_months, category_id, brand_id')
-        .eq('is_active', true)
-        .gt('stock_quantity', 0)
-        .in('gender', [page.rules.gender, 'unisex']),
+      gender ? suitable.in('gender', [gender, 'unisex']) : suitable,
       supabase.from('categories').select('id, slug, parent_id'),
     ])
     // Сбой базы — не «подарков нет»: пустая страница легла бы в кеш на сутки
@@ -46,9 +50,9 @@ const { data, pending, error } = await useAsyncData(
       throw products.error ?? categories.error
 
     const picked = selectGifts(products.data as GiftCandidate[], categories.data as GiftCategory[], page)
-    const ids = [...picked.forClass, ...picked.bands.flatMap(b => b.products)].map(p => p.id)
+    const ids = allGifts(picked).map(p => p.id)
     if (!ids.length)
-      return { forClass: [], bands: [], ages: {} }
+      return { forClass: [], shelves: [], ages: {} }
 
     const tiles = await supabase
       .from('products')
@@ -61,7 +65,7 @@ const { data, pending, error } = await useAsyncData(
     const toTiles = (list: GiftCandidate[]) => list.map(p => byId.get(p.id)).filter(p => p !== undefined)
     return {
       forClass: toTiles(picked.forClass),
-      bands: picked.bands.map(band => ({ id: band.id, title: band.title, products: toTiles(band.products) })),
+      shelves: picked.shelves.map(shelf => ({ id: shelf.id, products: toTiles(shelf.products) })),
       ages: Object.fromEntries(picked.forClass.map(p => [p.id, p.min_age_months ?? 0])) as Record<string, number>,
     }
   },
@@ -70,16 +74,31 @@ const { data, pending, error } = await useAsyncData(
 failSsrOnDbError(error.value, 'подборку подарков')
 
 const forClass = computed(() => data.value?.forClass ?? [])
-const bands = computed(() => data.value?.bands ?? [])
+const shelves = computed(() => data.value?.shelves ?? [])
 const ages = computed(() => data.value?.ages ?? {})
-const allProducts = computed(() => [...forClass.value, ...bands.value.flatMap(band => band.products)])
+const allProducts = computed(() => allGifts({ forClass: forClass.value, shelves: shelves.value }))
 const hasProducts = computed(() => allProducts.value.length > 0)
 
-/** Заставка: товары по списку страницы, а если проданы — первые из бюджетов. */
+/** Блоки с товарами: пустых полок и заголовков над пустотой на странице нет. */
+const blocks = computed(() => {
+  const onShelf = new Map(shelves.value.map(shelf => [shelf.id, shelf.products]))
+  return page.blocks
+    .map(block => ({
+      ...block,
+      shelves: block.shelves
+        .map(({ id, title }) => ({ id, title, products: onShelf.get(id) ?? [] }))
+        .filter(shelf => shelf.products.length > 0),
+    }))
+    .filter(block => block.shelves.length > 0)
+})
+const jumps = computed(() => page.jumps.filter(({ to }) =>
+  to === 'klassu' ? forClass.value.length > 0 : blocks.value.some(block => block.id === to)))
+
+/** Заставка: товары по списку страницы, а если проданы — самый дорогой с каждой полки. */
 const shots = computed(() => {
   const withPhoto = allProducts.value.filter(p => p.slug && p.product_images?.[0]?.image_url)
   const wanted = page.heroSlugs.map(slug => withPhoto.find(p => p.slug === slug)).filter(p => p !== undefined)
-  const spare = [...bands.value].reverse().flatMap(band => band.products.slice(0, 2)).filter(p => withPhoto.includes(p))
+  const spare = shelves.value.map(shelf => shelf.products.filter(p => withPhoto.includes(p)).at(-1)).filter(p => p !== undefined)
   return [...new Set([...wanted, ...spare])].slice(0, 3).map(p => ({
     slug: p.slug!,
     name: p.name,
@@ -88,20 +107,22 @@ const shots = computed(() => {
   }))
 })
 
-const facts = computed(() => ({
-  minPrice: hasProducts.value ? Math.min(...allProducts.value.map(offerPrice)) : 0,
-  forClass: forClass.value
-    .filter(p => orderLimit(p.stock_quantity) >= page.classSize)
-    .map(p => ({ name: shortGiftName(p.name), price: offerPrice(p) })),
-}))
+const toFact = (p: BaseProduct) => ({ name: shortGiftName(p.name), price: offerPrice(p) })
+const facts = computed((): GiftFacts => {
+  const prices = allProducts.value.map(offerPrice)
+  return {
+    minPrice: prices.length ? Math.min(...prices) : 0,
+    maxPrice: prices.length ? Math.max(...prices) : 0,
+    forClass: forClass.value.filter(p => orderLimit(p.stock_quantity) >= (page.forClass?.size ?? 0)).map(toFact),
+    shelves: Object.fromEntries(shelves.value.map(shelf => [shelf.id, shelf.products.map(toFact)])),
+  }
+})
 const faq = computed(() => page.faq(facts.value))
 
 // ─── SEO ─────────────────────────────────────────────────────────────────────
 const siteUrl = 'https://uhti.kz'
 const pageUrl = `${siteUrl}${giftPagePath(page.slug)}`
-const metaTitle = computed(() => hasProducts.value
-  ? `${page.h1} в Алматы — от ${formatTenge(facts.value.minPrice)} | Ухтышка`
-  : `${page.h1} в Алматы | Ухтышка`)
+const metaTitle = computed(() => `${page.title(hasProducts.value ? facts.value : null)} | Ухтышка`)
 const metaDescription = computed(() => page.description(facts.value))
 const ogImage = `${siteUrl}${page.ogImage}`
 
@@ -184,11 +205,11 @@ useSchemaOrg(computed(() => hasProducts.value
 </script>
 
 <template>
-  <div class="bg-background">
+  <div class="bg-background" :style="GIFT_TONES[page.tone]">
     <div :class="containerClass" class="pt-4 pb-10 md:pt-6 md:pb-16">
       <Breadcrumbs :items="breadcrumbs" compact />
 
-      <GiftHero :page="page" :shots="shots" :has-class-gifts="forClass.length > 0" />
+      <GiftHero :page="page" :shots="shots" :jumps="jumps" />
 
       <div v-if="pending && !data" class="mt-10 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         <Skeleton v-for="i in 10" :key="i" class="h-[330px] rounded-[20px]" />
@@ -196,46 +217,60 @@ useSchemaOrg(computed(() => hasProducts.value
 
       <template v-else-if="hasProducts">
         <GiftClassBlock
-          v-if="forClass.length"
-          :page="page"
+          v-if="page.forClass && forClass.length"
+          :block="page.forClass"
+          :occasion="page.h1"
           :products="forClass"
           :ages="ages"
           class="mt-9 md:mt-14"
         />
 
-        <section id="dochke" class="mt-12 scroll-mt-24 md:mt-16">
+        <section
+          v-for="(block, index) in blocks"
+          :id="block.id"
+          :key="block.id"
+          class="scroll-mt-24"
+          :class="index === 0 && !forClass.length ? 'mt-9 md:mt-14' : 'mt-12 md:mt-16'"
+        >
           <h2 class="text-balance text-[23px] font-extrabold leading-tight tracking-tight lg:text-[32px]">
-            {{ page.budgetTitle }}
+            {{ block.title }}
           </h2>
-          <p class="mt-2 max-w-[62ch] text-[14.5px] leading-relaxed text-muted-foreground lg:text-base">
-            {{ page.budgetLead }}
+          <p class="mt-2 max-w-[62ch] text-pretty text-[14.5px] leading-relaxed text-muted-foreground lg:text-base">
+            {{ block.lead }}
           </p>
 
-          <div v-for="band in bands" :id="band.id" :key="band.id" class="mt-7 scroll-mt-24 md:mt-9">
-            <h3 class="mb-3.5 text-lg font-bold md:mb-4 md:text-[22px]">
-              {{ band.title }}
+          <!-- id — только у полки с подзаголовком: у единственной он совпал бы с id блока -->
+          <div
+            v-for="shelf in block.shelves"
+            :id="shelf.title ? shelf.id : undefined"
+            :key="shelf.id"
+            class="scroll-mt-24"
+            :class="shelf.title ? 'mt-7 md:mt-9' : 'mt-5 md:mt-7'"
+          >
+            <h3 v-if="shelf.title" class="mb-3.5 text-lg font-bold md:mb-4 md:text-[22px]">
+              {{ shelf.title }}
             </h3>
             <div class="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-              <ProductCard v-for="product in band.products" :key="product.id" :product="product" />
+              <ProductCard v-for="product in shelf.products" :key="product.id" :product="product" />
             </div>
           </div>
-
-          <nav class="mt-8 md:mt-10" aria-label="Разделы с подарками">
-            <p class="mb-3 font-bold">
-              Посмотреть все:
-            </p>
-            <ul class="flex flex-wrap gap-2">
-              <li v-for="section in page.sections" :key="section.href">
-                <NuxtLink
-                  :to="section.href"
-                  class="inline-flex min-h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold transition-colors hover:bg-primary hover:text-primary-foreground"
-                >
-                  {{ section.name }}
-                </NuxtLink>
-              </li>
-            </ul>
-          </nav>
         </section>
+
+        <nav class="mt-8 md:mt-10" aria-label="Разделы с подарками">
+          <p class="mb-3 font-bold">
+            Посмотреть все:
+          </p>
+          <ul class="flex flex-wrap gap-2">
+            <li v-for="section in page.sections" :key="section.href">
+              <NuxtLink
+                :to="section.href"
+                class="inline-flex min-h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold transition-colors hover:bg-primary hover:text-primary-foreground"
+              >
+                {{ section.name }}
+              </NuxtLink>
+            </li>
+          </ul>
+        </nav>
       </template>
 
       <Card v-else class="mt-10 flex flex-col items-center px-6 py-14 text-center">

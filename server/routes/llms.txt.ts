@@ -6,7 +6,7 @@ import { GIFT_PAGES, giftPagePath } from '~/constants/giftPages'
 import { SHOP, SHOP_PICKUP, SHOP_PLACE } from '~/constants/shop'
 import { categoryFactsFromRows, composeCategoryFactsParagraph, countPhrase, priceRangePhrase, sinceAge } from '~/utils/categoryFacts'
 import { formatPrice } from '~/utils/formatPrice'
-import { selectGifts } from '~/utils/giftPages'
+import { allGifts, selectGifts } from '~/utils/giftPages'
 import { offerPrice } from '~/utils/offerSchema'
 
 /**
@@ -129,11 +129,11 @@ export default defineEventHandler(async (event): Promise<string> => {
 
   // Подборки подарков — теми же товарами, что на странице
   const giftLines = GIFT_PAGES.flatMap((page) => {
-    const { forClass, bands } = selectGifts(products, categories, page)
-    const prices = [...forClass, ...bands.flatMap(band => band.products)].map(offerPrice)
+    const gifts = selectGifts(products, categories, page)
+    const prices = allGifts(gifts).map(offerPrice)
     if (!prices.length)
       return []
-    const everyone = forClass.length ? `; одинаковые на весь класс — от ${formatPrice(offerPrice(forClass[0]!))} ₸` : ''
+    const everyone = gifts.forClass[0] ? `; одинаковые на весь класс — от ${formatPrice(offerPrice(gifts.forClass[0]))} ₸` : ''
     return [`- [${page.h1}](${SITE_URL}${giftPagePath(page.slug)}) — ${prices.length} в наличии, от ${formatPrice(Math.min(...prices))} ₸${everyone}`]
   })
 

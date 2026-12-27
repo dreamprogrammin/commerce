@@ -2,7 +2,8 @@
 /**
  * Заставка подборки подарков: заголовок, две дороги («всему классу» и «для
  * дочки») и три товара с ценой. Товары — живые, из выборки страницы: продался —
- * на его место встаёт следующий.
+ * на его место встаёт следующий. Цвета — переменные `--gift-*` со страницы
+ * (`GIFT_TONES` в `constants/giftLinks.ts`).
  */
 import type { GiftPage } from '@/constants/giftPages'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
@@ -20,7 +21,8 @@ export interface GiftShot {
 defineProps<{
   page: GiftPage
   shots: GiftShot[]
-  hasClassGifts: boolean
+  /** Кнопки: только к блокам, которые на странице есть. */
+  jumps: GiftPage['jumps']
 }>()
 
 const { getVariantUrl } = useSupabaseStorage()
@@ -44,14 +46,10 @@ function headingParts(h1: string): [string, string] {
         {{ page.lead }}
       </p>
       <CommonPickupLine />
-      <div class="gh__buttons">
-        <NuxtLink v-if="hasClassGifts" to="#klassu" class="gh__cta">
-          Всему классу
-          <Icon name="lucide:arrow-down" class="size-[17px]" />
-        </NuxtLink>
-        <NuxtLink to="#dochke" class="gh__ghost">
-          Дочке, внучке
-          <Icon name="lucide:arrow-down" class="size-[17px]" />
+      <div v-if="jumps.length" class="gh__buttons">
+        <NuxtLink v-for="(jump, index) in jumps" :key="jump.to" :to="`#${jump.to}`" :class="index === 0 ? 'gh__cta' : 'gh__ghost'">
+          {{ jump.label }}
+          <Icon name="lucide:arrow-down" class="size-[17px] shrink-0" />
         </NuxtLink>
       </div>
     </div>
@@ -90,7 +88,7 @@ function headingParts(h1: string): [string, string] {
     gap: 20px;
     padding: 22px 16px 18px;
     border-radius: 24px;
-    background: linear-gradient(118deg, #ffdbe8 0%, #ffeaf1 46%, #ffefd2 100%);
+    background: var(--gift-bg);
     overflow: hidden;
   }
 
@@ -116,7 +114,7 @@ function headingParts(h1: string): [string, string] {
 
   .gh__h1 {
     margin: 0;
-    color: #2b0a1c;
+    color: var(--gift-ink);
     font-weight: 800;
     font-size: 31px;
     line-height: 1.12;
@@ -128,8 +126,8 @@ function headingParts(h1: string): [string, string] {
     display: inline-block;
     padding: 0 11px 2px;
     border-radius: 10px;
-    background: #d81b60;
-    box-shadow: 0 8px 20px rgb(216 27 96 / 0.24);
+    background: var(--gift-accent);
+    box-shadow: 0 8px 20px rgb(var(--gift-glow) / 0.24);
     color: #fff;
     white-space: nowrap;
   }
@@ -137,15 +135,19 @@ function headingParts(h1: string): [string, string] {
   .gh__lead {
     margin: 0;
     max-width: 46ch;
-    color: #4a2236;
+    color: var(--gift-ink-soft);
     font-size: 14.5px;
     line-height: 1.55;
     text-wrap: pretty;
   }
 
+  /*
+   * Поровну, но не уже подписи со стрелкой: на телефоне шириной 360 две равные
+   * половины сжимали стрелку в точку. На 320 кнопки встают друг под другом.
+   */
   .gh__buttons {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     margin-top: 4px;
   }
@@ -153,11 +155,13 @@ function headingParts(h1: string): [string, string] {
   .gh__cta,
   .gh__ghost {
     display: inline-flex;
+    flex: 1 1 0;
     align-items: center;
     justify-content: center;
     gap: 8px;
+    min-width: max-content;
     min-height: 48px;
-    padding: 0 14px;
+    padding: 0 8px;
     border-radius: 999px;
     font-weight: 700;
     font-size: 14.5px;
@@ -168,15 +172,15 @@ function headingParts(h1: string): [string, string] {
   }
 
   .gh__cta {
-    background: #d81b60;
-    box-shadow: 0 10px 22px rgb(216 27 96 / 0.26);
+    background: var(--gift-accent);
+    box-shadow: 0 10px 22px rgb(var(--gift-glow) / 0.26);
     color: #fff;
   }
 
   .gh__ghost {
-    border: 1.5px solid rgb(216 27 96 / 0.35);
+    border: 1.5px solid rgb(var(--gift-glow) / 0.35);
     background: rgb(255 255 255 / 0.82);
-    color: #8d1040;
+    color: var(--gift-accent-ink);
   }
 
   .gh__cta:active,
@@ -208,7 +212,7 @@ function headingParts(h1: string): [string, string] {
     padding: 8px 8px 9px;
     border-radius: 18px;
     background: #fff;
-    box-shadow: 0 8px 20px rgb(120 20 62 / 0.1);
+    box-shadow: 0 8px 20px rgb(var(--gift-shade) / 0.1);
   }
 
   .gh__shot-media {
@@ -225,7 +229,7 @@ function headingParts(h1: string): [string, string] {
 
   .gh__shot-name {
     overflow: hidden;
-    color: #6b4356;
+    color: var(--gift-ink-dim);
     font-weight: 600;
     font-size: 11px;
     text-overflow: ellipsis;
@@ -233,19 +237,16 @@ function headingParts(h1: string): [string, string] {
   }
 
   .gh__shot-price {
-    color: #2b0a1c;
+    color: var(--gift-ink);
     font-weight: 800;
     font-size: 13.5px;
     white-space: nowrap;
   }
 
   @media (min-width: 640px) {
-    .gh__buttons {
-      display: flex;
-    }
-
     .gh__cta,
     .gh__ghost {
+      flex: none;
       padding: 0 24px;
     }
   }
@@ -323,7 +324,7 @@ function headingParts(h1: string): [string, string] {
       gap: 8px;
       padding: 14px 14px 13px;
       border-radius: 24px;
-      box-shadow: 0 16px 36px rgb(120 20 62 / 0.12);
+      box-shadow: 0 16px 36px rgb(var(--gift-shade) / 0.12);
       transition:
         transform 0.2s ease,
         box-shadow 0.2s ease;
@@ -340,7 +341,7 @@ function headingParts(h1: string): [string, string] {
 
   @media (hover: hover) {
     .gh__cta:hover {
-      box-shadow: 0 14px 28px rgb(216 27 96 / 0.34);
+      box-shadow: 0 14px 28px rgb(var(--gift-glow) / 0.34);
     }
 
     .gh__ghost:hover {
@@ -355,7 +356,7 @@ function headingParts(h1: string): [string, string] {
   .gh__cta:focus-visible,
   .gh__ghost:focus-visible,
   .gh__shot-link:focus-visible {
-    outline: 3px solid #d81b60;
+    outline: 3px solid var(--gift-accent);
     outline-offset: 3px;
   }
 
