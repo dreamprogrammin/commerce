@@ -13,7 +13,7 @@ import {
   countProductsByCategory,
   isCategoryIndexable,
 } from '~/utils/categoryLanding'
-import { selectGifts } from '~/utils/giftPages'
+import { allGifts, selectGifts } from '~/utils/giftPages'
 
 interface SitemapImage {
   loc: string
@@ -239,8 +239,7 @@ export default defineEventHandler(async (event): Promise<SitemapRoute[]> => {
      */
     if (products && categories) {
       for (const page of GIFT_PAGES) {
-        const { forClass, bands } = selectGifts(products as any[], categories as any[], page)
-        const gifts = [...forClass, ...bands.flatMap(band => band.products)]
+        const gifts = allGifts(selectGifts(products as any[], categories as any[], page))
         const newest = gifts.reduce((max, p) => p.updated_at > max ? p.updated_at : max, '')
         if (newest) {
           sitemapRoutes.push({

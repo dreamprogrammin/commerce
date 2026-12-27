@@ -49,11 +49,11 @@ const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => new URL(m[1]
 const product = locs.find(p => p.startsWith('/catalog/products/'))
 const category = locs.find(p => /^\/catalog\/[^/]+\/[^/]+$/.test(p) && !p.startsWith('/catalog/products/'))
 const series = locs.find(p => /^\/brand\/[^/]+\/[^/]+$/.test(p))
-// Подборка подарков в карте, только когда в ней есть товары
-const gift = locs.find(p => p.startsWith('/podarki/'))
+// Подборки подарков: в карте они есть, только когда в них есть товары
+const gifts = locs.filter(p => p.startsWith('/podarki/')).flatMap(p => [p, `${p}/_payload.json`])
 
-const pages = ['/', '/_payload.json', category, product, product && `${product}/_payload.json`, '/brand/lego', series, gift, gift && `${gift}/_payload.json`].filter(Boolean)
-if (pages.length < 7)
+const pages = ['/', '/_payload.json', category, product, product && `${product}/_payload.json`, '/brand/lego', series, ...gifts].filter(Boolean)
+if (!category || !product || !series)
   console.log(`⚠️  в sitemap.xml не нашлось части адресов (раздел: ${category}, карточка: ${product}, серия: ${series})`)
 
 console.log(`Стенд: ${BASE}\n`)

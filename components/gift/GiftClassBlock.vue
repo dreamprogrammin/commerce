@@ -8,9 +8,9 @@
  * корзину сразу двенадцать, а не нажимать «+» двенадцать раз.
  *
  * Сколько штук можно заказать, считает `orderLimit` — то же правило, что в
- * корзине (80 % остатка).
+ * корзине (80 % остатка). Цвета — переменные `--gift-*` со страницы.
  */
-import type { GiftPage } from '@/constants/giftPages'
+import type { GiftClass } from '@/constants/giftPages'
 import type { BaseProduct } from '@/types'
 import { useMounted } from '@vueuse/core'
 import { FREE_SHIPPING_THRESHOLD } from '@/constants'
@@ -22,7 +22,9 @@ import { offerPrice } from '@/utils/offerSchema'
 import { pluralRu } from '@/utils/seoDescription'
 
 const props = defineProps<{
-  page: GiftPage
+  block: GiftClass
+  /** Повод — в письмо WhatsApp: «Подарки девочкам на 8 марта». */
+  occasion: string
   products: BaseProduct[]
   /** Возраст с коробки, месяцев: id товара → от скольки. */
   ages: Record<string, number>
@@ -34,14 +36,14 @@ const MAX_KIDS = 40
 const cartStore = useCartStore()
 const { triggerHaptic } = useHaptic()
 
-const kids = ref(props.page.classSize)
+const kids = ref(props.block.size)
 function step(by: number) {
   kids.value = Math.min(MAX_KIDS, Math.max(MIN_KIDS, kids.value + by))
   triggerHaptic('light')
 }
 
 /** «12 девочек» — именительный: «Сколько: 12 девочек». */
-const kidsLabel = computed(() => pluralRu(kids.value, ...props.page.kids))
+const kidsLabel = computed(() => pluralRu(kids.value, ...props.block.kids))
 
 const rows = computed(() => props.products.map((product) => {
   const available = orderLimit(product.stock_quantity)
@@ -57,7 +59,7 @@ const rows = computed(() => props.products.map((product) => {
 
 /** Письмо уже с числом детей и поводом — остаётся дописать пожелания. */
 const whatsapp = computed(() =>
-  `https://wa.me/${SHOP.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Здравствуйте! ${props.page.h1}: нужны одинаковые подарки, ${kids.value} шт.`)}`)
+  `https://wa.me/${SHOP.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Здравствуйте! ${props.occasion}: нужны одинаковые подарки, ${kids.value} шт.`)}`)
 
 /** Самый недорогой подарок, которого хватает на всех. */
 const cheapest = computed(() => rows.value.find(row => row.enough) ?? null)
@@ -87,14 +89,14 @@ function take(product: BaseProduct, pieces: number) {
     <div class="gc__head">
       <div class="gc__copy">
         <h2 class="gc__title">
-          {{ page.classTitle }}
+          {{ block.title }}
         </h2>
         <p class="gc__lead">
-          {{ page.classLead }}
+          {{ block.lead }}
         </p>
       </div>
 
-      <div class="gc__counter" role="group" :aria-label="`Сколько ${page.kids[2]}`">
+      <div class="gc__counter" role="group" :aria-label="`Сколько ${block.kids[2]}`">
         <button type="button" class="gc__step" aria-label="Меньше" :disabled="kids <= MIN_KIDS" @click="step(-1)">
           <Icon name="lucide:minus" class="size-[18px]" />
         </button>
@@ -189,9 +191,9 @@ function take(product: BaseProduct, pieces: number) {
     align-items: center;
     gap: 6px 8px;
     padding: 8px;
-    border: 1px solid #f6c9da;
+    border: 1px solid var(--gift-line-soft);
     border-radius: 22px;
-    background: #fff5f8;
+    background: var(--gift-tint-soft);
   }
 
   .gc__step {
@@ -200,7 +202,7 @@ function take(product: BaseProduct, pieces: number) {
     width: 48px;
     height: 48px;
     border-radius: 999px;
-    background: #d81b60;
+    background: var(--gift-accent);
     color: #fff;
     cursor: pointer;
     transition:
@@ -222,7 +224,7 @@ function take(product: BaseProduct, pieces: number) {
     align-items: baseline;
     justify-content: center;
     gap: 7px;
-    color: #2b0a1c;
+    color: var(--gift-ink);
     white-space: nowrap;
   }
 
@@ -242,7 +244,7 @@ function take(product: BaseProduct, pieces: number) {
     grid-column: 1 / -1;
     margin: 0;
     padding: 0 6px 4px;
-    color: #4a2236;
+    color: var(--gift-ink-soft);
     font-size: 14px;
     line-height: 1.4;
     text-align: center;
@@ -250,7 +252,7 @@ function take(product: BaseProduct, pieces: number) {
   }
 
   .gc__sum b {
-    color: #2b0a1c;
+    color: var(--gift-ink);
     font-weight: 800;
   }
 
@@ -311,10 +313,10 @@ function take(product: BaseProduct, pieces: number) {
     gap: 6px;
     min-height: 44px;
     padding: 0 10px;
-    border: 1.5px solid #f0a9c3;
+    border: 1.5px solid var(--gift-line);
     border-radius: 999px;
     background: #fff;
-    color: #a8134b;
+    color: var(--gift-accent-text);
     font-weight: 700;
     font-size: 13.5px;
     white-space: nowrap;
@@ -332,7 +334,7 @@ function take(product: BaseProduct, pieces: number) {
 
   @media (hover: hover) {
     .gc__take:not(.gc__take--done):hover {
-      background: #d81b60;
+      background: var(--gift-accent);
       color: #fff;
     }
   }
@@ -347,14 +349,14 @@ function take(product: BaseProduct, pieces: number) {
     gap: 8px;
     min-height: 200px;
     padding: 18px 14px;
-    border: 1.5px dashed #f0a9c3;
+    border: 1.5px dashed var(--gift-line);
     border-radius: 20px;
-    background: #fff5f8;
+    background: var(--gift-tint-soft);
     text-align: center;
   }
 
   .gc__ask-title {
-    color: #2b0a1c;
+    color: var(--gift-ink);
     font-weight: 800;
     font-size: 16px;
     line-height: 1.25;
@@ -362,7 +364,7 @@ function take(product: BaseProduct, pieces: number) {
   }
 
   .gc__ask-text {
-    color: #6b4356;
+    color: var(--gift-ink-dim);
     font-size: 13px;
     line-height: 1.45;
     text-wrap: balance;
@@ -371,7 +373,7 @@ function take(product: BaseProduct, pieces: number) {
   .gc__ask:focus-visible,
   .gc__step:focus-visible,
   .gc__take:focus-visible {
-    outline: 3px solid #d81b60;
+    outline: 3px solid var(--gift-accent);
     outline-offset: 2px;
   }
 

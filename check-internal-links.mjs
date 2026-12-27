@@ -16,7 +16,7 @@ const BASE = process.argv.find(a => a.startsWith('--base='))?.slice(7) || 'http:
 /** Со страниц, закрытых от гостя, ссылки не проверяем — там свой редирект. */
 const SKIP = [/^\/profile/, /^\/admin/, /^\/checkout/, /^\/auth/, /^\/api\//]
 
-const PAGES = ['/', '/brand/lego', '/catalog', '/podarki/8-marta-devochkam', '/about', '/terms', '/returns']
+const PAGES = ['/', '/brand/lego', '/catalog', '/podarki/8-marta-devochkam', '/podarki/na-godik', '/about', '/terms', '/returns']
 
 /*
  * Страницы, которые обязаны отвечать 200. `/forgot-password` и `/register`
