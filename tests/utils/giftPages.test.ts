@@ -1,6 +1,7 @@
 import type { GiftCandidate, GiftCategory, GiftRules } from '@/utils/giftPages'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { GIFT_LINKS } from '@/constants/giftLinks'
 import { GIFT_PAGES, giftPageBySlug, giftPagePath } from '@/constants/giftPages'
 import { formatTenge } from '@/utils/formatPrice'
 import { ageLabel, classGifts, giftCandidates, orderLimit, pickVaried, selectGifts, shortGiftName } from '@/utils/giftPages'
@@ -207,6 +208,12 @@ describe.each(GIFT_PAGES.map(page => [page.slug, page] as const))('страни�
       expect(href).toMatch(/^\/catalog(?:\/[a-z0-9-]+)+$/)
     expect(new Set(page.sections.map(s => s.href)).size).toBe(page.sections.length)
     expect(new Set(page.heroSlugs).size).toBe(page.heroSlugs.length)
+  })
+
+  it('на подборку ссылаются её «родитель» и разделы, на которые она ведёт сама', () => {
+    const link = GIFT_LINKS.find(l => l.path === giftPagePath(slug))
+    expect(link?.name).toBe(page.h1)
+    expect([...link!.sections].sort()).toEqual([page.parent.href, ...page.sections.map(s => s.href)].sort())
   })
 
   it('бюджеты идут подряд, без дыр', () => {

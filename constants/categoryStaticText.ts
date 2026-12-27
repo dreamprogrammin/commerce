@@ -159,9 +159,6 @@ export const categoryStaticText: Record<string, CategoryStaticContent> = {
 <a href="/catalog/girls/igrovye-nabory">игровые наборы</a> (кухни, салоны, домики),
 <a href="/catalog/girls/pitomcy/pitomcy-syurprizy">питомцы-сюрпризы</a> и наборы
 детской косметики.</p>
-<p>К празднику собрана отдельная страница —
-<a href="/podarki/8-marta-devochkam">подарки девочкам на 8 марта</a>: одинаковые
-на весь класс и для дочки, по бюджету.</p>
 
 <h2>Как выбрать по возрасту</h2>
 <h3>1–3 года</h3>
