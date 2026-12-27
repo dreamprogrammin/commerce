@@ -2,9 +2,12 @@ import type { Database } from '@/types'
 import type { CategoryFactRow, NounForms } from '~/utils/categoryFacts'
 import { serverSupabaseClient } from '#supabase/server'
 import { COURIER_DELIVERY_COST, FREE_SHIPPING_THRESHOLD, REGIONAL_DELIVERY_COST_NOTE } from '~/constants'
+import { GIFT_PAGES, giftPagePath } from '~/constants/giftPages'
 import { SHOP, SHOP_PICKUP, SHOP_PLACE } from '~/constants/shop'
 import { categoryFactsFromRows, composeCategoryFactsParagraph, countPhrase, priceRangePhrase, sinceAge } from '~/utils/categoryFacts'
 import { formatPrice } from '~/utils/formatPrice'
+import { selectGifts } from '~/utils/giftPages'
+import { offerPrice } from '~/utils/offerSchema'
 
 /**
  * `/llms.txt` — краткая карта сайта для языковых моделей.
@@ -75,7 +78,7 @@ export default defineEventHandler(async (event): Promise<string> => {
       .limit(200),
     client
       .from('products')
-      .select('category_id, product_line_id, brand_id, price, final_price, stock_quantity, min_age_months')
+      .select('id, slug, gender, category_id, product_line_id, brand_id, price, final_price, stock_quantity, min_age_months')
       .eq('is_active', true),
     client
       .from('product_lines')
@@ -124,6 +127,16 @@ export default defineEventHandler(async (event): Promise<string> => {
       return `- [${line.name}](${SITE_URL}/brand/lego/${line.slug}) — ${countPhrase(facts.count, SETS)}${range ? ` ${range}` : ''}${youngest ? `, ${sinceAge(youngest[0])}` : ''}`
     })
 
+  // Подборки подарков — теми же товарами, что на странице
+  const giftLines = GIFT_PAGES.flatMap((page) => {
+    const { forClass, bands } = selectGifts(products, categories, page)
+    const prices = [...forClass, ...bands.flatMap(band => band.products)].map(offerPrice)
+    if (!prices.length)
+      return []
+    const everyone = forClass.length ? `; одинаковые на весь класс — от ${formatPrice(offerPrice(forClass[0]!))} ₸` : ''
+    return [`- [${page.h1}](${SITE_URL}${giftPagePath(page.slug)}) — ${prices.length} в наличии, от ${formatPrice(Math.min(...prices))} ₸${everyone}`]
+  })
+
   const brands = (brandsResult.data ?? [])
     .map(brand => ({
       name: brand.name,
@@ -154,6 +167,7 @@ export default defineEventHandler(async (event): Promise<string> => {
     '',
     ...(rcLines.length ? ['## Радиоуправляемые машинки', '', ...rcLines, ''] : []),
     ...(legoLines.length ? ['## Серии LEGO', '', ...legoLines, ''] : []),
+    ...(giftLines.length ? ['## Подарки к праздникам', '', ...giftLines, ''] : []),
     '## Бренды',
     '',
     ...brands.map(

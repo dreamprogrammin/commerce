@@ -446,6 +446,7 @@ const HOME_TEXT_LINKS = [
   { name: 'Развивающие игрушки', to: '/catalog/kiddy/razvivayushchie-igrushki' },
   { name: 'Куклы', to: '/catalog/girls/kukly' },
   { name: 'Настольные игры', to: '/catalog/games/nastolnye-igry' },
+  { name: 'Подарки девочкам на 8 марта', to: '/podarki/8-marta-devochkam' },
 ]
 /*
  * В заголовке НАМЕРЕННО оба написания названия.

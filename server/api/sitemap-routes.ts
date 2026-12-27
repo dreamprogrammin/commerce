@@ -1,6 +1,7 @@
 import type { Database } from '@/types'
 import { serverSupabaseClient } from '#supabase/server'
 import { BRANDS_KEPT_INDEXABLE_WITHOUT_PRODUCTS } from '@/constants'
+import { GIFT_PAGES, giftPagePath } from '@/constants/giftPages'
 import {
   brandLandingPairKey,
   buildBrandLandingPath,
@@ -12,6 +13,7 @@ import {
   countProductsByCategory,
   isCategoryIndexable,
 } from '~/utils/categoryLanding'
+import { selectGifts } from '~/utils/giftPages'
 
 interface SitemapImage {
   loc: string
@@ -73,7 +75,9 @@ export default defineEventHandler(async (event): Promise<SitemapRoute[]> => {
       // зависит, попадёт ли в карту бренд-лендинг (см. ниже).
       // `product_line_id` — тем же манером отсеивает пустые линейки: страница
       // закрывает их `noindex`, а карта до 11 сентября 2026 подавала их роботу.
-      .select('slug, updated_at, is_new, brand_id, category_id, product_line_id, product_images(image_url, display_order)')
+      // Цена, остаток, пол и возраст — чтобы подборки подарков (`/podarki/**`)
+      // попадали в карту по тому же правилу, что собирает саму страницу.
+      .select('id, slug, updated_at, is_new, brand_id, category_id, product_line_id, price, final_price, stock_quantity, gender, min_age_months, product_images(image_url, display_order)')
       .eq('is_active', true)
       .not('slug', 'is', null)
       .order('created_at', { ascending: false })
@@ -225,6 +229,28 @@ export default defineEventHandler(async (event): Promise<SitemapRoute[]> => {
     }
     else {
       console.warn('⚠️ Категории не найдены в базе данных')
+    }
+
+    /*
+     * --- ПОДБОРКИ ПОДАРКОВ (/podarki/**) ---
+     *
+     * Только непустые: страница без товаров закрывает себя `noindex`. Дата —
+     * последняя правка товара из самой подборки, а не «только что».
+     */
+    if (products && categories) {
+      for (const page of GIFT_PAGES) {
+        const { forClass, bands } = selectGifts(products as any[], categories as any[], page)
+        const gifts = [...forClass, ...bands.flatMap(band => band.products)]
+        const newest = gifts.reduce((max, p) => p.updated_at > max ? p.updated_at : max, '')
+        if (newest) {
+          sitemapRoutes.push({
+            loc: giftPagePath(page.slug),
+            lastmod: newest,
+            changefreq: 'daily',
+            priority: 0.75,
+          })
+        }
+      }
     }
 
     // --- БРЕНДЫ (БЕЗ query параметров) ---
