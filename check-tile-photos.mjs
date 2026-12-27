@@ -38,7 +38,8 @@ const PHOTO = /product-images\/([^"'\s?]+?)(?:_(?:sm|card|md|lg)\.webp)?["'\s?]/
 async function publicApi() {
   const html = await (await fetch(`${BASE}/catalog/promotions`)).text()
   const key = html.match(/eyJ[\w-]{20,}\.[\w-]{20,}\.[\w-]{20,}/)?.[0]
-  const url = html.match(/https:\/\/[a-z0-9]+\.supabase\.co|http:\/\/127\.0\.0\.1:54321/)?.[0]
+  // Местный стенд несёт оба адреса: боевой вшит в сборку, работает — местный
+  const url = html.match(/http:\/\/127\.0\.0\.1:54321/)?.[0] ?? html.match(/https:\/\/[a-z0-9]+\.supabase\.co/)?.[0]
   return { html, get: async q => (await fetch(`${url}/rest/v1/${q}`, { headers: { apikey: key, Authorization: `Bearer ${key}` } })).json() }
 }
 
