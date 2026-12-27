@@ -43,7 +43,7 @@ describe('toProductTiles', () => {
       cover: [{ blur_placeholder: 'data:главное' }],
     }
     const [tile] = toProductTiles([mixed])
-    expect(tile!.product_images.map(i => i.image_url)).toEqual(['главное', 'второе', 'третье'])
+    expect(tile!.product_images).toMatchObject([{ image_url: 'главное' }, { image_url: 'второе' }, { image_url: 'третье' }])
     // Размытое превью — того же фото, что стоит первым
     expect(tile!.product_images[0]!.blur_placeholder).toBe('data:главное')
     // Исходную строку не трогаем
