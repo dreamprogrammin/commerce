@@ -31,7 +31,7 @@ export const TILE_BLUR_LIMIT = 4
  * Порядок наводится здесь, а не в запросе. Когда рядом с `product_images`
  * стоит `cover:product_images(...)` — второе вложение той же таблицы, —
  * PostgREST соблюдает `order` только у `cover`, а галерею отдаёт как лежит. На
- * бою 27 декабря 2026 из-за этого у 22 из 46 проверенных карточек «Акций»
+ * бою 27 декабря 2026 из-за этого у 26 из 50 карточек «Акций»
  * первым стояло не то фото, то же — в «Похожих товарах».
  */
 export function inDisplayOrder<T extends { display_order?: number | null }>(images: readonly T[] | null | undefined): T[] {
