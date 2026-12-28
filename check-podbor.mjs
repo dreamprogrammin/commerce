@@ -267,6 +267,8 @@ async function parent() {
 
   // Страница удержана: «другой возраст» прошлого захода не должен встретить при новом
   await page.locator('header a[href="/"]').first().click()
+  const seeAll = page.locator('.home-content').getByRole('link', { name: 'Смотреть все' }).first()
+  check(await until(() => seeAll.getAttribute('href').catch(() => ''), href => href === '/podbor') === '/podbor', 'на главной «Смотреть все» у «Подобрали для вас» ведёт на подбор')
   await page.locator('.home-chips').getByRole('link', { name: 'По возрасту' }).click()
   await until(() => h1(page).catch(() => ''), t => /Тимур|Алия/.test(t))
   check(await h1(page) === 'Алия 4 года', `новый заход с главной — снова ребёнок, последняя вкладка: ${await h1(page)}`)
