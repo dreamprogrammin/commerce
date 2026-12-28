@@ -23,6 +23,7 @@ function council(status: any, over: Partial<CouncilStageSource> = {}, id = 1): C
     latest: true,
     next: 'host',
     typing: true,
+    away: false,
     ...over,
   }
 }
@@ -59,6 +60,30 @@ describe('useCouncilStage — ход сцены', () => {
     // Заглянул в другой собранный совет — второй раз не входят
     await set(council('gathered', {}, 2))
     expect(stage.seated).toBe(7)
+  })
+
+  it('ждали за столом, собрали совет — ходили за докладами и снова садятся по одному', async () => {
+    const { stage, set } = play(council('cancelled'))
+    expect([stage.phase, stage.seated]).toEqual(['idle', 7])
+    await set(council('gathered', {}, 2))
+    expect([stage.phase, stage.seated]).toEqual(['gather', 0])
+    vi.advanceTimersByTime(COUNCIL_MOTION.enter * 2)
+    expect([stage.seated, stage.line]).toEqual([2, 'За столом 2 из 7'])
+  })
+
+  it('ушли со страницы — сцена ждёт, вернулись — играет с того же места', async () => {
+    const note = msg(1, 'host', 'note')
+    const { stage, set } = play(council('running', { messages: [note] }))
+    // Пока владельца нет, агенты договорили и Главный подвёл итог
+    const over = { messages: [note, msg(2, 'seller', 'answer'), msg(3, 'host', 'conclusion')], conclusions: [concl(1, 'action', ['seller'])] }
+    await set(council('done', { ...over, away: true }))
+    vi.advanceTimersByTime(DWELL * 20)
+    expect([stage.phase, stage.shown?.id]).toEqual(['talk', 1])
+    await set(council('done', over))
+    vi.advanceTimersByTime(1)
+    expect([stage.phase, stage.shown?.id]).toEqual(['talk', 2])
+    vi.advanceTimersByTime(DWELL)
+    expect(stage.phase).toBe('ideas')
   })
 
   it('вопросы круга написаны разом, но время в стенограмме назад не идёт', () => {

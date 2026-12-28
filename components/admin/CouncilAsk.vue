@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CouncilConclusion } from '@/utils/council'
+import { COUNCIL_BUTTON } from '@/utils/councilScene'
 
 /*
  * Главный обращается к владельцу: план дня и вопросы ему. Одна и та же карточка
@@ -59,19 +60,19 @@ function toggle(id: number) {
     </div>
     <div class="flex flex-col gap-2.5">
       <template v-if="plan && actions.length">
-        <Button class="h-[52px] rounded-[14px] text-[17px] font-extrabold md:h-14 md:text-[19px]" :disabled="busy || !live.length" data-testid="council-approve" @click="emit('approve')">
+        <Button :class="COUNCIL_BUTTON.main" :disabled="busy || !live.length" data-testid="council-approve" @click="emit('approve')">
           Одобрить
         </Button>
         <div class="grid grid-cols-2 gap-2.5">
-          <Button variant="outline" class="h-[46px] rounded-xl text-base font-bold" :disabled="busy" data-testid="council-edit" @click="edit = !edit">
+          <Button variant="outline" :class="COUNCIL_BUTTON.second" :disabled="busy" data-testid="council-edit" @click="edit = !edit">
             {{ edit ? 'Готово' : 'Изменить' }}
           </Button>
-          <Button variant="outline" class="h-[46px] rounded-xl text-base font-bold" :disabled="busy" data-testid="council-refuse" @click="emit('refuse')">
+          <Button variant="outline" :class="COUNCIL_BUTTON.second" :disabled="busy" data-testid="council-refuse" @click="emit('refuse')">
             Не делать
           </Button>
         </div>
       </template>
-      <Button v-else as-child class="h-[52px] rounded-[14px] text-[17px] font-extrabold md:h-14 md:text-[19px]">
+      <Button v-else as-child :class="COUNCIL_BUTTON.main">
         <NuxtLink to="/admin/purchasing" data-testid="council-to-purchasing">
           Отметить в «Умном закупе»
         </NuxtLink>

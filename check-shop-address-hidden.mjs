@@ -28,6 +28,8 @@ const PAGES = [
   '/catalog/constructors-root/konstruktory-malchikam',
   '/catalog/constructors-root/konstruktory-malchikam/brand/lego',
   '/catalog/boys/mashinki/radioupravlyaemye-mashinki',
+  '/podarki/8-marta-devochkam',
+  '/podarki/na-godik',
 ]
 const home = await (await fetch(`${BASE}/`)).text()
 const product = home.match(/href="(\/catalog\/products\/[^"?#]+)"/)?.[1]

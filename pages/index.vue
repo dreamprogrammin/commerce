@@ -6,6 +6,7 @@ import type {
 import { useQuery } from '@tanstack/vue-query'
 import { homeReserveInlineScript, useHomeReserve } from '@/composables/home/useHomeReserve'
 import { useSlides } from '@/composables/slides/useSlides'
+import { GIFT_LINKS } from '@/constants/giftLinks'
 import {
   HOME_CHIPS_CATEGORY_LIMIT,
   HOME_STATIC_CHIPS,
@@ -446,6 +447,7 @@ const HOME_TEXT_LINKS = [
   { name: 'Развивающие игрушки', to: '/catalog/kiddy/razvivayushchie-igrushki' },
   { name: 'Куклы', to: '/catalog/girls/kukly' },
   { name: 'Настольные игры', to: '/catalog/games/nastolnye-igry' },
+  ...GIFT_LINKS.map(gift => ({ name: gift.name, to: gift.path })),
 ]
 /*
  * В заголовке НАМЕРЕННО оба написания названия.

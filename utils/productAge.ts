@@ -108,8 +108,8 @@ export function productAgeMonths(product: {
 }): { min: number | null, max: number | null } {
   const fromYears = (years: number | null | undefined) =>
     years === null || years === undefined ? null : years * 12
-  return {
-    min: product.min_age_months !== undefined ? product.min_age_months : fromYears(product.min_age_years),
-    max: product.max_age_months !== undefined ? product.max_age_months : fromYears(product.max_age_years),
-  }
+  const min = product.min_age_months !== undefined ? product.min_age_months : fromYears(product.min_age_years)
+  const max = product.max_age_months !== undefined ? product.max_age_months : fromYears(product.max_age_years)
+  // «От 1 года до 0» — описка в форме, а не возраст: верхней границы нет
+  return { min, max: max !== null && max > (min ?? 0) ? max : null }
 }

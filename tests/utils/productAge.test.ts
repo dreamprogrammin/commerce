@@ -98,6 +98,19 @@ describe('monthsToInput — в админке возраст виден так, 
 })
 
 describe('productAgeMonths', () => {
+  /*
+   * 27 декабря 2026: у «Синего трактора» и вертолёта HX708C «до» записано нулём.
+   * На странице это не видно, а в разметку для Google уходило
+   * `suggestedMaxAge: 0` при `suggestedMinAge: 1`.
+   */
+  it('верхний возраст не больше нижнего — описка, а не возраст', () => {
+    expect(productAgeMonths({ min_age_months: 12, max_age_months: 0 })).toEqual({ min: 12, max: null })
+    expect(productAgeMonths({ min_age_months: 36, max_age_months: 36 })).toEqual({ min: 36, max: null })
+    expect(productAgeMonths({ min_age_months: null, max_age_months: 0 })).toEqual({ min: null, max: null })
+    expect(productAgeMonths({ min_age_months: null, max_age_months: 36 })).toEqual({ min: null, max: 36 })
+    expect(productAgeMonths({ min_age_months: 0, max_age_months: 12 })).toEqual({ min: 0, max: 12 })
+  })
+
   it('месяцы из базы главнее лет', () => {
     expect(productAgeMonths({ min_age_months: 6, max_age_months: null, min_age_years: 1, max_age_years: null }))
       .toEqual({ min: 6, max: null })

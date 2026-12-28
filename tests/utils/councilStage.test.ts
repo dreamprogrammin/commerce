@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { afterHostTalk, COUNCIL_ASKABLE, COUNCIL_SPEAKER_NAME } from '~/utils/council'
-import { COUNCIL_ENTER_ORDER, COUNCIL_SCENE } from '~/utils/councilScene'
+import { COUNCIL_ENTER_ORDER, COUNCIL_SCENE, councilRowFont } from '~/utils/councilScene'
 import { councilAsked, councilClock, councilIdeas, councilIdeaSteps, councilOwnerLine, councilSeatOf, councilStageLine, councilStations, councilTopic } from '~/utils/councilStage'
 
 const now = new Date('2026-12-22T08:00:00Z')
@@ -48,6 +48,22 @@ describe('councilIdeas — выводы стикерами', () => {
   })
   it('на столе не больше пяти', () => {
     expect(councilIdeas(Array.from({ length: 8 }, (_, i) => concl(i, 'action')))).toHaveLength(5)
+  })
+})
+
+describe('councilRowFont — строка плана на столе', () => {
+  const { phone, desk } = COUNCIL_SCENE
+  it('короткому заголовку — кегль сцены', () => {
+    expect(councilRowFont('Снизить цену', phone, 41)).toBe(phone.plan.font)
+    expect(councilRowFont('Завести 6 конструкторов', desk, 60)).toBe(desk.plan.font)
+  })
+  it('заголовок в 23–24 знака на телефоне чуть мельче — входит целиком', () => {
+    const font = councilRowFont('Завести 6 конструкторов', phone, 41)
+    expect(font).toBeLessThan(phone.plan.font)
+    expect(font).toBeGreaterThan(phone.plan.font - 1)
+  })
+  it('длинная фраза из старого вывода не мельчает — её обрежет многоточие', () => {
+    expect(councilRowFont('Переписать описание раздела под частые запросы', phone, 41)).toBe(phone.plan.font)
   })
 })
 

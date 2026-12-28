@@ -16,7 +16,7 @@ const BASE = process.argv.find(a => a.startsWith('--base='))?.slice(7) || 'http:
 /** Со страниц, закрытых от гостя, ссылки не проверяем — там свой редирект. */
 const SKIP = [/^\/profile/, /^\/admin/, /^\/checkout/, /^\/auth/, /^\/api\//]
 
-const PAGES = ['/', '/brand/lego', '/catalog', '/about', '/terms', '/returns']
+const PAGES = ['/', '/brand/lego', '/catalog', '/podarki/8-marta-devochkam', '/podarki/na-godik', '/about', '/terms', '/returns']
 
 /*
  * Страницы, которые обязаны отвечать 200. `/forgot-password` и `/register`
@@ -43,17 +43,14 @@ const checked = new Map()
 for (const page of PAGES) {
   const { hrefs } = await hrefsOf(page)
   const targets = hrefs.filter(h => !SKIP.some(rule => rule.test(h)))
-  const dead = []
 
-  for (const href of targets) {
-    if (!checked.has(href)) {
-      const response = await fetch(`${BASE}${href}`, { redirect: 'follow' })
-      checked.set(href, response.status)
-    }
-    const status = checked.get(href)
-    if (status >= 400)
-      dead.push(`${href} → ${status}`)
-  }
+  // По шесть сразу: на стенде с настоящими товарами ссылок больше сотни
+  const queue = targets.filter(href => !checked.has(href))
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let href = queue.shift(); href; href = queue.shift())
+      checked.set(href, (await fetch(`${BASE}${href}`, { redirect: 'follow' })).status)
+  }))
+  const dead = targets.filter(href => checked.get(href) >= 400).map(href => `${href} → ${checked.get(href)}`)
 
   check(
     dead.length === 0,

@@ -36,12 +36,13 @@ const groups: { title: string, items: NavItem[] }[] = [
     items: [
       { to: '/admin', label: 'Дашборд', icon: 'lucide:layout-grid', exact: true },
       { to: PURCHASING, label: 'Умный закуп', icon: 'lucide:sparkles', also: PURCHASING_PAGES.map(p => p.to) },
+      // Имя, иконка и место — из макета «Совета» (22.12.2026)
+      { to: '/admin/council', label: 'Совет агентов', icon: 'lucide:bot' },
       { to: '/admin/products', label: 'Товары', icon: 'lucide:package' },
       { to: '/admin/sales', label: 'Продажи', icon: 'lucide:receipt' },
       { to: '/admin/pos', label: 'Оффлайн касса', icon: 'lucide:store' },
       { to: '/admin/returns', label: 'Возвраты', icon: 'lucide:undo-2' },
       { to: '/admin/reports', label: 'Отчёты', icon: 'lucide:chart-column' },
-      { to: '/admin/council', label: 'Совет', icon: 'lucide:users-round' },
       { to: '/admin/services', label: 'Платные сервисы', icon: 'lucide:wallet' },
       { to: '/admin/passwords', label: 'Пароли', icon: 'lucide:key-round' },
     ],

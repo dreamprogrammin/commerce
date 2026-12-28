@@ -4,7 +4,7 @@ import type { CouncilIdea, CouncilPhase, CouncilStation } from '@/utils/councilS
 import { useElementSize, useMediaQuery } from '@vueuse/core'
 import { ThumbsUp } from 'lucide-vue-next'
 import { COUNCIL_SEATS, COUNCIL_SPEAKER_NAME } from '@/utils/council'
-import { COUNCIL_ENTER_ORDER, COUNCIL_ROBOT_RATIO, COUNCIL_SCENE, COUNCIL_SEAT_TEAM, COUNCIL_STICKER, COUNCIL_TEAM } from '@/utils/councilScene'
+import { COUNCIL_ENTER_ORDER, COUNCIL_ROBOT_RATIO, COUNCIL_SCENE, COUNCIL_SEAT_TEAM, COUNCIL_STICKER, COUNCIL_TEAM, councilRowFont } from '@/utils/councilScene'
 import { COUNCIL_PLAN_ROWS, councilAsked, councilSeatOf } from '@/utils/councilStage'
 
 /*
@@ -41,7 +41,7 @@ const props = defineProps<{
 const scene = computed(() => COUNCIL_SCENE[props.wide ? 'desk' : 'phone'])
 const box = shallowRef<HTMLElement | null>(null)
 const { width, height } = useElementSize(box)
-const scale = computed(() => (props.wide ? Math.min(width.value / scene.value.width, height.value / scene.value.height) : width.value / scene.value.width))
+const scale = computed(() => Math.min(width.value / scene.value.width, height.value / scene.value.height))
 
 const at = (x: number, y: number, more = '') => ({ transform: `translate(${x}px, ${y}px)${more}` })
 const px = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `${v}px`]))
@@ -49,12 +49,12 @@ const px = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).m
 // ---------- кто где ----------
 
 const calm = useMediaQuery('(prefers-reduced-motion: reduce)')
-/** Одобрили на глазах — роботы ещё идут к своим столам */
+/** Встали из-за круглого стола на глазах и ещё идут: одобрили — к своим столам, собирают совет — за докладами */
 const leaving = ref(false)
 let leavingTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => !!props.work, (on) => {
+watch(() => (props.work ? 'work' : props.phase === 'gather' && !props.seated ? 'reports' : null), (to) => {
   clearTimeout(leavingTimer)
-  leaving.value = on && !calm.value
+  leaving.value = !!to && !calm.value
   if (leaving.value)
     leavingTimer = setTimeout(() => (leaving.value = false), 1200)
 }, { flush: 'sync' })
@@ -66,7 +66,16 @@ const turnOf = (id: CouncilSeatId) => COUNCIL_ENTER_ORDER.indexOf(id)
 /** Главный ждёт у стола с самого начала, остальные подходят по одному */
 const sits = (id: CouncilSeatId) => props.phase !== 'gather' || id === 'main' || turnOf(id) < props.seated
 const walker = computed(() => (props.phase === 'gather' && props.seated > 0 ? COUNCIL_ENTER_ORDER[props.seated] ?? null : null))
-const placeOf = (id: CouncilSeatId) => (props.work ? scene.value.work[id] : sits(id) || id === walker.value ? scene.value.seat[id] : scene.value.enter[id] ?? scene.value.seat[id])
+/** Где ждёт, пока не подошёл, — за краем карточки: на широком экране она шире сцены */
+function enterOf(id: CouncilSeatId): [number, number] {
+  const { enter, seat, width: w } = scene.value
+  const from = enter[id]
+  if (!from)
+    return seat[id]
+  const side = scale.value > 0 ? Math.max(0, width.value / scale.value - w) / 2 : 0
+  return [from[0] + (from[0] < 0 ? -side : side), from[1]]
+}
+const placeOf = (id: CouncilSeatId) => (props.work ? scene.value.work[id] : sits(id) || id === walker.value ? scene.value.seat[id] : enterOf(id))
 function sizeOf(id: CouncilSeatId) {
   const { seat, main, ask, mainWork, work } = scene.value.robot
   if (props.work)
@@ -198,6 +207,7 @@ const cards = computed(() => props.ideas.map((idea, i) => {
     // Не прошла: бледнеет, когда «за» посчитаны, и гаснет
     weak: !idea.good && (props.phase !== 'ideas' || ideaStep.value >= Math.max(0, ...props.ideas.map(v => v.votes.length))),
     paper: row ? '#fff' : COUNCIL_STICKER[idea.by ?? 'main'],
+    font: row ? councilRowFont(idea.text, scene.value, props.wide ? 60 : 41) : sticker.font,
     style: { ...at(x - w / 2, y - h / 2, ` rotate(${deg}deg) scale(${shown ? 1 : 0.7})`), width: `${w}px`, height: `${h}px`, zIndex: 1110 - i },
   }
 }))
@@ -293,10 +303,11 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
 </script>
 
 <template>
+  <!-- Телефон: на коротком экране сцена чуть меньше, чтобы главная кнопка под ней осталась над нижней панелью -->
   <div
     ref="box"
     class="relative select-none overflow-hidden text-[#1C2740]"
-    :class="wide ? 'min-h-0 flex-1' : 'aspect-[390/376]'"
+    :class="wide ? 'min-h-0 flex-1' : 'aspect-[390/376] max-h-[max(340px,calc(100dvh-315px))]'"
     aria-hidden="true"
     data-testid="council-table"
     :data-phase="phase"
@@ -444,7 +455,7 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
           class="absolute inset-0 box-border flex items-center"
           :class="[
             wide ? 'gap-2.5' : 'gap-2',
-            c.row ? (wide ? 'rounded-xl px-3' : 'rounded-[10px] px-[9px]') : (wide ? 'rounded-[14px] pb-3 pl-4 pr-2.5 pt-1' : 'rounded-[9px] pb-[7px] pl-3 pr-1.5 pt-0.5'),
+            c.row ? (wide ? 'rounded-xl px-3' : 'rounded-[10px] pl-[9px] pr-1') : (wide ? 'rounded-[14px] pb-3 pl-4 pr-2.5 pt-1' : 'rounded-[9px] pb-[7px] pl-3 pr-1.5 pt-0.5'),
             { 'shadow-[0_5px_12px_rgba(118,79,28,.2)]': !c.weak },
           ]"
           :style="{ background: c.paper }"
@@ -453,7 +464,7 @@ const U = 'M80.3 13.8C77.9 11.2 75.9 10 74 10C70.5 10 68.6 15.5 67.1 20.2C63.8 2
           <span
             class="min-w-0 [overflow-wrap:anywhere]"
             :class="c.row ? 'truncate font-extrabold leading-tight' : wide ? 'line-clamp-3 font-bold leading-[18.5px]' : 'line-clamp-2 font-bold leading-[14.5px]'"
-            :style="{ fontSize: `${c.row ? scene.plan.font : scene.sticker.font}px` }"
+            :style="{ fontSize: `${c.font}px` }"
           >{{ c.text }}</span>
         </div>
         <template v-if="!c.row && c.shown">

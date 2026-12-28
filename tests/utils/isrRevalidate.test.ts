@@ -38,6 +38,11 @@ describe('revalidationPaths', () => {
       '/catalog/new/_payload.json',
       '/catalog/promotions',
       '/catalog/promotions/_payload.json',
+      // Подборки подарков — с 27 декабря 2026
+      '/podarki/8-marta-devochkam',
+      '/podarki/8-marta-devochkam/_payload.json',
+      '/podarki/na-godik',
+      '/podarki/na-godik/_payload.json',
       '/',
       '/_payload.json',
     ])
@@ -52,7 +57,7 @@ describe('revalidationPaths', () => {
     expect(revalidationPaths({ productSlug: 'batareyka', categoryId: 'nohref' }, categories))
       .toContain('/catalog/accessories/_payload.json')
     expect(revalidationPaths({ productSlug: 'x' }, categories))
-      .toEqual(['/catalog/products/x', '/catalog/products/x/_payload.json', '/catalog/new', '/catalog/new/_payload.json', '/catalog/promotions', '/catalog/promotions/_payload.json', '/', '/_payload.json'])
+      .toEqual(['/catalog/products/x', '/catalog/products/x/_payload.json', '/catalog/new', '/catalog/new/_payload.json', '/catalog/promotions', '/catalog/promotions/_payload.json', '/podarki/8-marta-devochkam', '/podarki/8-marta-devochkam/_payload.json', '/podarki/na-godik', '/podarki/na-godik/_payload.json', '/', '/_payload.json'])
   })
 
   it('петля parent_id в данных не зацикливает', () => {

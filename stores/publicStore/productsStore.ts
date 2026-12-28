@@ -15,6 +15,7 @@ import type {
   SimpleBrand,
 } from '@/types'
 import { toast } from 'vue-sonner'
+import { inDisplayOrder } from '@/utils/productTiles'
 
 /**
  * Оставить base64-заглушку только у первой картинки галереи.
@@ -854,7 +855,6 @@ export const useProductsStore = defineStore('productsStore', () => {
         .eq('category_id', categoryId)
         .eq('is_active', true)
         .not('id', 'in', `(${excludeIds.join(',')})`)
-        .order('display_order', { referencedTable: 'product_images', ascending: true })
         .order('display_order', { referencedTable: 'cover', ascending: true })
         .limit(1, { referencedTable: 'cover' })
         .limit(limit && limit > 0 ? limit : 12)
@@ -863,7 +863,7 @@ export const useProductsStore = defineStore('productsStore', () => {
 
       return (data ?? []).map(({ cover, product_images, ...product }) => ({
         ...product,
-        product_images: (product_images ?? []).map((image, index) => ({
+        product_images: inDisplayOrder(product_images).map((image, index) => ({
           ...image,
           blur_placeholder: index === 0 ? (cover?.[0]?.blur_placeholder ?? null) : null,
         })),
