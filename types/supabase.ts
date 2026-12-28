@@ -4815,6 +4815,18 @@ export interface Database {
         Returns: Json
       }
       market_demand_yandex_tick: { Args: never, Returns: Json }
+      pick_toys: {
+        Args: {
+          p_age_months?: number
+          p_gender?: string
+          p_limit: number
+          p_user_id: string
+        }
+        Returns: {
+          place: number
+          product_id: string
+        }[]
+      }
       pos_find_offline_customer: {
         Args: { p_phone: string }
         Returns: {
