@@ -96,17 +96,26 @@ const choice = computed((): PickerChoice => {
   return savedChoiceNow(saved.value) ?? chosen.value
 })
 
-/** Адрес меняется без записи в историю: «назад» уводит со страницы, а не листает возрасты. */
+/**
+ * Адрес меняется без записи в историю: «назад» уводит со страницы, а не листает
+ * возрасты. Выбор меняется сразу, не дожидаясь роутера: два быстрых нажатия —
+ * «4» и «Девочке» — иначе спорят, и первое теряется.
+ */
+function go(next: LocationQuery) {
+  query.value = next
+  return navigateTo({ path: PATH, query: next }, { replace: true })
+}
+
 function choose(patch: Partial<PickerChoice>) {
   const { years, gender } = { ...choice.value, ...patch }
   if (years !== null)
     saved.value = { years, gender, at: new Date().toISOString() }
-  return navigateTo({ path: PATH, query: { age: String(years ?? 'any'), ...(gender && { gender }) } }, { replace: true })
+  return go({ age: String(years ?? 'any'), ...(gender && { gender }) })
 }
 
 function showChild(id: string) {
   childId.value = id
-  return navigateTo(PATH, { replace: true })
+  return go({})
 }
 
 const isFormOpen = ref(false)

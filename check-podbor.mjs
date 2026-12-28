@@ -276,9 +276,20 @@ async function parent() {
   await main(page).getByRole('button', { name: 'Другой возраст' }).click()
   await until(() => h1(page), t => t.startsWith('Подберём'))
   await main(page).getByRole('button', { name: 'Девочке' }).click()
+  await until(() => new URL(page.url()).search, s => s === '?age=any&gender=female')
   await main(page).getByRole('button', { name: 'Неважно' }).click()
+  await until(() => new URL(page.url()).search, s => s === '?age=any')
   await settled(page)
   check((await h1(page)).startsWith('Подберём') && new URL(page.url()).search === '?age=any', 'возраст ещё не выбран, «Неважно» — к ребёнку не перескакивает')
+
+  // Два нажатия подряд, роутер ещё занят первым — на медленном телефоне так и бывает
+  await main(page).locator('fieldset').first().evaluate((el) => {
+    const press = name => [...el.parentElement.querySelectorAll('button')].find(b => b.textContent.trim() === name).click()
+    press('4')
+    press('Девочке')
+  })
+  await until(() => new URL(page.url()).search, s => s === '?age=4&gender=female', 3000)
+  check(await h1(page) === 'Игрушки для девочки 4 лет' && new URL(page.url()).search === '?age=4&gender=female', `два быстрых нажатия — оба в силе: ${await h1(page)}`)
   await main(page).getByRole('button', { name: 'Тимур' }).click()
   await until(() => h1(page), t => t.includes('Тимур'))
   check(await h1(page) === 'Тимур 6 лет' && new URL(page.url()).search === '', 'и обратно к своему')
