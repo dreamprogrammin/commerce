@@ -43,8 +43,8 @@ const DB_CONTAINER = 'supabase_db_gvsdevsvzgcivpphcuai'
 const SERVICE = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
 const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0'
 const PASSWORD = 'ProbaPassword123!'
-// Имя куки сессии у браузерного клиента — `sb-<проект>-auth-token`, см. adminCookies
-const BROWSER_COOKIE = 'sb-gvsdevsvzgcivpphcuai-auth-token'
+// Имя куки сессии у браузерного клиента — `sb-<хост базы>-auth-token`, на стенде это 127.0.0.1; см. adminCookies
+const BROWSER_COOKIE = 'sb-127-auth-token'
 const SHOTS = process.env.SHOTS
 
 if (!/localhost|127\.0\.0\.1/.test(BASE))
@@ -213,7 +213,7 @@ try {
   const page = await newPage({ width: 390, height: 844 })
   await open(page, tGuestA)
   const text = await bodyText(page)
-  check(text.includes(d.names[d.pa]), 'название купленного товара на странице')
+  check(text.includes(d.names[d.pa].trim()), 'название купленного товара на странице')
   check(await page.inputValue('#review-name') === 'Айгерим', 'имя подставлено из заказа — только имя, без фамилии')
   check(await page.locator('button[type=submit]').isDisabled(), 'без оценки кнопка не нажимается')
   check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'нет горизонтальной прокрутки')
