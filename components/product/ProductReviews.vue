@@ -41,7 +41,7 @@ const { data: reviews, isLoading } = useQuery({
 })
 
 const { data: canReview } = useQuery({
-  queryKey: ['can-review', () => props.productId],
+  queryKey: ['can-review', () => props.productId, () => authStore.user?.id],
   queryFn: () => reviewsStore.canReview(props.productId),
   staleTime: 5 * 60 * 1000,
   enabled: computed(() => authStore.isLoggedIn),

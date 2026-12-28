@@ -177,32 +177,30 @@ export const useReviewsStore = defineStore('reviewsStore', () => {
     await Promise.all(uploadPromises)
   }
 
+  /** Отзыв пишет купивший: заказ получен, своего отзыва на товар ещё нет. */
   async function canReview(productId: string): Promise<boolean> {
-    if (!authStore.isLoggedIn || !authStore.user?.id)
+    const userId = authStore.user?.id
+    if (!authStore.isLoggedIn || !userId)
       return false
 
-    // Проверяем: купил товар И ещё не писал отзыв
-    const [orderCheck, reviewCheck] = await Promise.all([
+    const [purchases, ownReviews] = await Promise.all([
       supabase
         .from('order_items')
-        .select('id', { count: 'exact', head: true })
+        .select('id, orders!inner(user_id, status)', { count: 'exact', head: true })
         .eq('product_id', productId)
-        .in('order_id', supabase
-          .from('orders')
-          .select('id')
-          .eq('user_id', authStore.user.id)
-          .in('status', ['delivered', 'completed']) as any),
+        .eq('orders.user_id', userId)
+        .in('orders.status', ['delivered', 'completed']),
       supabase
         .from('product_reviews')
         .select('id', { count: 'exact', head: true })
         .eq('product_id', productId)
-        .eq('user_id', authStore.user.id),
+        .eq('user_id', userId),
     ])
+    const error = purchases.error ?? ownReviews.error
+    if (error)
+      throw error
 
-    const hasPurchased = (orderCheck.count ?? 0) > 0
-    const hasReviewed = (reviewCheck.count ?? 0) > 0
-
-    return hasPurchased && !hasReviewed
+    return (purchases.count ?? 0) > 0 && !ownReviews.count
   }
 
   async function deleteReview(reviewId: string) {

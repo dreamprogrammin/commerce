@@ -3,8 +3,9 @@
  * магазин. Правила доступа сведены миграцией `20261228130000_customer_write_limits`.
  *
  * Здесь — что сайт и админка после неё работают как раньше: настройки профиля,
- * отзыв с фото, вопрос, публикация, ответ, сводка продаж. И что прямой запрос из
- * браузера лишнего не меняет. Полный перечень правил, включая заказы, —
+ * отзыв с фото, вопрос, публикация, ответ, сводка продаж; кнопка «Написать
+ * отзыв» на странице товара — тому, кто купил и ещё не писал. И что прямой запрос
+ * из браузера лишнего не меняет. Полный перечень правил, включая заказы, —
  * supabase/tests/test_customer_write_limits.sql: заказ здесь не оформляется,
  * триггеры заказов на локальной базе стучатся в боевые функции.
  *
@@ -23,6 +24,7 @@ const PASSWORD = 'ProbaPassword123!'
 const SHOTS = process.env.SHOTS
 const STAMP = Date.now()
 const REVIEW = `Отзыв стража ${STAMP}`
+const SECOND = `Второй отзыв стража ${STAMP}`
 const QUESTION = `Вопрос стража ${STAMP}?`
 
 if (!/localhost|127\.0\.0\.1/.test(BASE))
@@ -101,15 +103,18 @@ UPDATE public.profiles SET active_bonus_balance = 700 WHERE id = :'buyer';
 `, { admin: ids.admin, buyer: ids.buyer })
   ids.category = psql(`INSERT INTO public.categories (name, slug, href) VALUES ('Пробные права', :'s', :'h') RETURNING id;`, { s: `probe-limits-${STAMP}`, h: `/catalog/probe-limits-${STAMP}` }).split('\n')[0]
   ids.product = psql(`INSERT INTO public.products (name, slug, price, category_id, is_active, stock_quantity, sku) VALUES ('Правилкин мишка', :'s', 3990, :'c', true, 5, :'s') RETURNING id;`, { s: `probe-limits-${STAMP}`, c: ids.category }).split('\n')[0]
+  const extra = (name, slug) => psql(`INSERT INTO public.products (name, slug, price, category_id, is_active, stock_quantity, sku) VALUES (:'n', :'s', 2990, :'c', true, 5, :'s') RETURNING id;`, { n: name, s: slug, c: ids.category }).split('\n')[0]
+  ids.second = extra('Правилкин заяц', `probe-limits-second-${STAMP}`)
+  extra('Правилкин лис', `probe-limits-stranger-${STAMP}`)
   ids.order = psql(`
 BEGIN;
 ALTER TABLE public.orders DISABLE TRIGGER USER;
 INSERT INTO public.orders (user_id, status, total_amount, final_amount, delivery_method, order_number)
 VALUES (:'b', 'delivered', 3990, 3990, 'pickup', :'n') RETURNING id \\gset
-INSERT INTO public.order_items (order_id, product_id, quantity, price_at_purchase) VALUES (:'id', :'p', 1, 3990);
+INSERT INTO public.order_items (order_id, product_id, quantity, price_at_purchase) VALUES (:'id', :'p', 1, 3990), (:'id', :'p2', 1, 2990);
 ALTER TABLE public.orders ENABLE TRIGGER USER;
 COMMIT;
-SELECT :'id';`, { b: ids.buyer, p: ids.product, n: String(STAMP) }).split('\n').pop()
+SELECT :'id';`, { b: ids.buyer, p: ids.product, p2: ids.second, n: String(STAMP) }).split('\n').pop()
   psql(`INSERT INTO storage.objects (bucket_id, name) VALUES ('supplier-photos', :'f');`, { f: `probe-limits-${STAMP}/1.webp` })
 
   const browser = await chromium.launch()
@@ -190,7 +195,33 @@ SELECT :'id';`, { b: ids.buyer, p: ids.product, n: String(STAMP) }).split('\n').
     ids.review = review[0]
     check(review[1] === 'f' && review[2] === '5' && review[3] === '1' && files() === 1, `в базе: не опубликован, оценка ${review[2]}, фото ${review[3]}, файл в хранилище ${files()}`)
 
-    await goto(page, `/catalog/products/probe-limits-${STAMP}`)
+    // Кнопка на странице товара: ответ базы дождаться, иначе «кнопки нет» — не ответ
+    const offered = async (slug) => {
+      const asked = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/order_items' && r.request().method() === 'HEAD', { timeout: 15000 }).catch(() => null)
+      await goto(page, `/catalog/products/${slug}`)
+      const status = (await asked)?.status() ?? 'запроса не было'
+      await page.locator('#reviews').scrollIntoViewIfNeeded()
+      await page.waitForTimeout(500)
+      return `${status} ${await page.getByRole('button', { name: 'Написать отзыв' }).isVisible() ? 'кнопка' : 'без кнопки'}`
+    }
+    const stranger = await offered(`probe-limits-stranger-${STAMP}`)
+    check(/^20\d без кнопки$/.test(stranger), `товар, который не покупали: ${stranger}`)
+    const bought = await offered(`probe-limits-second-${STAMP}`)
+    check(/^20\d кнопка$/.test(bought), `купленный и полученный: ${bought}`)
+    if (SHOTS)
+      await page.screenshot({ path: `${SHOTS}/limits-review-button.png` })
+    await page.getByRole('button', { name: 'Написать отзыв' }).click()
+    const form = page.locator('#reviews')
+    await form.locator('.cursor-pointer button').nth(3).click()
+    await form.locator('textarea').fill(SECOND)
+    await form.getByRole('button', { name: 'Отправить отзыв' }).click()
+    check(await toast(page, /^Ваш отзыв отправлен на модерацию!$/), 'отзыв со страницы товара отправлен')
+    check(await page.getByRole('button', { name: 'Написать отзыв' }).waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false), 'после него кнопки нет')
+    const second = psql(`SELECT is_published, rating, text FROM public.product_reviews WHERE user_id = :'b' AND product_id = :'p';`, { b: ids.buyer, p: ids.second })
+    check(second === `f|4|${SECOND}`, `в базе: ждёт проверки, оценка и текст на месте (${second.split('|').slice(0, 2).join(', ')})`)
+    const written = await offered(`probe-limits-${STAMP}`)
+    check(/^20\d без кнопки$/.test(written), `отзыв уже написан из заказа: ${written}`)
+
     const ask = page.locator('.pq-ask-btn')
     await ask.scrollIntoViewIfNeeded()
     await ask.click()
