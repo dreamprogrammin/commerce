@@ -81,12 +81,13 @@ export const HOME_DISCOUNT_TILE_FALLBACK = {
 /**
  * Быстрые чипы над лентой товаров.
  *
- * Первые три ведут в статические разделы каталога; остальные подмешиваются
+ * Первые четыре ведут на постоянные страницы; остальные подмешиваются
  * в рантайме из categoriesStore.menuTree, чтобы ни один чип не вёл в 404
  * (в прототипе список захардкожен — Homepage.dc.html:577).
  */
 export const HOME_STATIC_CHIPS = [
   { id: 'all', label: 'Все', to: '/catalog/all' },
+  { id: 'age', label: 'По возрасту', to: '/podbor' },
   { id: 'new', label: 'Новинки', to: '/catalog/all?sort_by=newest' },
   { id: 'popular', label: 'Популярное', to: '/catalog/all?sort_by=popularity' },
 ] as const

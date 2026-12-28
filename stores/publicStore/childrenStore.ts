@@ -33,11 +33,12 @@ export const useChildrenStore = defineStore('childrenStore', () => {
     }
   }
 
-  async function addChild(childrenData: ChildrenInsert) {
+  /** Новая запись; `null` — не сохранилось, об ошибке покупателю уже сказано. */
+  async function addChild(childrenData: ChildrenInsert): Promise<ChildrenRow | null> {
     isLoading.value = true
     try {
       const payload = { ...childrenData, user_id: user.value.id }
-      const { error } = await supabase.from('children').insert(payload)
+      const { data, error } = await supabase.from('children').insert(payload).select().single()
       if (error)
         throw error
 
@@ -45,16 +46,19 @@ export const useChildrenStore = defineStore('childrenStore', () => {
       await fetchChildren()
 
       personalizationStore.invalidate()
+      return data
     }
     catch (e: any) {
       toast.error('Не удалось добавить ребенка', { description: e.message })
+      return null
     }
     finally {
       isLoading.value = false
     }
   }
 
-  async function updateChild(id: string, updatedData: ChildrenUpdate) {
+  /** Сохранилось ли. */
+  async function updateChild(id: string, updatedData: ChildrenUpdate): Promise<boolean> {
     isLoading.value = true
     try {
       const { error } = await supabase.from('children').update(updatedData).eq('id', id)
@@ -65,9 +69,11 @@ export const useChildrenStore = defineStore('childrenStore', () => {
       await fetchChildren()
 
       personalizationStore.invalidate()
+      return true
     }
     catch (e: any) {
       toast.error('Не удалось обновить данные', { description: e.message })
+      return false
     }
     finally {
       isLoading.value = false

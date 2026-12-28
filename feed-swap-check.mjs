@@ -1,5 +1,5 @@
 // Проверка правила подмены ленты «Подобрали для вас».
-// Гостевая лента ведёт на /catalog/all?sort_by=newest, персональная — на ?recommended=true.
+// Гостевая лента ведёт на /catalog/all?sort_by=newest, персональная — на /podbor.
 import os from 'node:os'
 import process from 'node:process'
 import { chromium } from 'playwright'
@@ -23,8 +23,8 @@ await ctx.addInitScript(() => { try { localStorage.setItem('tg_modal_dismissed_a
 
 async function feedKind(page) {
   return await page.evaluate(() => {
-    const links = [...document.querySelectorAll('.home-content a[href*="/catalog/all"]')].map(a => a.getAttribute('href'))
-    if (links.some(h => h.includes('recommended=true'))) return 'персональная'
+    const links = [...document.querySelectorAll('.home-content a')].filter(a => !a.closest('.home-chips')).map(a => a.getAttribute('href') ?? '')
+    if (links.includes('/podbor')) return 'персональная'
     if (links.some(h => h.includes('sort_by=newest'))) return 'новинки (серверная)'
     return 'ленты нет'
   })
