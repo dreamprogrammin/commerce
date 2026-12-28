@@ -451,6 +451,9 @@ export default defineNuxtConfig({
       '/cart',
       '/checkout',
       '/search',
+      // Закрыта от индексации, а в карту попадает из `routeRules`: точные
+      // адреса оттуда модуль добавляет сам
+      '/podbor',
       '/notifications',
       '/tg/**',
       /*
@@ -809,6 +812,8 @@ export default defineNuxtConfig({
        * (server/utils/isrRevalidate.ts), поэтому срок суточный.
        */
       '/podarki/**': { isr: isrIgnoringQuery(ISR_DAY) },
+      // Подбор по возрасту: в HTML только вопрос, товары и дети — в браузере
+      '/podbor': { isr: isrIgnoringQuery(ISR_DAY) },
       /*
        * Карточка товара — `isr`, как главная, каталог и бренды. Было
        * `swr: 3600` плюс явный `Cache-Control`, и это давало две беды разом.

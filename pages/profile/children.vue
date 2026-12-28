@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import type { ChildrenInsert, ChildrenRow, ChildrenUpdate } from '@/types'
-
-import { toast } from 'vue-sonner'
+import type { ChildrenRow } from '@/types'
 import { profilePageShell } from '@/lib/shell'
 import { useChildrenStore } from '@/stores/publicStore/childrenStore'
 import { formatChildAge } from '@/utils/formatChildAge'
@@ -28,20 +26,8 @@ const isDeleteConfirmOpen = ref(false)
 const childToDelete = ref<ChildrenRow | null>(null)
 const editingChild = ref<ChildrenRow | null>(null)
 
-const formData = ref<{ name: string, gender: 'male' | 'female', birth_date: string }>({
-  name: '',
-  gender: 'male',
-  birth_date: '',
-})
-
-const GENDERS = [
-  { value: 'female', label: 'Девочка', icon: 'fluent-emoji-flat:girl' },
-  { value: 'male', label: 'Мальчик', icon: 'fluent-emoji-flat:boy' },
-] as const
-
 function openForNew() {
   editingChild.value = null
-  formData.value = { name: '', gender: 'female', birth_date: '' }
   nextTick(() => {
     isDialogOpen.value = true
   })
@@ -49,20 +35,13 @@ function openForNew() {
 
 function openForEdit(child: ChildrenRow) {
   editingChild.value = child
-  formData.value = {
-    name: child.name,
-    gender: child.gender as 'male' | 'female',
-    birth_date: new Date(child.birth_date).toISOString().split('T')[0] ?? '',
-  }
   nextTick(() => {
     isDialogOpen.value = true
   })
 }
 
-function triggerDeleteConfirmation() {
-  if (!editingChild.value)
-    return
-  childToDelete.value = editingChild.value
+function triggerDeleteConfirmation(child: ChildrenRow) {
+  childToDelete.value = child
   isDialogOpen.value = false
   nextTick(() => {
     isDeleteConfirmOpen.value = true
@@ -73,23 +52,8 @@ async function handleDeleteConfirm() {
   if (!childToDelete.value)
     return
   await childrenStore.deleteChild(childToDelete.value.id)
-  toast.success(`Данные о ребенке "${childToDelete.value.name}" удалены.`)
   childToDelete.value = null
   isDeleteConfirmOpen.value = false
-}
-
-async function handleSubmit() {
-  if (editingChild.value) {
-    const payload: ChildrenUpdate = { ...formData.value }
-    await childrenStore.updateChild(editingChild.value.id, payload)
-    toast.success('Данные успешно обновлены!')
-  }
-  else {
-    const payload: ChildrenInsert = { ...formData.value }
-    await childrenStore.addChild(payload)
-    toast.success('Ребенок успешно добавлен!')
-  }
-  isDialogOpen.value = false
 }
 
 // Расчёт возраста живёт в utils/formatChildAge.ts — он покрыт тестами
@@ -110,6 +74,10 @@ async function handleSubmit() {
             <p class="max-w-[520px] text-sm font-medium text-muted-foreground">
               Управляйте информацией о детях для персонализированных рекомендаций
             </p>
+            <NuxtLink v-if="children.length" to="/podbor" class="-mb-2 mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-bold text-primary hover:underline">
+              Посмотреть игрушки по возрасту
+              <Icon name="lucide:arrow-right" class="size-4" />
+            </NuxtLink>
           </div>
           <button type="button" class="ch-add-btn bg-gradient-to-br from-blue-400 to-blue-600" @click="openForNew">
             <Icon name="lucide:plus" class="size-[19px]" />
@@ -203,110 +171,7 @@ async function handleSubmit() {
         </template>
       </ClientOnly>
 
-      <!-- Диалог добавления/редактирования -->
-      <Dialog v-model:open="isDialogOpen">
-        <!--
-        [&>button]:hidden убирает штатный крестик shadcn. Именно утилитой, а не
-        scoped-правилом: класс из этого пропа `cn()` кладёт прямо на элемент
-        контента, тогда как scoped-атрибут data-v-* уходит на корень обёртки
-        (DialogPortal → Teleport) и до контента не доезжает.
-        Наши кнопки лежат внутри DialogHeader и form, прямыми потомками не
-        являются и под селектор не попадают.
-      -->
-        <DialogContent
-          class="rounded-3xl sm:max-w-[460px] [&>button]:hidden"
-          @open-auto-focus.prevent
-        >
-          <DialogHeader>
-            <div class="flex items-center justify-between gap-3">
-              <DialogTitle class="text-[21px] font-extrabold tracking-[-0.02em]">
-                {{ editingChild ? 'Редактировать данные' : 'Добавить ребёнка' }}
-              </DialogTitle>
-              <!-- Свой крестик вместо штатного: в макете это кружок 38px с рамкой.
-                 Править общий components/ui/dialog/DialogContent.vue нельзя —
-                 он обслуживает все диалоги приложения. -->
-              <button
-                type="button"
-                class="ch-close"
-                aria-label="Закрыть"
-                @click="isDialogOpen = false"
-              >
-                <Icon name="lucide:x" class="size-[19px]" />
-              </button>
-            </div>
-            <DialogDescription class="sr-only">
-              Эта информация поможет нам рекомендовать наиболее подходящие товары.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form class="space-y-[18px]" @submit.prevent="handleSubmit">
-            <div>
-              <Label for="name" class="mb-[7px] block text-[13.5px] font-bold">Имя</Label>
-              <Input
-                id="name"
-                v-model="formData.name"
-                placeholder="Например, Алма"
-                class="h-12 rounded-[13px] text-[15px]"
-                required
-              />
-            </div>
-
-            <div>
-              <span class="mb-[7px] block text-[13.5px] font-bold">Пол</span>
-              <div class="flex gap-2.5">
-                <button
-                  v-for="option in GENDERS"
-                  :key="option.value"
-                  type="button"
-                  class="ch-gender"
-                  :class="formData.gender === option.value ? 'ch-gender--on' : ''"
-                  :aria-pressed="formData.gender === option.value"
-                  @click="formData.gender = option.value"
-                >
-                  <Icon :name="option.icon" class="size-[19px]" />
-                  {{ option.label }}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <Label for="birth_date" class="mb-[7px] block text-[13.5px] font-bold">Дата рождения</Label>
-              <Input
-                id="birth_date"
-                v-model="formData.birth_date"
-                type="date"
-                class="h-12 rounded-[13px] text-[15px]"
-                required
-              />
-            </div>
-
-            <DialogFooter class="flex flex-col-reverse gap-2.5 pt-1.5 sm:flex-row sm:justify-between">
-              <button
-                v-if="editingChild"
-                type="button"
-                class="ch-btn-ghost text-destructive"
-                @click="triggerDeleteConfirmation"
-              >
-                <Icon name="lucide:trash-2" class="size-[18px]" />
-                Удалить
-              </button>
-              <div class="flex justify-end gap-2.5">
-                <button type="button" class="ch-btn-ghost text-foreground" @click="isDialogOpen = false">
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  class="ch-add-btn ch-add-btn--wide bg-gradient-to-br from-blue-400 to-blue-600"
-                  :disabled="isLoading"
-                >
-                  <Icon name="lucide:check" class="size-[18px]" />
-                  {{ isLoading ? 'Сохранение...' : 'Сохранить' }}
-                </button>
-              </div>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ProfileChildFormDialog v-model:open="isDialogOpen" :child="editingChild" @remove="triggerDeleteConfirmation" />
 
       <!-- Диалог подтверждения удаления -->
       <AlertDialog v-model:open="isDeleteConfirmOpen">
@@ -387,55 +252,6 @@ async function handleSubmit() {
   .ch-add-btn:disabled {
     opacity: 0.6;
     cursor: default;
-  }
-
-  /* «Сохранить» в макете шире «Отмены»: 0 24px против 0 20px */
-  .ch-add-btn--wide {
-    padding: 0 24px;
-  }
-
-  .ch-close {
-    flex: none;
-    width: 38px;
-    height: 38px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--muted-foreground);
-    cursor: pointer;
-    display: grid;
-    place-content: center;
-    transition: background 0.15s ease;
-  }
-
-  .ch-close:hover {
-    background: var(--muted);
-  }
-
-  /*
-   * Форма кнопки без цвета текста: цвет задаётся утилитой на месте
-   * (text-foreground у «Отмены», text-destructive у «Удалить»).
-   * Пока color жил здесь, он отменял text-destructive и кнопка удаления
-   * была не красной — scoped-правило вне слоёв бьёт @layer utilities.
-   */
-  .ch-btn-ghost {
-    height: 46px;
-    padding: 0 20px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    font-size: 14.5px;
-    font-weight: 700;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    transition: background 0.15s ease;
-  }
-
-  .ch-btn-ghost:hover {
-    background: var(--muted);
   }
 
   /*
@@ -537,30 +353,6 @@ async function handleSubmit() {
     width: 44px;
     height: 44px;
     border-radius: 999px;
-    background: var(--brand-surface);
-    color: var(--primary);
-  }
-
-  /* Переключатель пола вместо Select — как в макете */
-  .ch-gender {
-    flex: 1;
-    height: 48px;
-    border-radius: 13px;
-    border: 1px solid var(--input);
-    background: var(--card);
-    color: var(--foreground);
-    font-size: 14px;
-    font-weight: 700;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    transition: all 0.15s ease;
-  }
-
-  .ch-gender--on {
-    border: 2px solid var(--primary);
     background: var(--brand-surface);
     color: var(--primary);
   }

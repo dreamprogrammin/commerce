@@ -203,3 +203,10 @@ export const BRAND_LANDINGS_KEPT_INDEXABLE: readonly { category: string, brand: 
  * нарочно 21 сентября, «чтобы на выдаче была лента товаров и цены от до».
  */
 export const BRAND_HUBS: readonly string[] = ['LEGO']
+
+/**
+ * Подарок ко дню рождения ребёнка — за неделю до праздника. Сумму и срок задаёт
+ * база (`check_birthday_notifications`), там же предел: три подарка в год на
+ * покупателя.
+ */
+export const BIRTHDAY_BONUS = '1000 бонусов'

@@ -772,7 +772,7 @@ useIndexableRobotsRule({ index: true, follow: true })
               :is-loading="isFetchingRecommendations"
               :products="recommendedProducts"
               title="Подобрали для вас"
-              see-all-link="/catalog/all?recommended=true"
+              see-all-link="/podbor"
               @vue:mounted="onMainCarouselMounted"
             />
           </template>

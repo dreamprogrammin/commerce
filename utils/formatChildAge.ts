@@ -20,31 +20,39 @@ export function pluralizeRu(count: number, forms: [string, string, string]): str
 }
 
 /**
+ * Полных месяцев ребёнку; `null` — даты нет или она не читается.
+ *
  * @param birthDate дата рождения (Date, ISO-строка или что принимает Date)
  * @param now       «сегодня» — параметр, чтобы тесты не зависели от текущей даты
  */
+export function childAgeMonths(
+  birthDate: string | Date | null | undefined,
+  now: Date = new Date(),
+): number | null {
+  if (!birthDate)
+    return null
+
+  const birth = birthDate instanceof Date ? birthDate : new Date(birthDate)
+  if (Number.isNaN(birth.getTime()))
+    return null
+
+  const months
+    = (now.getFullYear() - birth.getFullYear()) * 12
+      + (now.getMonth() - birth.getMonth())
+      // День рождения в этом месяце ещё не наступил — месяц не засчитан
+      - (now.getDate() < birth.getDate() ? 1 : 0)
+
+  // Дата в будущем: отрицательный возраст показывать нечего
+  return Math.max(0, months)
+}
+
 export function formatChildAge(
   birthDate: string | Date | null | undefined,
   now: Date = new Date(),
 ): string {
-  if (!birthDate)
+  const months = childAgeMonths(birthDate, now)
+  if (months === null)
     return 'Возраст не указан'
-
-  const birth = birthDate instanceof Date ? birthDate : new Date(birthDate)
-  if (Number.isNaN(birth.getTime()))
-    return 'Возраст не указан'
-
-  let months
-    = (now.getFullYear() - birth.getFullYear()) * 12
-      + (now.getMonth() - birth.getMonth())
-
-  // День рождения в этом месяце ещё не наступил — месяц не засчитан
-  if (now.getDate() < birth.getDate())
-    months--
-
-  // Дата в будущем: отрицательный возраст показывать нечего
-  if (months < 0)
-    months = 0
 
   if (months === 0)
     return 'Меньше месяца'
