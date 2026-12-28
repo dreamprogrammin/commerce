@@ -4,6 +4,7 @@ import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_PRODUCT, FREE_SHIPPING_THRESHOLD } from '@/constants'
 import { useCartStore } from '@/stores/publicStore/cartStore'
 import { formatPrice } from '@/utils/formatPrice'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 
 const cartStore = useCartStore()
 const router = useRouter()
@@ -65,7 +66,7 @@ async function loadSuggestedAccessories() {
       .from('products')
       .select(
         `
-        *,
+        ${PRODUCT_COLUMNS},
         product_images (
           id,
           image_url,
@@ -83,7 +84,7 @@ async function loadSuggestedAccessories() {
       })
 
     if (!error && data) {
-      suggestedAccessories.value = data as ProductWithImages[]
+      suggestedAccessories.value = data as unknown as ProductWithImages[]
     }
   }
   catch (e) {

@@ -11,6 +11,7 @@ import {
   DELIVERY_DATE_COUNT,
   DELIVERY_SLOTS,
 } from '@/utils/deliverySlots'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 import { useProfileStore } from '../core/profileStore'
 
 /**
@@ -292,11 +293,11 @@ export const useCartStore = defineStore(
 
       isAddingItem.value = true
       try {
-        const { data: fullProduct, error } = await supabase
+        const { data, error } = await supabase
           .from('products')
           .select(
             `
-          *,
+          ${PRODUCT_COLUMNS},
           product_images (
             id,
             image_url,
@@ -316,18 +317,19 @@ export const useCartStore = defineStore(
         if (error)
           throw error
 
+        const fullProduct = data as unknown as ProductWithImages | null
         if (fullProduct) {
           items.value.push({
-            product: fullProduct as ProductWithImages,
+            product: fullProduct,
             quantity,
           })
-          cartAdded(fullProduct.name, thumbUrl(fullProduct as ProductWithImages))
+          cartAdded(fullProduct.name, thumbUrl(fullProduct))
           notifyCartChange(quantity)
           // 🔥 Открываем корзину при добавлении нового товара
           isCartOpen.value = true
           // 🔥 Сбрасываем бонусы при изменении корзины
           bonusesToSpend.value = 0
-          trackAdded(fullProduct as ProductWithImages, quantity)
+          trackAdded(fullProduct, quantity)
         }
         else {
           toast.error('Товар не найден')
@@ -537,11 +539,11 @@ export const useCartStore = defineStore(
       if (!lines.length)
         return []
 
-      const { data: products, error } = await supabase
+      const { data, error } = await supabase
         .from('products')
         .select(
           `
-        *,
+        ${PRODUCT_COLUMNS},
         product_images (
           id,
           image_url,
@@ -557,14 +559,15 @@ export const useCartStore = defineStore(
           ascending: true,
         })
 
-      if (error || !products)
+      if (error || !data)
         return []
 
+      const products = data as unknown as ProductWithImages[]
       const result: ICartItem[] = []
       for (const line of lines) {
         const product = products.find(p => p.id === line.product_id)
         if (product)
-          result.push({ product: product as ProductWithImages, quantity: line.quantity })
+          result.push({ product, quantity: line.quantity })
       }
       return result
     }

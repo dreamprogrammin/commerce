@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type {
+  AdminProduct,
   AttributeValuePayload,
   AttributeWithValue,
   BrandInsert,
   BrandUpdate,
-  FullProduct,
   ProductFormData,
   ProductImageRow,
   ProductInsert,
@@ -63,7 +63,7 @@ interface GalleryItem {
 
 // --- 1. PROPS & EMITS ---
 const props = defineProps<{
-  initialData?: FullProduct | null
+  initialData?: AdminProduct | null
   /** Новый товар из поста поставщика — что подставить в пустую форму */
   draft?: (ProductDraft & { photoUrl: string | null }) | null
   /** «Тексты для сайта» — что написал ИИ; ложится в поля, которых не трогали */
@@ -222,7 +222,7 @@ const optimizationInfo = computed(() => getOptimizationInfo())
 
 // --- 4. ИНИЦИАЛИЗАЦИЯ ДАННЫХ ---
 
-function setupFormData(product: FullProduct | null | undefined) {
+function setupFormData(product: AdminProduct | null | undefined) {
   isSettingUp.value = true
   newImageFiles.value = []
   imagesToDelete.value = []

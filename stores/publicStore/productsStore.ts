@@ -15,6 +15,7 @@ import type {
   SimpleBrand,
 } from '@/types'
 import { toast } from 'vue-sonner'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 import { inDisplayOrder } from '@/utils/productTiles'
 
 /**
@@ -697,7 +698,7 @@ export const useProductsStore = defineStore('productsStore', () => {
       .from('products')
       .select(
         `
-        *,
+        ${PRODUCT_COLUMNS},
         categories(name, slug, href),
         product_images(*),
         brands(*),
@@ -723,7 +724,7 @@ export const useProductsStore = defineStore('productsStore', () => {
     if (error)
       throw error
 
-    return data as FullProduct | null
+    return data as unknown as FullProduct | null
   }
 
   async function fetchProductsByIds(
@@ -735,7 +736,7 @@ export const useProductsStore = defineStore('productsStore', () => {
       const { data, error } = await supabase
         .from('products')
         .select(
-          '*, product_images(*), categories(name, slug), brands(id, name, slug, logo_url)',
+          `${PRODUCT_COLUMNS}, product_images(*), categories(name, slug), brands(id, name, slug, logo_url)`,
         )
         .in('id', ids)
         .eq('is_active', true)
@@ -746,7 +747,7 @@ export const useProductsStore = defineStore('productsStore', () => {
 
       if (error)
         throw error
-      return data || []
+      return (data ?? []) as unknown as ProductWithImages[]
     }
     catch (error: any) {
       toast.error('Ошибка загрузки связанных товаров', {
@@ -762,7 +763,7 @@ export const useProductsStore = defineStore('productsStore', () => {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('*, categories(name, slug), product_images(*)')
+        .select(`${PRODUCT_COLUMNS}, categories(name, slug), product_images(*)`)
         .eq('is_active', true)
         .eq('is_featured', true) // 🎯 Только избранные
         .order('featured_order', { ascending: true }) // 🎯 По порядку
@@ -779,7 +780,7 @@ export const useProductsStore = defineStore('productsStore', () => {
       if (!data || data.length === 0) {
         const { data: fallbackData, error: fallbackError } = await supabase
           .from('products')
-          .select('*, categories(name, slug), product_images(*)')
+          .select(`${PRODUCT_COLUMNS}, categories(name, slug), product_images(*)`)
           .eq('is_active', true)
           .order('bonus_points_award', { ascending: false })
           .order('display_order', {
@@ -790,10 +791,10 @@ export const useProductsStore = defineStore('productsStore', () => {
 
         if (fallbackError)
           throw fallbackError
-        return (fallbackData as FullProduct[]) || []
+        return (fallbackData as unknown as FullProduct[]) || []
       }
 
-      return (data as FullProduct[]) || []
+      return (data as unknown as FullProduct[]) || []
     }
     catch (error: any) {
       toast.error('Ошибка при загрузке товаров дня', {
@@ -881,12 +882,12 @@ export const useProductsStore = defineStore('productsStore', () => {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('*')
+        .select(PRODUCT_COLUMNS)
         .eq('id', productId)
         .single()
       if (error)
         throw error
-      return data
+      return data as unknown as ProductRow
     }
     catch (error) {
       console.error('Ошибка загрузки продукта по ID', error)
@@ -932,7 +933,7 @@ export const useProductsStore = defineStore('productsStore', () => {
         .from('products')
         .select(
           `
-        *,
+        ${PRODUCT_COLUMNS},
         product_images(id, image_url, blur_placeholder, display_order, alt_text),
         brands(id, name, slug),
         categories(name, slug)
@@ -947,15 +948,14 @@ export const useProductsStore = defineStore('productsStore', () => {
       if (error)
         throw error
 
-      const products = (data || []).map(product => ({
+      const products = ((data ?? []) as unknown as ProductWithGallery[]).map(product => ({
         ...product,
         product_images: Array.isArray(product.product_images)
           ? product.product_images.sort(
               (a, b) => a.display_order - b.display_order,
             )
           : [],
-        brands: product.brands as SimpleBrand | null,
-      })) as unknown as ProductWithGallery[]
+      }))
 
       const total = count || 0
       const hasMore = offset + pageSize < total
