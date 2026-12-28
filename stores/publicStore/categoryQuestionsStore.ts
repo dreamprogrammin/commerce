@@ -1,6 +1,7 @@
 import type { Database } from '@/types'
 import { defineStore } from 'pinia'
 import { toast } from 'vue-sonner'
+import { withoutShopAddress } from '@/utils/shopAddress'
 import { useAuthStore } from '../core/useAuthStore'
 
 export interface CategoryQuestion {
@@ -42,7 +43,7 @@ export const useCategoryQuestionsStore = defineStore(
 
       if (error)
         throw error
-      questions.value = (data as unknown as CategoryQuestion[]) || []
+      questions.value = ((data as unknown as CategoryQuestion[]) || []).map(q => withoutShopAddress(q))
       return questions.value
     }
 
