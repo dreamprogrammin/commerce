@@ -4,7 +4,8 @@
  * Блок с адресом рисуется только когда в `pickup_points` есть активная
  * запись. Таблица была пуста, и человек выбирал самовывоз, не узнавая, куда
  * ехать. Страж проходит путь гостем: товар → корзина → оформление →
- * самовывоз, и ищет адрес с номером дома и часы.
+ * самовывоз, и ищет адрес с номером дома и часы. Пока адрес скрыт
+ * (constants/shop.ts) — что его нет ни на экране, ни в ответе базы.
  *
  * Заказ НЕ оформляется — доходим до формы и останавливаемся.
  *
@@ -28,6 +29,11 @@ const browser = await chromium.launch()
 const page = await (await browser.newContext({ ...devices['Pixel 5'] })).newPage()
 const errors = []
 page.on('pageerror', e => errors.push(e.message.slice(0, 120)))
+const answers = []
+page.on('response', async (r) => {
+  if (r.url().includes('/rest/v1/pickup_points') && r.request().method() === 'GET')
+    answers.push(await r.text().catch(() => ''))
+})
 
 await page.goto(BASE, { waitUntil: 'load', timeout: 120000 })
 await page.waitForTimeout(2500)
@@ -64,6 +70,9 @@ if (await pickup.count()) {
 const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
 check(/Амангельды, 100|дрес сообщим после оформления/.test(text), 'адрес с номером дома или когда его узнают (constants/shop.ts)')
 check(/9:00 до 22:00|дрес сообщим после оформления/.test(text), `часы видны: ${(text.match(/ежедневно[^|]{0,30}/) ?? ['—'])[0]}`)
+// Скрыт — значит, нет и в ответе базы: его видно в инструментах браузера
+check(answers.length > 0, `пункты запрошены у базы: ${answers.length}`)
+check(!/дрес сообщим после оформления/.test(text) || !/"address"|"note"/.test(answers.join('')), 'адрес скрыт — в ответе базы его тоже нет')
 check(errors.length === 0, `ошибок страницы: ${errors.length}${errors.length ? ` — ${errors[0]}` : ''}`)
 
 await page.screenshot({ path: `${SCRATCH}/pickup-block.png`, fullPage: true })

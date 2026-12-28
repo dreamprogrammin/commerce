@@ -221,15 +221,16 @@ watch(deliveryMethod, (method) => {
 const pickupPoints = ref<{
   id: string
   name: string
-  address: string
   working_hours: string | null
-  note: string | null
+  address?: string
+  note?: string | null
 }[]>([])
 
 async function loadPickupPoints() {
   const { data, error } = await supabase
     .from('pickup_points')
-    .select('id, name, address, working_hours, note')
+    // Пока адрес скрыт, его нет и в ответе базы, а не только на экране
+    .select(SHOP_ADDRESS_PUBLIC ? 'id, name, working_hours, address, note' : 'id, name, working_hours')
     .order('display_order', { ascending: true })
     .order('name', { ascending: true })
 

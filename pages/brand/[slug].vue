@@ -204,7 +204,8 @@ const { data: brandQuestions } = await useAsyncData(
       console.error('Не удалось загрузить вопросы бренда:', error)
       return []
     }
-    return data ?? []
+    // Ответ база составляет из описания бренда — вместе с адресом магазина
+    return (data ?? []).map(q => withoutShopAddress(q))
   },
   { watch: [brand] },
 )
