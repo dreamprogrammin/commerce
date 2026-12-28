@@ -1,4 +1,5 @@
 import type {
+  AdminProduct,
   AttributeWithValue,
   Brand,
   Country,
@@ -8,6 +9,7 @@ import type {
   ProductAttributeValueInsert,
   ProductImageRow,
   ProductInsert,
+  ProductInternalFields,
   ProductLine,
   ProductListAdmin,
   ProductSearchResult,
@@ -21,7 +23,9 @@ import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { IMAGE_OPTIMIZATION_ENABLED, IMAGE_VARIANTS } from '@/config/images'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { useAdminRevalidateStore } from '@/stores/adminStore/adminRevalidateStore'
+import { adminFetch } from '@/utils/adminFetch'
 import { formatFileSize, generateBlurPlaceholder, generateImageVariants, optimizeImageBeforeUpload, shouldOptimizeImage } from '@/utils/imageOptimizer'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 import { productSaveErrorText } from '@/utils/productErrors'
 import { cleanProductName } from '@/utils/productName'
 
@@ -44,7 +48,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
 
   // --- СОСТОЯНИЕ (State) ---
   const products = ref<ProductListAdmin[]>([])
-  const currentProduct = ref<FullProduct | null>(null)
+  const currentProduct = ref<AdminProduct | null>(null)
   const isLoading = ref(false)
   const isSaving = ref(false)
   const brands = ref<Brand[]>([])
@@ -119,7 +123,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select(`*,
+        .select(`${PRODUCT_COLUMNS},
           categories(name, slug),
           product_images(*),
           brands(*),
@@ -130,7 +134,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
         .order('display_order', { referencedTable: 'product_images', ascending: true })
       if (error)
         throw error
-      products.value = (data as ProductListAdmin[]) || []
+      products.value = (data as unknown as ProductListAdmin[]) || []
     }
     catch (error: any) {
       toast.error('Ошибка загрузки товаров', { description: error.message })
@@ -140,14 +144,20 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
     }
   }
 
-  async function fetchProductById(id: string): Promise<FullProduct | null> {
+  /**
+   * Товар для формы правки: открытые столбцы — из браузера, служебные (учёт
+   * склада) — с сервера. Не пришли служебные — товар не отдаётся вовсе: форма
+   * подставила бы нули и записала их первым же «Сохранить».
+   */
+  async function fetchProductById(id: string): Promise<AdminProduct | null> {
     isLoading.value = true
     currentProduct.value = null
     try {
-      const { data, error } = await supabase
-        .from('products')
-        .select(`
-        *,
+      const [{ data, error }, internal] = await Promise.all([
+        supabase
+          .from('products')
+          .select(`
+        ${PRODUCT_COLUMNS},
         categories(name, slug),
         product_images(*),
         brands(*),
@@ -156,16 +166,24 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
         materials(*),
         product_attribute_values!left(*, attributes!left(*, attribute_options!left(*)))
       `)
-        .eq('id', id)
-        .order('display_order', { referencedTable: 'product_images', ascending: true })
-        .single()
+          .eq('id', id)
+          .order('display_order', { referencedTable: 'product_images', ascending: true })
+          .single(),
+        adminFetch<ProductInternalFields>(`/api/admin/products/${id}/internal`)
+          .catch((e: any) => new Error(e?.data?.message || e?.message || 'Служебные поля товара не пришли')),
+      ])
 
       if (error && error.code !== 'PGRST116')
         throw error
+      if (!data)
+        return null
+      if (internal instanceof Error)
+        throw internal
 
-      currentProduct.value = data as FullProduct | null
+      const product = { ...(data as unknown as FullProduct), ...internal }
+      currentProduct.value = product
 
-      return data as FullProduct | null
+      return product
     }
     catch (error: any) {
       toast.error(`Ошибка загрузки товара с ID: ${id}`, { description: error.message })
@@ -184,7 +202,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       const { data, error } = await supabase
         .from('products')
         .select(`
-          *,
+          ${PRODUCT_COLUMNS},
           categories(name, slug),
           product_images(*),
           brands(*),
@@ -198,7 +216,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       if (error && error.code !== 'PGRST116')
         throw error
 
-      return data as FullProduct | null
+      return data as unknown as FullProduct | null
     }
     catch (error: any) {
       toast.error('Ошибка поиска по артикулу', { description: error.message })
@@ -216,14 +234,14 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('*, product_images(*)')
+        .select(`${PRODUCT_COLUMNS}, product_images(*)`)
         .in('id', ids)
         .order('display_order', { referencedTable: 'product_images', ascending: true })
 
       if (error)
         throw error
 
-      return data || []
+      return (data ?? []) as unknown as ProductWithImages[]
     }
     catch (error: any) {
       toast.error('Ошибка загрузки связанных товаров', { description: error.message })
@@ -240,7 +258,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       const { data: singleData, error: singleError } = await supabase
         .from('products')
         .select(`
-          *,
+          ${PRODUCT_COLUMNS},
           categories(name, slug),
           product_images(*),
           brands(*),
@@ -254,7 +272,7 @@ export const useAdminProductsStore = defineStore('adminProductsStore', () => {
       if (singleError)
         throw singleError
 
-      return singleData as FullProduct | null
+      return singleData as unknown as FullProduct | null
     }
     catch (error: any) {
       toast.error('Ошибка поиска по штрихкоду', { description: error.message })

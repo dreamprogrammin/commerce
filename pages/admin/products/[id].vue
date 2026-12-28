@@ -70,8 +70,8 @@ async function hardRefresh() {
 }
 
 // --- 1. ЗАГРУЗКА ДАННЫХ ---
-// Мы используем `data`, `pending`, `error` как есть, без переименования.
-const { data, pending, error, refresh } = await useAsyncData(
+// Мы используем `data`, `status`, `error` как есть, без переименования.
+const { data, status, error, refresh } = await useAsyncData(
   `admin-product-${productId}`,
   async () => {
     const product = await adminProductsStore.fetchProductById(productId)
@@ -82,12 +82,15 @@ const { data, pending, error, refresh } = await useAsyncData(
     return product
   },
   {
-    // 🔥 При входе на страницу редактирования всегда загружаем свежие данные
-    server: true, // Загружать на сервере
+    // Только в браузере: сервер входа не видит (utils/adminFetch.ts) и товара,
+    // скрытого с витрины, не нашёл бы
+    server: false,
     lazy: false, // Не откладывать загрузку
     immediate: true, // Загружать сразу
   },
 )
+// `idle` — до первого запроса: с сервера страница приходит без товара
+const isLoadingProduct = computed(() => status.value === 'idle' || status.value === 'pending')
 
 // --- 1а. ВАРИАНТЫ (14.12.2026, components/admin/products/ProductVariantsStrip.vue) ---
 const supabase = useSupabaseClient<Database>()
@@ -354,7 +357,7 @@ async function handleUpdate(payload: {
           </Button>
         </div>
       </div>
-      <div v-if="pending" class="text-center py-20">
+      <div v-if="isLoadingProduct" class="text-center py-20">
         Загрузка данных о товаре...
       </div>
       <ProductForm

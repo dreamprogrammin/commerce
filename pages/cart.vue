@@ -16,6 +16,7 @@ import { useModalStore } from '@/stores/modal/useModalStore'
 import { useCartStore } from '@/stores/publicStore/cartStore'
 
 import { formatPrice } from '@/utils/formatPrice'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 
 definePageMeta({
   layout: 'shell',
@@ -243,7 +244,7 @@ async function loadSuggestedAccessories() {
       .from('products')
       .select(
         `
-        *,
+        ${PRODUCT_COLUMNS},
         product_images (
           id,
           image_url,
@@ -266,7 +267,7 @@ async function loadSuggestedAccessories() {
       })
 
     if (!error && data) {
-      suggestedAccessories.value = data as ProductWithImages[]
+      suggestedAccessories.value = data as unknown as ProductWithImages[]
     }
   }
   catch (e) {
@@ -304,7 +305,7 @@ async function loadRecommendedProducts() {
       .from('products')
       .select(
         `
-        *,
+        ${PRODUCT_COLUMNS},
         product_images (
           id,
           image_url,
@@ -332,7 +333,7 @@ async function loadRecommendedProducts() {
       })
 
     if (!error && data) {
-      recommendedProducts.value = data as ProductWithImages[]
+      recommendedProducts.value = data as unknown as ProductWithImages[]
     }
   }
   catch (e) {

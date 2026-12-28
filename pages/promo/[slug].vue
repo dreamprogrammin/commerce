@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { Database } from '@/types'
+import type { BaseProduct, Database } from '@/types'
 import { catalogRootShell } from '@/lib/shell'
 
 import { carouselContainerVariants } from '@/lib/variants'
+import { PRODUCT_COLUMNS } from '@/utils/productColumns'
 
 definePageMeta({ layout: 'shell', shell: catalogRootShell })
 
@@ -42,7 +43,7 @@ const { data: pageData, pending } = await useAsyncData(
     const { data: products, error: prodError } = await supabase
       .from('products')
       .select(`
-        *,
+        ${PRODUCT_COLUMNS},
         product_images (
           id,
           image_url,
@@ -64,7 +65,7 @@ const { data: pageData, pending } = await useAsyncData(
       return { campaign, products: [] }
     }
 
-    return { campaign, products: products || [] }
+    return { campaign, products: (products ?? []) as unknown as BaseProduct[] }
   },
   {
     lazy: true,

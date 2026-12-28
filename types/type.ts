@@ -1,4 +1,5 @@
 import type { Database, Tables, TablesInsert, TablesUpdate } from './supabase'
+import type { ProductInternalColumn } from '@/utils/productColumns'
 
 export interface BrandPageLayout {
   featuredLineIds: string[]
@@ -190,7 +191,10 @@ export type SlideUpdate = Database['public']['Tables']['slides']['Update']
 export type ProfileRow = Database['public']['Tables']['profiles']['Row']
 export type ProfileUpdate = Database['public']['Tables']['profiles']['Update']
 
-export type ProductRow = Database['public']['Tables']['products']['Row']
+/** Товар, каким его читает браузер: служебные поля — только форме админки (utils/productColumns.ts) */
+export type ProductRow = Omit<Database['public']['Tables']['products']['Row'], ProductInternalColumn>
+/** Служебные поля товара — с сервера, `/api/admin/products/[id]/internal` */
+export type ProductInternalFields = Pick<Database['public']['Tables']['products']['Row'], ProductInternalColumn>
 export type ProductInsert = Database['public']['Tables']['products']['Insert']
 export type ProductUpdate = Database['public']['Tables']['products']['Update']
 
@@ -366,12 +370,12 @@ export type FullProduct = ProductWithImages & {
   product_attribute_values: ProductAttributeValueWithDetails[] | null
   is_featured?: boolean
   featured_order?: number
-  // Поля из БД которые могут отсутствовать в типах
-  supplier_id?: string | null
-  min_stock_level?: number | null
-  restock_quantity?: number | null
+  // Поле из БД, которого нет в types/supabase.ts
   model_group_id?: string | null
 }
+
+/** Товар в форме правки: открытые поля и служебные */
+export type AdminProduct = FullProduct & ProductInternalFields
 
 export type CustomFieldValue = string | number | boolean | null
 
