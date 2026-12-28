@@ -173,7 +173,8 @@ SELECT :'id';`, { b: ids.buyer, p: ids.product, p2: ids.second, n: String(STAMP)
     check(saved === 'Правилкина Проверочная', `настройки: имя и фамилия сохранились (${saved})`)
 
     await goto(page, `/profile/order/${ids.order}`)
-    await page.getByRole('button', { name: 'Оставить отзыв' }).first().click()
+    // В заказе два товара, и порядок строк база не обещает — отзыв нужен на первый
+    await page.locator('div.flex-1', { has: page.locator('h3', { hasText: 'Правилкин мишка' }) }).last().getByRole('button', { name: 'Оставить отзыв' }).click()
     const dialog = page.getByRole('dialog').filter({ hasText: 'Оставить отзыв' })
     await dialog.waitFor({ timeout: 15000 })
     await dialog.locator('button:has(svg), button:has(.iconify)').nth(4).click()
