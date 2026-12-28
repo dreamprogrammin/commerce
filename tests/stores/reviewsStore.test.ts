@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReviewsStore } from '@/stores/publicStore/reviewsStore'
@@ -112,5 +113,68 @@ describe('reviewsStore.fetchReviews', () => {
     await expect(store.fetchReviews('product-1')).rejects.toMatchObject({
       message: 'boom',
     })
+  })
+})
+
+/*
+ * Кнопку «Написать отзыв» на странице товара не видел никто: в `.in()` уходил
+ * сам запрос вместо списка номеров, и supabase-js падал ещё до отправки.
+ * Поэтому запросы здесь собирает настоящий клиент, поддельная — только сеть.
+ */
+describe('reviewsStore.canReview', () => {
+  const sent: URL[] = []
+  const counts: Record<string, number> = {}
+  let status = 200
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sent.length = 0
+    status = 200
+    Object.assign(counts, { order_items: 1, product_reviews: 0 })
+    const client = createClient('http://supabase.test', 'key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: async (input) => {
+          const url = new URL(String(input))
+          sent.push(url)
+          return new Response(null, { status, headers: { 'content-range': `*/${counts[url.pathname.split('/').pop()!]}` } })
+        },
+      },
+    })
+    mockSupabaseClient.from.mockReset().mockImplementation(((table: string) => client.from(table)) as any)
+    mockAuthStore.isLoggedIn = true
+    mockAuthStore.user = { id: 'user-1' }
+  })
+
+  it('купил, получил и ещё не писал — можно', async () => {
+    expect(await useReviewsStore().canReview('product-1')).toBe(true)
+
+    const purchases = sent.find(u => u.pathname.endsWith('/order_items'))!.searchParams
+    expect(purchases.get('select')).toContain('orders!inner(')
+    expect(purchases.get('product_id')).toBe('eq.product-1')
+    expect(purchases.get('orders.user_id')).toBe('eq.user-1')
+    expect(purchases.get('orders.status')).toBe('in.(delivered,completed)')
+  })
+
+  it('не покупал — нельзя', async () => {
+    counts.order_items = 0
+    expect(await useReviewsStore().canReview('product-1')).toBe(false)
+  })
+
+  it('отзыв уже написан — нельзя', async () => {
+    counts.product_reviews = 1
+    expect(await useReviewsStore().canReview('product-1')).toBe(false)
+  })
+
+  it('гостю — нельзя, и в базу за этим не ходим', async () => {
+    mockAuthStore.isLoggedIn = false
+    mockAuthStore.user = null
+    expect(await useReviewsStore().canReview('product-1')).toBe(false)
+    expect(sent).toEqual([])
+  })
+
+  it('ошибка базы — ошибка, а не «нельзя»', async () => {
+    status = 500
+    await expect(useReviewsStore().canReview('product-1')).rejects.toBeTruthy()
   })
 })
