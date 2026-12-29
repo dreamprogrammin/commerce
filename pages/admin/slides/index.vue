@@ -16,6 +16,9 @@ const {
   selectedSlide,
   openFormForNew,
   openFormForEdit,
+  isDeleteOpen,
+  slideToDelete,
+  askDelete,
   handleDelete,
   handleFormSaved,
 } = useAdminSlides()
@@ -131,7 +134,7 @@ function getSlideImageUrlMobile(imageUrl: string | null) {
           <Button variant="outline" size="sm" @click="openFormForEdit(slide)">
             Редактировать
           </Button>
-          <Button variant="destructive" size="sm" @click="handleDelete(slide.id)">
+          <Button variant="destructive" size="sm" @click="askDelete(slide)">
             Удалить
           </Button>
         </CardFooter>
@@ -152,5 +155,26 @@ function getSlideImageUrlMobile(imageUrl: string | null) {
       :initial-data="selectedSlide"
       @saved="handleFormSaved"
     />
+
+    <AlertDialog v-model:open="isDeleteOpen">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Удалить слайд?</AlertDialogTitle>
+          <AlertDialogDescription>
+            «{{ slideToDelete?.title }}» и его картинки удалятся насовсем. Чтобы
+            убрать слайд с главной на время, достаточно скрыть его.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Отмена</AlertDialogCancel>
+          <AlertDialogAction
+            class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            @click="handleDelete"
+          >
+            Удалить
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>
 </template>
