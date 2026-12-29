@@ -193,7 +193,7 @@ function check(ok, text) {
     hasTouch: true,
   })
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
-  await page.locator('a[href^="/catalog/products/"]').first().click()
+  await page.locator('.pc-card a[href^="/catalog/products/"]').first().click()
   await page.waitForURL('**/catalog/products/**')
   await page.waitForTimeout(2500)
   const rest = await page.evaluate(navState)
