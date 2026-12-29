@@ -1,6 +1,7 @@
 import type { Pixels } from './cutout'
 import type { Scene, SceneId } from './scene'
 import { posterInk, posterStickerScale } from '@/utils/bannerPoster'
+import { SPECS } from './scene'
 
 /**
  * Баннер на холсте — по той же раскладке, что и на сайте. Нужен картинкам
@@ -95,10 +96,11 @@ export function paintScene(canvas: HTMLCanvasElement, scene: Scene, art: SceneAr
     pen.fill()
     write(pen, { text, x: x + (h === 46 ? 22 : 13), y: y + h / 2 + size * 0.36, size, track: -0.01 }, INK)
   }
-  if (scene.id === 'print')
+  const { band, brand } = SPECS[scene.id]
+  if (band)
     paintBand(pen, scene, art)
-  else if (scene.id === 'post' || scene.id === 'story')
-    paintLogo(pen, ...(scene.id === 'post' ? [46, 76, 100] as const : [58, 84, 270] as const), ink)
+  else if (brand)
+    paintLogo(pen, ...brand, ink)
   if (scene.sticker)
     paintSticker(pen, scene, art.bg, scale)
 }
