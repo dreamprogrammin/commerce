@@ -1,0 +1,225 @@
+import type { Cut, Pixels } from '@/utils/studio/cutout'
+import type { SceneId, SceneWords, ToyPose } from '@/utils/studio/scene'
+import { describe, expect, it } from 'vitest'
+import { losesToy, pickColor, rankColors } from '@/utils/studio/colors'
+import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onWhite, solidBox } from '@/utils/studio/cutout'
+import { arrange, breakPhrase, mapToy, noNudge, SCENES, SPECS, toPlace } from '@/utils/studio/scene'
+
+type Rgb = [number, number, number]
+type Rect = [x: number, y: number, w: number, h: number]
+
+/** Фото из прямоугольников на белом листе. */
+function photo(width: number, height: number, parts: [Rect, Rgb][], ground: Rgb = [255, 255, 255]): Pixels {
+  const data = new Uint8ClampedArray(width * height * 4)
+  const fill = ([x0, y0, w, h]: Rect, [r, g, b]: Rgb) => {
+    for (let y = y0; y < y0 + h; y++) {
+      for (let x = x0; x < x0 + w; x++)
+        data.set([r, g, b, 255], (y * width + x) * 4)
+    }
+  }
+  fill([0, 0, width, height], ground)
+  parts.forEach(([rect, color]) => fill(rect, color))
+  return { data, width, height }
+}
+
+/** Вырезанная игрушка: где нарисовано — там она и есть. */
+function toy(width: number, height: number, parts: [Rect, Rgb][]): Pixels {
+  const pixels = photo(width, height, parts, [1, 2, 3])
+  for (let o = 0; o < pixels.data.length; o += 4) {
+    if (pixels.data[o] === 1 && pixels.data[o + 1] === 2 && pixels.data[o + 2] === 3)
+      pixels.data[o + 3] = 0
+  }
+  return pixels
+}
+
+const alpha = ({ data, width }: Pixels, x: number, y: number) => data[(y * width + x) * 4 + 3]!
+
+/** Маска сети: 1 там, где она видит предмет. */
+function mask(src: Pixels, seen: Rect[], N = 100): Float32Array {
+  const out = new Float32Array(N * N)
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const [px, py] = [(x + 0.5) * src.width / N, (y + 0.5) * src.height / N]
+      out[y * N + x] = seen.some(([a, b, w, h]) => px >= a && px < a + w && py >= b && py < b + h) ? 1 : 0
+    }
+  }
+  return out
+}
+
+const RED: Rgb = [220, 40, 40]
+const SHADE: Rgb = [236, 236, 236]
+
+describe('вырезка по фону', () => {
+  it('белый фон уходит, игрушка и её цвет остаются', () => {
+    const cut = cutByGround(photo(100, 100, [[[30, 20, 40, 60], RED]]))
+    expect(alpha(cut.pixels, 5, 5)).toBe(0)
+    expect(alpha(cut.pixels, 50, 50)).toBe(255)
+    expect([...cut.pixels.data.slice((50 * 100 + 50) * 4, (50 * 100 + 50) * 4 + 3)]).toEqual(RED)
+    expect(cut.removed).toBeCloseTo(0.76, 1)
+    expect(cut.ground).toEqual([255, 255, 255])
+    expect(onWhite(cut)).toBe(true)
+  })
+
+  it('просвет внутри игрушки — тоже фон', () => {
+    const cut = cutByGround(photo(100, 100, [[[20, 20, 60, 60], RED], [[40, 40, 20, 20], [255, 255, 255]]]))
+    expect(alpha(cut.pixels, 50, 50)).toBe(0)
+    expect(alpha(cut.pixels, 25, 50)).toBe(255)
+  })
+
+  it('на пёстром фоне простой вырезке не верим', () => {
+    expect(onWhite(cutByGround(photo(100, 100, [[[30, 20, 40, 60], RED]], [90, 140, 90])))).toBe(false)
+  })
+})
+
+describe('умная вырезка и её дополнение из простой', () => {
+  // Сеть видит корпус, но теряет белую лестницу сбоку; под игрушкой — тень
+  const src = photo(200, 200, [
+    [[60, 40, 60, 120], RED],
+    [[130, 50, 40, 20], [205, 205, 210]],
+    [[50, 165, 90, 14], SHADE],
+    [[0, 90, 20, 60], [40, 90, 160]],
+    [[150, 10, 14, 14], [30, 30, 30]],
+  ])
+  const plain = cutByGround(src, { shadows: false })
+  const smart = cutByMask(src, plain, mask(src, [[60, 40, 60, 120]]), 100)
+  const both = joinCuts(smart, plain)
+
+  it('потерянную деталь возвращаем', () => {
+    expect(alpha(smart.pixels, 150, 60)).toBe(0)
+    expect(alpha(both, 150, 60)).toBe(255)
+  })
+  it.each([
+    ['тень на полу', 90, 172],
+    ['обрезок у края фото', 8, 110],
+    ['значок в стороне', 157, 17],
+  ])('%s не берём', (_, x, y) => {
+    expect(alpha(plain.pixels, x, y)).toBeGreaterThan(0)
+    expect(alpha(both, x, y)).toBe(0)
+  })
+  it('сама игрушка цела', () => {
+    expect(alpha(both, 90, 100)).toBe(255)
+    expect(cutsDiffer(both, plain.pixels)).toBeGreaterThan(0.1)
+    expect(cutsDiffer(both, both)).toBe(0)
+  })
+})
+
+it('крошки вокруг игрушки убираем, рамку считаем по ней', () => {
+  const clean = dropCrumbs(toy(200, 200, [[[50, 60, 80, 90], RED], [[5, 5, 2, 2], RED]]))
+  expect(alpha(clean, 5, 5)).toBe(0)
+  expect(solidBox(clean)).toEqual([50, 60, 80, 90])
+  const empty: Cut['pixels'] = { data: new Uint8ClampedArray(400), width: 10, height: 10 }
+  expect(solidBox(empty)).toBeNull()
+})
+
+// ---------- раскладка ----------
+
+/** Ширина буквы Onest 800 — в среднем 0,62 размера. */
+const measure = (text: string) => text.length * 0.62
+const car = mapToy(toy(400, 220, [[[0, 60, 400, 160], RED], [[90, 0, 200, 60], RED]]))
+const doll = mapToy(toy(200, 500, [[[40, 0, 120, 500], RED]]))
+const scooter = mapToy(toy(300, 500, [[[60, 0, 30, 400], RED], [[0, 400, 300, 100], RED]]))
+const auto: ToyPose = { show: 'auto', tilt: 0, face: null }
+
+function words(id: SceneId, lines: string[]): SceneWords {
+  const card = id.startsWith('card')
+  return {
+    lines,
+    label: card ? '' : 'Робот-собака, 17 990 ₸',
+    plate: card ? { name: 'Роботы' } : null,
+    pill: card ? { full: '32 товара от 3 590 ₸', short: 'от 3 590 ₸' } : null,
+    sticker: { top: 'ух ты!', big: '−10%' },
+  }
+}
+
+describe('раскладка', () => {
+  it.each(SCENES)('%s: слова на месте, наклейка в поле и не на словах', (id) => {
+    for (const map of [car, doll, scooter]) {
+      const scene = arrange(id, words(id, ['Гулять', 'не надо']), map, auto, measure)
+      const spec = SPECS[id]
+      expect(scene.size).toBeLessThanOrEqual(spec.head)
+      expect(scene.size).toBeGreaterThan(spec.head * 0.5)
+      expect(scene.tight).toBe(false)
+      const { x, y } = scene.spot
+      const r = spec.mark / 2
+      expect(x - r).toBeGreaterThanOrEqual(spec.keep[0] - 1)
+      expect(x + r).toBeLessThanOrEqual(spec.keep[2] + 1)
+      for (const line of scene.lines) {
+        const right = line.x + measure(line.text) * line.size
+        const near = Math.hypot(Math.max(0, x - right, line.x - x), Math.max(0, y - line.y, line.y - line.size * 0.8 - y))
+        expect(near).toBeGreaterThan(r * 0.9)
+      }
+    }
+  })
+
+  it('кукла видна по пояс, самокат и всё по просьбе — целиком', () => {
+    const bottom = (map: typeof doll, pose: ToyPose) => {
+      const { toy, h } = arrange('hero-l', words('hero-l', ['Ну что,', 'гуляем?']), map, pose, measure)
+      return toy.y + toy.h / 2 - h
+    }
+    expect(bottom(doll, auto)).toBeGreaterThan(100)
+    expect(bottom(doll, { ...auto, show: 'whole' })).toBeLessThanOrEqual(1)
+    expect(scooter.base).toBeGreaterThan(1.7)
+    expect(bottom(scooter, auto)).toBeLessThanOrEqual(1)
+  })
+
+  it('без скидки наклейки нет, но место для неё посчитано', () => {
+    const scene = arrange('card-m', { ...words('card-m', ['Где тут', 'копать?']), sticker: null }, car, auto, measure)
+    expect(scene.sticker).toBeNull()
+    expect(scene.spot.x).toBeGreaterThan(300)
+  })
+
+  it('сдвиг владельца ложится поверх раскладки', () => {
+    const plain = arrange('post', words('post', ['Гулять', 'не надо']), car, auto, measure)
+    const moved = arrange('post', words('post', ['Гулять', 'не надо']), car, auto, measure, { ...noNudge(), dx: 30, dy: -20, zoom: 1.2, mark: { x: 500, y: 600 } })
+    expect(moved.toy.x - plain.toy.x).toBeCloseTo(30)
+    expect(moved.toy.y - plain.toy.y).toBeCloseTo(-20)
+    expect(moved.toy.w / plain.toy.w).toBeCloseTo(1.2)
+    expect(moved.spot).toEqual({ x: 500, y: 600 })
+    expect(moved.size).toBe(plain.size)
+  })
+
+  it('место для сайта: поперёк — от правого края, у телефонного слайда — от середины, вверх — от низа', () => {
+    const scene = arrange('hero-s', words('hero-s', ['Гулять', 'не надо']), car, auto, measure)
+    const at = toPlace(scene)
+    expect(at.x).toBeCloseTo(scene.toy.x - 179, 0)
+    expect(at.b).toBeCloseTo(505 - scene.toy.y - scene.toy.h / 2, 0)
+    expect(at.mx).toBeCloseTo(scene.spot.x - 179, 0)
+    const card = arrange('card-m', words('card-m', ['Где тут', 'копать?']), car, auto, measure)
+    expect(toPlace(card).x).toBeCloseTo(card.toy.x - 712, 0)
+  })
+})
+
+describe('перенос фразы', () => {
+  const hero = ['hero-s', 'hero-m', 'hero-l'] as const
+  it('две строки, предлог не остаётся в конце', () => {
+    expect(breakPhrase('Мама, я на работе', hero, 2, measure)).toEqual(['Мама,', 'я на работе'])
+    expect(breakPhrase('Гулять не надо', hero, 2, measure)).toEqual(['Гулять', 'не надо'])
+  })
+  it('перенос, который поставил человек, не трогаем', () => {
+    expect(breakPhrase('Мама, я\nна работе', hero, 2, measure)).toEqual(['Мама, я', 'на работе'])
+  })
+  it('одно слово — одна строка', () => {
+    expect(breakPhrase('Поехали!', hero, 2, measure)).toEqual(['Поехали!'])
+  })
+})
+
+describe('цвет', () => {
+  const orange = rankColors(toy(100, 100, [[[10, 10, 80, 80], [244, 80, 47]]]))
+  it('игрушка не ставится на свой же цвет', () => {
+    expect(orange).toHaveLength(8)
+    expect(losesToy(orange, '#f4502f')).toBe(true)
+    expect(losesToy(orange, orange[0]!.hex)).toBe(false)
+    expect(orange.at(-1)!.hex).toBe('#f4502f')
+  })
+  it('для слайда — только цвета, где читается белая шапка', () => {
+    const black = rankColors(toy(100, 100, [[[10, 10, 80, 80], [25, 25, 28]]]))
+    expect(['#ffd300', '#ff8fbf']).toContain(pickColor(black))
+    expect(['#ffd300', '#ff8fbf']).not.toContain(pickColor(black, { dark: true }))
+  })
+  it('из почти равных берём тот, которого рядом ещё нет', () => {
+    const rank = [{ hex: '#6b4eff', score: 0.5, lost: 0 }, { hex: '#2f6fff', score: 0.49, lost: 0 }, { hex: '#ee3d86', score: 0.2, lost: 0 }]
+    expect(pickColor(rank)).toBe('#6b4eff')
+    expect(pickColor(rank, { taken: ['#6B4EFF'] })).toBe('#2f6fff')
+    expect(pickColor(rank, { taken: ['#6b4eff', '#2f6fff', '#6b4eff'] })).toBe('#2f6fff')
+  })
+})
