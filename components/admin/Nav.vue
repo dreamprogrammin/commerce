@@ -79,6 +79,7 @@ const groups: { title: string, items: NavItem[] }[] = [
     items: [
       { to: '/admin/slides', label: 'Слайды', icon: 'lucide:gallery-horizontal' },
       { to: '/admin/banners', label: 'Баннеры', icon: 'lucide:image' },
+      { to: '/admin/banner-studio', label: 'Студия баннеров', icon: 'lucide:palette' },
       { to: '/admin/brand-seo', label: 'SEO: бренд + категория', icon: 'lucide:search' },
       { to: '/admin/image-seo', label: 'SEO: alt-тексты фото', icon: 'lucide:image-play' },
       { to: '/admin/ai-knowledge', label: 'Прокачать ИИ', icon: 'lucide:brain' },
