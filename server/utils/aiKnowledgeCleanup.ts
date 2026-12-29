@@ -194,7 +194,7 @@ export async function aiKnowledgeCleanupState(db: SupabaseClient, now = new Date
   const [{ phrases }, spentUsd, log] = await Promise.all([
     latestPhrases(db),
     agentSpent(db, now),
-    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').not('task', 'like', 'buy_%').order('id', { ascending: false }).limit(LOG_LIMIT),
+    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').not('task', 'like', 'buy_%').not('task', 'like', 'banner_%').order('id', { ascending: false }).limit(LOG_LIMIT),
   ])
   if (log.error)
     fail(log.error)
