@@ -307,6 +307,9 @@ try {
     })
     await page.goto(`${BASE}/about`, { waitUntil: 'load', timeout: 120000 })
     await page.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__, null, { timeout: 30000 })
+    // Уйти раньше ответа с профилем — запрос оборвётся, и в консоли останется
+    // «Profile loading error: Failed to fetch» (как в check-admin-purchasing.mjs)
+    const profileDone = page.waitForEvent('requestfinished', { predicate: r => r.url().includes('/rest/v1/profiles'), timeout: 15000 }).catch(() => null)
     const loginError = await page.evaluate(async ({ email, password }) => {
       const nuxt = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$nuxt
       const { error } = await nuxt.$supabase.client.auth.signInWithPassword({ email, password })
@@ -314,6 +317,7 @@ try {
     }, { email: emails.admin, password: PASSWORD })
     if (loginError)
       throw new Error(`вход: ${loginError}`)
+    await profileDone
     if (path)
       await page.goto(`${BASE}${path}`, { waitUntil: 'load', timeout: 120000 })
     return page
