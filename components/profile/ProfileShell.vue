@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import ProfileNav from '@/components/profile/ProfileNav.vue'
 import { useAuthStore } from '@/stores/core/useAuthStore'
+import { useModalStore } from '@/stores/modal/useModalStore'
 
 /**
  * Обвязка личного кабинета: гейт авторизации, фон, навигация и колонки.
@@ -23,8 +24,16 @@ defineProps<{
 }>()
 
 const authStore = useAuthStore()
-const { isLoggedIn } = storeToRefs(authStore)
+const { isLoggedIn, signingOut } = storeToRefs(authStore)
+const modalStore = useModalStore()
 const route = useRoute()
+
+// К монтированию вход уже известен (plugins/auth-init.client.ts). Кроме ссылки
+// из Telegram со входом внутри адреса: app.vue разбирает её после — ждём
+const asked = ref(false)
+onMounted(() => {
+  setTimeout(() => asked.value = true, route.hash.includes('access_token=') ? 10_000 : 0)
+})
 
 // Страницы, уже переведённые на новый дизайн, рисуют карточки сами.
 // Остальные пока живут внутри общей карточки-обёртки — снимаем её по мере
@@ -38,8 +47,7 @@ useHead({
 </script>
 
 <template>
-  <!-- Показываем только авторизованным: middleware уже откроет окно входа и
-       прервёт навигацию, здесь защита от гонки. -->
+  <!-- Показываем только авторизованным, гостю — приглашение войти (ниже). -->
   <!-- Ни высоты, ни фона: и то и другое живёт на корне оболочки. Полный
        экран здесь добавлял бы к странице высоту шапки (замер поймал ровно
        +74px), а процентная высота внутри flex не срабатывает вовсе —
@@ -79,7 +87,19 @@ useHead({
     <slot />
   </div>
 
-  <!-- Не авторизован — крутилка на случай гонки. -->
+  <!-- До 29.12.2026 гость видел здесь вечную «Проверку авторизации» -->
+  <AuthInvite
+    v-else-if="asked && !signingOut"
+    class="pt-36 lg:pt-16"
+    icon="lucide:circle-user-round"
+    title="Войдите, чтобы открыть профиль"
+    text="Здесь ваши заказы, бонусы и дни рождения детей."
+    button="Войти"
+    testid="profile-login"
+    @act="modalStore.openLoginModal()"
+  />
+
+  <!-- Вход ещё выясняется: сервер его не знает. -->
   <div v-else class="min-h-[60vh] flex items-center justify-center">
     <div class="text-center space-y-4">
       <div
