@@ -42,12 +42,14 @@ const PHONE = 0.9
 const toyUrl = (path: string) => path.startsWith('/') ? path : getPublicUrl(BUCKET_NAME_BANNERS, path) ?? ''
 
 const toy = computed(() => {
-  const { size, places: { s, m, l } } = props.card.design
+  const { image, design: { size, places: { s, m, l } } } = props.card
   const steps = posterSteps(size)
   const px = (n: number) => `${Math.round(n)}px`
+  // Студия: игрушку только что вырезали, на хранилище её ещё нет
+  const draft = image.startsWith('blob:')
   return {
-    src: toyUrl(`${props.card.image}-${steps[Math.min(1, steps.length - 1)]}.webp`),
-    srcset: posterSrcset(props.card.image, size, toyUrl),
+    src: draft ? image : toyUrl(`${image}-${steps[Math.min(1, steps.length - 1)]}.webp`),
+    srcset: draft ? undefined : posterSrcset(image, size, toyUrl),
     // Ширина игрушки на экране по видам — см. `--u` в стилях
     sizes: props.look === 'hero' && l
       ? `(min-width: 1536px) ${px(l.w * 1.09)}, (min-width: 1024px) ${px(l.w * 0.9)}, (min-width: 640px) ${px(m.w)}, ${px(s.w * PHONE)}`
@@ -59,7 +61,7 @@ const toy = computed(() => {
 
 const logoUrl = computed(() => {
   const { logo } = props.card
-  return !logo || logo.startsWith('/') ? logo : getVariantUrl(BUCKET_NAME_BRANDS, logo, 'sm')
+  return !logo || /^(?:\/|data:)/.test(logo) ? logo : getVariantUrl(BUCKET_NAME_BRANDS, logo, 'sm')
 })
 
 const vars = computed(() => posterVars(props.card))
@@ -97,7 +99,7 @@ function onClick() {
             <span v-if="look === 'hero' && card.label" class="bp__label">{{ card.label }}</span>
           </span>
           <span v-if="look === 'card'" class="bp__pill">
-            <span v-if="card.count" class="bp__count">{{ card.count }}&nbsp;</span>{{ card.price || 'Смотреть' }}
+            <span v-if="card.count && card.price" class="bp__count">{{ card.count }}&nbsp;</span>{{ card.price || card.count || 'Смотреть' }}
           </span>
           <img
             v-if="withToy"

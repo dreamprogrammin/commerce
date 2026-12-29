@@ -549,7 +549,7 @@ export async function agentDraftsState(db: SupabaseClient, now = new Date(), opt
     buildQueue(db, now, demand),
     moneyLeft(db, now),
     anthropicKey(db),
-    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').not('task', 'like', 'buy_%').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
+    db.from('ai_agent_log').select('at, task, status, summary, cost_usd').not('task', 'like', 'buy_%').not('task', 'like', 'banner_%').gte('at', agentDayStart(now)).order('id', { ascending: false }).limit(20),
     agentResultsState(db),
     failedToday(db, now),
     goldCounts(db),
@@ -602,7 +602,7 @@ export async function agentTeamPulse(db: SupabaseClient, now = new Date()): Prom
     db.from('ai_agent_drafts').select('id', { count: 'exact', head: true }).eq('status', 'pending').gt('expires_at', now.toISOString()),
     db.from('product_search_volume').select('refreshed_at').order('refreshed_at', { ascending: false }).limit(1),
     db.from('ai_agent_drafts').select('decided_at').eq('status', 'approved').is('result_at', null).order('decided_at').limit(200),
-    db.from('ai_agent_log').select('at, task, status, summary').not('task', 'like', 'buy_%').gte('at', dayStart).order('id', { ascending: false }).limit(30),
+    db.from('ai_agent_log').select('at, task, status, summary').not('task', 'like', 'buy_%').not('task', 'like', 'banner_%').gte('at', dayStart).order('id', { ascending: false }).limit(30),
     councilLive(db, now),
   ])
   if (draftsNotInstalled(today.error))

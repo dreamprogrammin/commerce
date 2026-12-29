@@ -504,6 +504,15 @@ async function remove(r: AkRule, kind: 'rule' | 'stop') {
             </form>
           </section>
 
+          <!-- Полка робота «Дизайнер» (29.12.2026): набросок, место в «Библиотеке» нарисует Claude Design -->
+          <NuxtLink to="/admin/banner-studio#phrases" class="flex items-center gap-3 p-5" :class="CARD" data-testid="ak-banner-phrases">
+            <span class="size-11 shrink-0"><AdminCouncilRobot role="designer" head /></span>
+            <span class="min-w-0">
+              <span class="block text-base font-semibold">Фразы для баннеров</span>
+              <span class="block text-xs text-muted-foreground text-pretty">Полка робота «Дизайнер»: чужие приёмы и ваши удачные фразы. Лежит в «Студии баннеров».</span>
+            </span>
+          </NuxtLink>
+
           <a href="https://search.google.com/search-console?resource_id=sc-domain%3Auhti.kz" target="_blank" rel="noopener" class="flex items-center gap-1 self-start px-1 text-xs text-muted-foreground hover:text-foreground">
             Search Console <ExternalLink class="size-3" />
           </a>

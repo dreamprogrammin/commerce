@@ -644,7 +644,8 @@ export default defineNuxtConfig({
             `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
             `font-src 'self' https://fonts.gstatic.com`,
             `img-src 'self' data: blob: https://gvsdevsvzgcivpphcuai.supabase.co https://www.google-analytics.com https://www.googletagmanager.com`,
-            `connect-src 'self' https://gvsdevsvzgcivpphcuai.supabase.co https://www.google-analytics.com https://www.googletagmanager.com`,
+            // huggingface.co и hf.co — нейросеть для вырезки игрушки в «Студии баннеров» (utils/studio/cut.worker.ts)
+            `connect-src 'self' https://gvsdevsvzgcivpphcuai.supabase.co https://www.google-analytics.com https://www.googletagmanager.com https://huggingface.co https://*.hf.co`,
             `frame-ancestors 'self'`,
           ].join('; '),
         },
@@ -1007,6 +1008,9 @@ export default defineNuxtConfig({
 
   vite: {
     plugins: [tailwindcss()],
+    // Поток вырезки в «Студии баннеров» грузит нейросеть по требованию, а
+    // динамический импорт внутри потока умеет только этот формат
+    worker: { format: 'es' },
     server: {
       hmr: {
         protocol: 'ws',
@@ -1094,6 +1098,9 @@ export default defineNuxtConfig({
               // страницу сайта (замерено на сборке 27.11.2026: 783 → 830 КБ)
               if (id.includes('barcode-detector') || id.includes('zxing-wasm'))
                 return 'vendor-admin-barcode'
+              // Код для камеры на листовке — только «Студия баннеров», import() по кнопке
+              if (id.includes('uqr'))
+                return 'vendor-admin-qr'
               // Маски телефонов — формы чекаута и профиля, не каталог
               if (id.includes('maska'))
                 return 'vendor-forms'

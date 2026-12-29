@@ -580,7 +580,7 @@ function addUsage(spent: Spent, usage: Anthropic.Usage) {
 }
 
 /** Расход — в журнал «батареек», как у чтения постов; постов не прибавляем */
-async function recordUsage(db: SupabaseClient, spec: string, spent: Spent) {
+export async function recordWriterUsage(db: SupabaseClient, spec: string, spent: Spent) {
   if (!spent.input && !spent.output)
     return
   const { error } = await db.rpc('ai_usage_add', { p_model: spec, p_input: spent.input, p_output: spent.output, p_posts: 0 })
@@ -589,7 +589,7 @@ async function recordUsage(db: SupabaseClient, spec: string, spent: Spent) {
 }
 
 /** Сбой провайдера — фразой для карточки над формой; текст провайдера не отдаём: в нём бывает кусок ключа */
-async function providerFailure(error: unknown): Promise<never> {
+export async function writerProviderFailure(error: unknown): Promise<never> {
   if (isError(error))
     throw error
   const { text } = await readFailure(error)
@@ -743,12 +743,12 @@ async function writeProduct(db: SupabaseClient, job: {
         { type: 'text' as const, text: [job.data, demandBlock(demand), akSiteBlock(site), serpWriterBlock(serp), words].filter(Boolean).join('\n\n') },
       ],
     }],
-  }).catch(providerFailure)
+  }).catch(writerProviderFailure)
 
   // Токены платятся и за отказ — в журнал до разбора
   const spent: Spent = { input: 0, output: 0 }
   addUsage(spent, reply.usage)
-  await recordUsage(db, claude.spec, spent)
+  await recordWriterUsage(db, claude.spec, spent)
 
   const problem = stopProblem(reply, 'писать текст для этого товара')
   if (problem)

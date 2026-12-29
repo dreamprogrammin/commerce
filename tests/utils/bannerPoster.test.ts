@@ -68,6 +68,14 @@ describe('что написано на баннере', () => {
     expect(card.sticker).toEqual({ top: 'ух ты!', big: '−10%' })
   })
 
+  it('цена на наклейке — в подписи её уже нет', () => {
+    const priced = { design: { ...design, sticker: 'price' } as never }
+    const section = toPosterCard(row(priced))!
+    expect([section.sticker!.big, section.label, section.price, section.count].map(text)).toEqual(['5 890 ₸', 'Конструкторы', '', '32 товара'])
+    const toy = toPosterCard(row({ ...priced, about: 'product', category_id: null, label: 'Робот-собака', product_count: 1, max_price: 5890 }))!
+    expect([toy.sticker!.big, toy.label, toy.price, toy.count].map(text)).toEqual(['5 890 ₸', 'Робот-собака', '', ''])
+  })
+
   it('просто ссылка: ни цены, ни товаров', () => {
     const card = toPosterCard(row({ about: 'link', category_id: null, product_id: null, label: 'Подбор по возрасту', cta_link: '/podbor', product_count: 0, min_price: null, max_price: null, min_discount: null, max_discount: null, toy_on_sale: false }))!
     expect(card).toMatchObject({ href: '/podbor', label: 'Подбор по возрасту', price: '', count: '', sticker: null })

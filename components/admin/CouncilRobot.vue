@@ -7,7 +7,8 @@ import type { CouncilSpeaker } from '@/utils/council'
  * «Ухтышка» — контурами.
  *
  * role — кто это. Семеро за столом «Совета» — имена как в utils/council.ts; Ведущий
- * (host) и Главный (main) — один робот. Ещё Чистильщик (cleaner) и Писатель (writer).
+ * (host) и Главный (main) — один робот. Ещё Чистильщик (cleaner), Писатель (writer) и
+ * Дизайнер (designer) из «Студии баннеров».
  * mood — лицо; sleep — глаза закрыты, над головой «z», look не действует.
  * failed — сбой: на правом ухе мигает красная лампочка, при любом лице.
  * pose — правая рука (левая держит вещь), move — покачивается, пока говорит, или
@@ -18,7 +19,7 @@ import type { CouncilSpeaker } from '@/utils/council'
  * Место под робота: 160 × 230 (голова — 152 × 130). Низ ног — на 98 % высоты.
  */
 const props = withDefaults(defineProps<{
-  role: CouncilSpeaker | 'cleaner' | 'writer'
+  role: CouncilSpeaker | 'cleaner' | 'writer' | 'designer'
   mood?: 'calm' | 'talk' | 'happy' | 'think' | 'work' | 'sleep'
   /** Сбой: мигает красная лампочка */
   failed?: boolean
@@ -36,7 +37,7 @@ const props = withDefaults(defineProps<{
   label?: string
 }>(), { mood: 'calm', pose: 'rest', move: null, look: null, detail: 'full' })
 
-type Who = Exclude<CouncilSpeaker, 'host'> | 'cleaner' | 'writer'
+type Who = Exclude<CouncilSpeaker, 'host'> | 'cleaner' | 'writer' | 'designer'
 type Wear = 'vest' | 'tee' | 'polo' | 'jumper' | 'apron' | 'overall' | 'shop'
 
 /** main — корпус, dark — тень и руки, light — ладони; wear — во что одет */
@@ -50,6 +51,8 @@ const LOOK: Record<Who, { main: string, dark: string, light: string, wear: Wear 
   seller: { main: '#FF8570', dark: '#E2583F', light: '#FFC9BE', wear: 'shop' },
   cleaner: { main: '#C2CDDD', dark: '#8C9BB5', light: '#D9E1ED', wear: 'overall' },
   writer: { main: '#C565B8', dark: '#96418C', light: '#F2CBEC', wear: 'jumper' },
+  // Набросок (29.12.2026): настоящий вид нарисует Claude Design
+  designer: { main: '#63B3F5', dark: '#2F7FD0', light: '#C6E2FB', wear: 'shop' },
 }
 const BIB = { strap: 'M54 118 L47 92 M106 118 L113 92', bib: 'M45 122 Q45 112 55 112 H105 Q115 112 115 122 L116 150 Q117 158 125 160 L170 168 V214 H-10 V168 L35 160 Q43 158 44 150 Z' }
 /** Фартук цвета команды: Закуп — зелёный, Магазин — оранжевый; комбинезон Чистильщика — синий, SEO */
@@ -88,7 +91,7 @@ const item = computed(() => {
     chart: w === 'counter' && show,
     lens: w === 'checker' && !props.head && !(mini.value && props.free),
     papers: w === 'reader' && show,
-    pencil: w === 'describer' && show,
+    pencil: (w === 'describer' || w === 'designer') && show,
     tag: w === 'describer' && show && !mini.value,
     help: w === 'seller' && !props.head && !mini.value,
     gift: w === 'seller' && show,
@@ -106,7 +109,7 @@ const arms = computed(() => {
     ? [7, -7]
     : { rest: [24, -24], vote: [24, -139], open: [80, -80], point: [24, -84], wave: [24, -128] }[props.pose] as [number, number]
   // Левая ладонь — на краю того, что держит
-  const hand: Partial<Record<Who, [number, number]>> = { main: [5, 191], counter: mini.value ? [8, 186] : [5, 191], reader: [16, 190], describer: [13, 165], seller: [46, 186], cleaner: [13, 165], writer: [46, 186] }
+  const hand: Partial<Record<Who, [number, number]>> = { main: [5, 191], counter: mini.value ? [8, 186] : [5, 191], reader: [16, 190], describer: [13, 165], seller: [46, 186], cleaner: [13, 165], writer: [46, 186], designer: [13, 165] }
   const [x, y] = hand[who.value] ?? [0, 0]
   const turn = (deg: number, cx: number) => ({ transform: `rotate(${deg}deg)`, transformOrigin: `${cx}px 128px` })
   return {
@@ -449,6 +452,10 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
               <path d="M0 3 C-7 -4 -8 -13 -3 -20 L1 -17 L0 -24 C5 -30 12 -33 20 -34 C22 -27 21 -19 17 -13 L12 -14 L14 -9 C10 -3 5 1 0 3 Z" fill="#2F80ED" stroke="#2F80ED" stroke-width="3" stroke-linejoin="round" />
               <path d="M-1 6 Q3 -11 15 -27" fill="none" stroke="#CFE2FC" stroke-width="3" stroke-linecap="round" />
             </g>
+          </template>
+          <template v-if="who === 'designer'">
+            <path d="M92 6 Q94 -4 101 -7" fill="none" stroke="#C92D66" stroke-width="7" stroke-linecap="round" />
+            <path d="M28 44 C16 16 58 -2 94 3 C130 8 146 28 132 46 Z" fill="#F0407F" />
           </template>
         </g>
         <!-- уши и голова -->
