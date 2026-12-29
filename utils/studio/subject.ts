@@ -132,7 +132,10 @@ const TOYS = 36
 export async function readSubject(db: Db, { about, id, name, href, toyId }: SubjectRequest): Promise<StudioSubject | null> {
   if (about === 'link') {
     const toys = toyId ? await toysById(db, [toyId]) : []
-    return { about, id: null, name: name?.trim() ?? '', href: href?.trim() ?? '', logo: null, ...figures([]), toys: toys.map(toToy) }
+    // Адрес вставляют как придётся — своему сайту нужен путь
+    const path = (href?.trim() ?? '').replace(/^(?:https?:\/\/)?(?:www\.)?uhti\.kz(?=\/|$)/, '')
+    const page = /^https?:\/\//.test(path) ? path : `/${path.replace(/^\/+/, '')}`
+    return { about, id: null, name: name?.trim() ?? '', href: page, logo: null, ...figures([]), toys: toys.map(toToy) }
   }
   if (!id)
     return null
@@ -185,13 +188,32 @@ function figures(rows: ProductRow[]) {
   }
 }
 
-/** Короткое имя игрушки для баннера: «Робот-собака» вместо строки из каталога. */
+/** Артикул: в названии он нужен складу, а не покупателю. */
+const isCode = (word: string) => /\d/.test(word) && /^[\p{L}\d/.-]{4,}$/u.test(word)
+const LINK = /^(?:со?|[ивку]|на|для|из|от|по|без|за|под)$/i
+/** «Детский», «интерактивная»: без него название короче, но всё ещё понятно. */
+const isAdjective = (word: string) => /(?:[ыио]й|[ая]я|[ое]е|ые|[кгхшчщ]ие)$/i.test(word)
+/** На таком слове название не обрывают: «Адвент-календарь с», «Пистолет мыльных». */
+const hangs = (word: string) => LINK.test(word) || isAdjective(word) || /(?:[ыи]х|[ое]го)$/i.test(word)
+
+/** Как назвать игрушку в подписи: «Радиоуправляемый робот Панда 22006A — 33 см…» → «Робот Панда». */
 export function shortName(name: string, most = 20): string {
-  const head = name.split(/[,(«"]|\s[-–—]\s/)[0]!.replace(/\s+/g, ' ').trim()
-  if (head.length <= most)
-    return head
-  const cut = head.slice(0, most + 1)
-  return (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, most)).trim()
+  const words = name.split(/[,(«"]|\s[-–—]\s/)[0]!.split(/\s+/).filter(word => word && !isCode(word))
+  // «С уточкой» — не прилагательное
+  const extra = words.map((word, i) => isAdjective(word) && !LINK.test(words[i - 1] ?? ''))
+  let end = words.length
+  const kept = () => words.slice(0, end).filter((_, i) => !extra[i]).join(' ')
+  while (end > 1 && (kept().length > most || (end < words.length && hangs(words[end - 1]!))))
+    end--
+  // Осталось место — прилагательные обратно, ближние к названию первыми
+  for (let i = end - 1; i >= 0; i--) {
+    const was = extra[i]!
+    extra[i] = false
+    if (was && kept().length > most)
+      extra[i] = true
+  }
+  const short = kept().slice(0, most)
+  return short.charAt(0).toUpperCase() + short.slice(1)
 }
 
 /** Баннер, каким он ляжет в базу, — для предпросмотра и для записи. */

@@ -27,7 +27,8 @@ export interface CutOrder { id: number, bitmap: ImageBitmap, smart: boolean }
 export type CutNews
   = | { id: number, step: 'model', done: number }
     | { id: number, step: 'think' }
-    | { id: number, step: 'done', pieces: CutPiece[], best: CutKind }
+    /** `even` — фон на фото белый и ровный: простой вырезке можно верить */
+    | { id: number, step: 'done', pieces: CutPiece[], best: CutKind, even: boolean }
     | { id: number, step: 'failed', message: string }
 
 const tell = (news: CutNews, move: Transferable[] = []) => globalThis.postMessage(news, { transfer: move })
@@ -123,8 +124,7 @@ function finish(kind: CutKind, pixels: Pixels): CutPiece | null {
   return { kind, pixels: { data, width, height } }
 }
 
-globalThis.onmessage = async ({ data: order }: MessageEvent<CutOrder>) => {
-  const { id, bitmap, smart } = order
+async function work({ id, bitmap, smart }: CutOrder) {
   try {
     const src = read(bitmap, bitmap.width, bitmap.height)
     const plain = cutByGround(src)
@@ -133,21 +133,22 @@ globalThis.onmessage = async ({ data: order }: MessageEvent<CutOrder>) => {
     if (cutsDiffer(plain.pixels, bold.pixels) > 0.01)
       pieces.push(finish('bold', bold.pixels))
 
+    const even = onWhite(plain)
     let best: CutKind = 'plain'
     if (smart) {
       const think = await loadNet(done => tell({ id, step: 'model', done }))
       tell({ id, step: 'think' })
       const wise = cutByMask(src, plain, await think(bitmap), MODEL.side)
       pieces.push(finish('smart', wise.pixels), finish('both', joinCuts(wise, plain)))
-      // Фон не белый — простой верить нельзя, и складывать с ней нечего
-      best = onWhite(plain) ? 'both' : 'smart'
+      // Простой верить нельзя — и складывать с ней нечего
+      best = even ? 'both' : 'smart'
     }
     const whole = pieces.filter(p => p !== null)
     if (!whole.length)
       throw new Error('на фото не нашлось игрушки')
     if (!whole.some(p => p.kind === best))
       best = whole[0]!.kind
-    tell({ id, step: 'done', pieces: whole, best }, whole.map(p => p.pixels.data.buffer))
+    tell({ id, step: 'done', pieces: whole, best, even }, whole.map(p => p.pixels.data.buffer))
   }
   catch (error) {
     tell({ id, step: 'failed', message: (error as Error).message })
@@ -155,4 +156,10 @@ globalThis.onmessage = async ({ data: order }: MessageEvent<CutOrder>) => {
   finally {
     bitmap.close()
   }
+}
+
+// По одному: два фото сразу заняли бы вдвое больше памяти
+let queue = Promise.resolve()
+globalThis.onmessage = ({ data }: MessageEvent<CutOrder>) => {
+  queue = queue.then(() => work(data))
 }

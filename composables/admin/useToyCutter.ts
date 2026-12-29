@@ -2,11 +2,13 @@ import type { CutKind, CutNews, CutOrder, CutPiece } from '@/utils/studio/cut.wo
 
 /**
  * Вырезка игрушки для «Студии баннеров». Работает в отдельном потоке браузера,
- * чтобы админка не замирала, — см. utils/studio/cut.worker.ts. Поток держит в
- * памяти нейросеть, поэтому страница обязана звать stop(), когда её закрывают.
+ * чтобы админка не замирала, — см. utils/studio/cut.worker.ts. Нейросеть
+ * занимает много памяти, а страницы админки из неё не выгружаются: поток без
+ * дела гасим сами.
  */
+const IDLE_MS = 2 * 60_000
 
-export interface CutResult { pieces: CutPiece[], best: CutKind }
+export interface CutResult { pieces: CutPiece[], best: CutKind, even: boolean }
 
 interface Job {
   resolve: (result: CutResult) => void
@@ -20,6 +22,7 @@ export function useToyCutter() {
 
   let worker: Worker | null = null
   let lastId = 0
+  let idle: ReturnType<typeof setTimeout> | undefined
   const jobs = new Map<number, Job>()
 
   function onNews({ data: news }: MessageEvent<CutNews>) {
@@ -34,8 +37,10 @@ export function useToyCutter() {
     }
     const job = jobs.get(news.id)
     jobs.delete(news.id)
-    if (!jobs.size)
+    if (!jobs.size) {
       step.value = null
+      idle = setTimeout(() => stop(), IDLE_MS)
+    }
     if (news.step === 'done')
       job?.resolve(news)
     else
@@ -43,6 +48,7 @@ export function useToyCutter() {
   }
 
   function stop(reason = 'вырезка остановлена') {
+    clearTimeout(idle)
     worker?.terminate()
     worker = null
     step.value = null
@@ -62,6 +68,7 @@ export function useToyCutter() {
 
   /** Фото → варианты вырезки. `smart` — с нейросетью. */
   function cut(bitmap: ImageBitmap, smart: boolean): Promise<CutResult> {
+    clearTimeout(idle)
     return new Promise((resolve, reject) => {
       const order: CutOrder = { id: ++lastId, bitmap, smart }
       jobs.set(order.id, { resolve, reject })
@@ -71,5 +78,5 @@ export function useToyCutter() {
 
   onScopeDispose(() => stop())
 
-  return { step: readonly(step), loaded: readonly(loaded), cut, stop }
+  return { step: readonly(step), loaded: readonly(loaded), cut }
 }

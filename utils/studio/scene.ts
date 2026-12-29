@@ -468,11 +468,16 @@ export function wordsOf(card: Pick<PosterCard, 'phrase' | 'name' | 'label' | 'pr
 /** Предлог в конце строки не оставляем. */
 const HANGING = /^[«"(]?(?:[вк]|во|на|не|ни|за|от|до|со?|ко|из|[иаоуя]|но|по|под|об|для|без|мой|моя|ты)$/i
 
-/** Самые крупные буквы, какими эти строки встанут на место. */
-function fitSize(id: SceneId, lines: number, wide: number): number {
+/** Самые крупные буквы, какими эти строки встанут на место, не тесня игрушку сбоку. */
+function fitSize(id: SceneId, lines: number, wide: number, map: ToyMap, show: ToyShow): number {
   const spec = SPECS[id]
-  const room = (spec.h - (spec.band ?? 0)) * (spec.text.mid ? 0.52 : id.startsWith('card') ? 0.36 : 0.3)
-  return Math.min(spec.head, spec.text.w / wide, room / (lines * 1.03)) / spec.head
+  const card = id.startsWith('card')
+  const room = (spec.h - (spec.band ?? 0)) * (spec.text.mid ? 0.52 : card ? 0.36 : 0.3)
+  const toy = placeToy(spec, map, shown(id, map, show), 0, 0, 1, 0)
+  const free = spec.text.mid || card ? toy.x - toy.w / 2 - spec.gap - spec.text.x : spec.text.w
+  // Широкая игрушка всё равно уступит словам часть места
+  const width = Math.min(spec.text.w, Math.max(free, spec.text.w * 0.45))
+  return Math.min(spec.head, width / wide, room / (lines * 1.03)) / spec.head
 }
 
 /**
@@ -481,7 +486,7 @@ function fitSize(id: SceneId, lines: number, wide: number): number {
  * строк можно: на сайте две, на картинке до четырёх. Перенос, который человек
  * поставил сам, не трогаем.
  */
-export function breakPhrase(text: string, ids: readonly SceneId[], most: number, measure: Measure): string[] {
+export function breakPhrase(text: string, ids: readonly SceneId[], most: number, map: ToyMap, show: ToyShow, measure: Measure): string[] {
   const own = text.split('\n').map(line => line.trim()).filter(Boolean)
   if (own.length > 1 && own.length <= most)
     return own
@@ -507,7 +512,7 @@ export function breakPhrase(text: string, ids: readonly SceneId[], most: number,
       continue
     const ready = lines.map(l => l.join(' '))
     const wide = Math.max(...ready.map(t => widthOf(measure, t, 1, TRACK.phrase)))
-    const score = ids.reduce((all, id) => all * fitSize(id, ready.length, wide), 1) ** (1 / ids.length)
+    const score = ids.reduce((all, id) => all * fitSize(id, ready.length, wide, map, show), 1) ** (1 / ids.length)
       * Math.max(0.1, 1 - 0.16 * bad) * (1 - 0.1 * ready.length)
     if (!best || score > best.score)
       best = { score, lines: ready }

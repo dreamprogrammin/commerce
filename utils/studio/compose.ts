@@ -46,30 +46,32 @@ function tabletNudge(nudge: Nudge | undefined): Nudge | undefined {
 const fitsPlace = (hex: string, place: StudioPlace) => place !== 'slide' || posterInk(hex) === 'light'
 
 /** Разложить баннер для одного места. `image` — путь игрушки без размера или `blob:`. */
-export function compose(place: StudioPlace, { subject, toyId, image, toy, look, nudges = {}, logoRatio = null, taken = [], measure }: {
+export function compose(place: StudioPlace, { subject, toyId, image, toy, look, nudges = {}, logo = null, taken = [], measure }: {
   subject: StudioSubject
   toyId: string | null
   image: string
   toy: ToyFacts
   look: StudioLook
   nudges?: Nudges
-  /** Ширина знака бренда к высоте. */
-  logoRatio?: number | null
+  /** Знак бренда: картинка и её ширина к высоте. */
+  logo?: { url: string, ratio: number } | null
   /** Цвета баннеров, которые уже стоят рядом. */
   taken?: readonly string[]
   measure: Measure
 }): Composed | null {
   const spot = placeOf(place)
   const bg = look.bg && fitsPlace(look.bg, place) ? look.bg : pickColor(toy.rank, { dark: place === 'slide', taken })
-  const lines = breakPhrase(look.phrase, spot.scenes, spot.look === 'picture' ? 3 : 2, measure)
+  const lines = breakPhrase(look.phrase, spot.scenes, spot.look === 'picture' ? 3 : 2, toy.map, look.show, measure)
   const design: PosterDesign = {
     bg,
     size: toy.size,
     sticker: look.sticker,
     ...(look.sticker === 'text' ? { stickerText: look.stickerText.trim() } : {}),
+    ...(logo ? { logo: logo.url } : {}),
     places: { s: NOWHERE, m: NOWHERE, l: NOWHERE },
   }
-  const card = drawPosterCard(toBannerRow(subject, {
+  // Знак не загрузился — на табличке будет название буквами
+  const card = drawPosterCard(toBannerRow({ ...subject, logo: null }, {
     place: homePlace(place, subject.about) ?? 'homepage_hero',
     phrase: lines.join('\n'),
     label: look.label,
@@ -80,7 +82,7 @@ export function compose(place: StudioPlace, { subject, toyId, image, toy, look, 
   if (!card)
     return null
 
-  const words = wordsOf(card, spot.look, card.logo ? logoRatio : null)
+  const words = wordsOf(card, spot.look, card.logo && logo ? logo.ratio : null)
   const scenes: Composed['scenes'] = {}
   for (const id of spot.scenes)
     scenes[id] = arrange(id, words, toy.map, look, measure, nudges[id] ?? (id === 'hero-m' ? tabletNudge(nudges['hero-l']) : undefined))

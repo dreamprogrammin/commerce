@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { losesToy, pickColor, rankColors } from '@/utils/studio/colors'
 import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onWhite, solidBox } from '@/utils/studio/cutout'
 import { arrange, breakPhrase, mapToy, noNudge, SCENES, SPECS, toPlace } from '@/utils/studio/scene'
+import { readSubject } from '@/utils/studio/subject'
 
 type Rgb = [number, number, number]
 type Rect = [x: number, y: number, w: number, h: number]
@@ -192,14 +193,23 @@ describe('раскладка', () => {
 describe('перенос фразы', () => {
   const hero = ['hero-s', 'hero-m', 'hero-l'] as const
   it('две строки, предлог не остаётся в конце', () => {
-    expect(breakPhrase('Мама, я на работе', hero, 2, measure)).toEqual(['Мама,', 'я на работе'])
-    expect(breakPhrase('Гулять не надо', hero, 2, measure)).toEqual(['Гулять', 'не надо'])
+    expect(breakPhrase('Мама, я на работе', hero, 2, car, 'auto', measure)).toEqual(['Мама,', 'я на работе'])
+    expect(breakPhrase('Гулять не надо', hero, 2, car, 'auto', measure)).toEqual(['Гулять', 'не надо'])
   })
   it('перенос, который поставил человек, не трогаем', () => {
-    expect(breakPhrase('Мама, я\nна работе', hero, 2, measure)).toEqual(['Мама, я', 'на работе'])
+    expect(breakPhrase('Мама, я\nна работе', hero, 2, car, 'auto', measure)).toEqual(['Мама, я', 'на работе'])
   })
   it('одно слово — одна строка', () => {
-    expect(breakPhrase('Поехали!', hero, 2, measure)).toEqual(['Поехали!'])
+    expect(breakPhrase('Поехали!', hero, 2, car, 'auto', measure)).toEqual(['Поехали!'])
+  })
+  it('на карточке строка не упирается в игрушку', () => {
+    const cube = mapToy(toy(300, 300, [[[0, 0, 300, 300], RED]]))
+    const lines = breakPhrase('Гулять не надо', ['card-m', 'card-s'], 2, cube, 'auto', measure)
+    expect(lines).toEqual(['Гулять', 'не надо'])
+    const wide = arrange('card-m', words('card-m', ['Гулять не надо']), cube, auto, measure)
+    const split = arrange('card-m', words('card-m', lines), cube, auto, measure)
+    // Либо буквы мельче, либо игрушка — одной строкой что-то теряем
+    expect(split.size * split.toy.w).toBeGreaterThan(wide.size * wide.toy.w * 1.05)
   })
 })
 
@@ -221,5 +231,16 @@ describe('цвет', () => {
     expect(pickColor(rank)).toBe('#6b4eff')
     expect(pickColor(rank, { taken: ['#6B4EFF'] })).toBe('#2f6fff')
     expect(pickColor(rank, { taken: ['#6b4eff', '#2f6fff', '#6b4eff'] })).toBe('#2f6fff')
+  })
+})
+
+describe('страница сайта', () => {
+  const href = async (value: string) => (await readSubject({} as never, { about: 'link', id: null, name: 'Подбор', href: value }))!.href
+  it('адрес вставляют как придётся — своему сайту нужен путь', async () => {
+    expect(await Promise.all(['uhti.kz/podbor', 'https://www.uhti.kz/podbor?age=3', '/podbor', 'podbor', 'https://uhti.kz', ''].map(href)))
+      .toEqual(['/podbor', '/podbor?age=3', '/podbor', '/podbor', '/', '/'])
+  })
+  it('чужой адрес не трогаем', async () => {
+    expect(await href('https://t.me/uhti')).toBe('https://t.me/uhti')
   })
 })

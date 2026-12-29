@@ -2,7 +2,7 @@ import type { Database, Json } from '@/types'
 import type { BannerCardRow, HomeBannerPlace, PosterDesign } from '@/utils/bannerPoster'
 import { toast } from 'vue-sonner'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
-import { BUCKET_NAME_BANNERS } from '@/constants'
+import { BUCKET_NAME_BANNERS, BUCKET_NAME_BRANDS } from '@/constants'
 import { HOME_BANNER_PLACES, parsePosterDesign, posterSteps } from '@/utils/bannerPoster'
 import { getVariantPathsWide } from '@/utils/storageVariants'
 
@@ -108,6 +108,9 @@ export function useAdminBanners() {
     await removeFile(BUCKET_NAME_BANNERS, design
       ? posterSteps(design.size).map(step => `${path}-${step}.webp`)
       : getVariantPathsWide(path))
+    // Знак бренда, который студия положила для этого баннера
+    if (design?.logo?.startsWith('banners/'))
+      await removeFile(BUCKET_NAME_BRANDS, `${design.logo}_sm.webp`)
   }
 
   return {
