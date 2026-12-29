@@ -4,6 +4,7 @@ import type {
   RecommendedProduct,
 } from '@/types'
 import { useQuery } from '@tanstack/vue-query'
+import { useHomeBanners } from '@/composables/home/useHomeBanners'
 import { homeReserveInlineScript, useHomeReserve } from '@/composables/home/useHomeReserve'
 import { useSlides } from '@/composables/slides/useSlides'
 import { GIFT_LINKS } from '@/constants/giftLinks'
@@ -163,6 +164,9 @@ const showRecommendationsSkeleton = computed(
  */
 const GUEST_FEED_SIZE = 10
 
+// Запрос баннеров уходит вместе с лентой, а не после неё: ждать его — ниже
+const bannersRequest = useHomeBanners()
+
 const { data: guestFeedProducts } = await useAsyncData(
   'home-guest-feed',
   async () => {
@@ -175,6 +179,8 @@ const { data: guestFeedProducts } = await useAsyncData(
   },
   { default: () => [] as ProductWithGallery[] },
 )
+
+const { data: banners } = await bannersRequest
 
 /*
  * Персональные рекомендации подменяют серверную ленту только ПОСЛЕ
@@ -680,6 +686,7 @@ useIndexableRobotsRule({ index: true, follow: true })
 
     <!-- ============ HERO (full-bleed) ============ -->
     <HomeHero
+      :posters="banners.homepage_hero"
       :slides="slides || []"
       :is-loading="isLoadingSlides"
       :error="slidesError"
@@ -784,6 +791,12 @@ useIndexableRobotsRule({ index: true, follow: true })
         </ClientOnly>
       </div>
 
+      <!-- Баннеры разделов: включаются в админке, «Баннеры». Нет ни одного — нет
+           и отступа. -->
+      <div v-if="banners.homepage_sections.length" :class="alwaysContainedClass">
+        <HomePromoRow :cards="banners.homepage_sections" label="Разделы магазина" />
+      </div>
+
       <!-- Популярные категории.
            Без гейта: данные (menuTree) уже приезжают в SSR-payload, а выбор
            раскладки переехал с useIsMobile на медиазапрос — рисовать можно
@@ -802,6 +815,11 @@ useIndexableRobotsRule({ index: true, follow: true })
       <!-- Популярные бренды: данные берутся на сервере, гейт не нужен -->
       <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'xs' })]">
         <HomeBrandsRail />
+      </div>
+
+      <!-- Баннеры брендов -->
+      <div v-if="banners.homepage_brands.length" :class="alwaysContainedClass">
+        <HomePromoRow :cards="banners.homepage_brands" label="Бренды" />
       </div>
 
       <!-- Акции и бонусы -->

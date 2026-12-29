@@ -106,15 +106,6 @@ export const BRANDS_KEPT_INDEXABLE_WITHOUT_PRODUCTS: readonly string[] = [
   'mg-toys',
 ]
 
-export const BANNER_PLACEMENTS = {
-  HOMEPAGE_HERO: 'homepage_hero',
-  HOMEPAGE_GENDER: 'homepage_gender',
-  CATEGORY_TOP: 'category_top',
-  CATEGORY_SIDEBAR: 'category_sidebar',
-  PRODUCT_PAGE: 'product_page',
-  CHECKOUT: 'checkout',
-} as const
-
 /**
  * Ключ подсказки о высоте персональных секций главной.
  *

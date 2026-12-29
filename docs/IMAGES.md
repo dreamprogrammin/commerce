@@ -1175,5 +1175,5 @@ slides-images/
 - `stores/adminStore/adminProductLinesStore.ts` — варианты логотипов линеек (Standard)
 - `stores/adminStore/adminCategoriesStore.ts` — варианты изображений категорий (Standard)
 - `composables/admin/useSlideForm.ts` — варианты слайдов (Wide)
-- `composables/admin/useBannerForm.ts` — варианты баннеров (Wide)
+- `components/banner/Poster.vue` — баннеры главной: картинкой остаётся только вырезанная игрушка (файлы по длинной стороне 400/640/960 и исходная), остальное рисует вёрстка. Файлы из `public/banners` браузер хранит год — замену класть под новым именем
 - `components/brand/BrandCustomTemplate.vue` — отображение hero-баннера бренда через `getVariantUrlWide()`

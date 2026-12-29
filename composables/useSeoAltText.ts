@@ -89,22 +89,10 @@ export function useSeoAltText() {
     return `Купить ${categoryName} в Алматы - интернет-магазин Ухтышка`
   }
 
-  /**
-   * Генерирует alt текст для баннеров и слайдов
-   */
-  function generateBannerAlt(bannerTitle: string): string {
-    const clean = bannerTitle?.trim() || ''
-    if (!clean) {
-      return 'Акция в интернет-магазине Ухтышка'
-    }
-    return `${clean} - акция в Ухтышка`
-  }
-
   return {
     generateProductImageAlt,
     generateBrandLogoAlt,
     generateLineLogoAlt,
     generateCategoryImageAlt,
-    generateBannerAlt,
   }
 }

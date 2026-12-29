@@ -445,12 +445,16 @@ export interface Database {
       }
       banners: {
         Row: {
+          about: string
           alt_text: string | null
           blur_data_url: string | null
           blur_placeholder: string | null
+          brand_id: string | null
+          category_id: string | null
           created_at: string
           cta_link: string | null
           description: string | null
+          design: Json | null
           display_order: number
           id: string
           image_url: string | null
@@ -459,6 +463,7 @@ export interface Database {
           meta_keywords: string[] | null
           meta_title: string | null
           placement: string
+          product_id: string | null
           seo_description: string | null
           seo_keywords: string[] | null
           seo_title: string | null
@@ -466,12 +471,16 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          about?: string
           alt_text?: string | null
           blur_data_url?: string | null
           blur_placeholder?: string | null
+          brand_id?: string | null
+          category_id?: string | null
           created_at?: string
           cta_link?: string | null
           description?: string | null
+          design?: Json | null
           display_order?: number
           id?: string
           image_url?: string | null
@@ -480,6 +489,7 @@ export interface Database {
           meta_keywords?: string[] | null
           meta_title?: string | null
           placement?: string
+          product_id?: string | null
           seo_description?: string | null
           seo_keywords?: string[] | null
           seo_title?: string | null
@@ -487,12 +497,16 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          about?: string
           alt_text?: string | null
           blur_data_url?: string | null
           blur_placeholder?: string | null
+          brand_id?: string | null
+          category_id?: string | null
           created_at?: string
           cta_link?: string | null
           description?: string | null
+          design?: Json | null
           display_order?: number
           id?: string
           image_url?: string | null
@@ -501,13 +515,36 @@ export interface Database {
           meta_keywords?: string[] | null
           meta_title?: string | null
           placement?: string
+          product_id?: string | null
           seo_description?: string | null
           seo_keywords?: string[] | null
           seo_title?: string | null
           title?: string
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: 'banners_brand_id_fkey'
+            columns: ['brand_id']
+            isOneToOne: false
+            referencedRelation: 'brands'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'banners_category_id_fkey'
+            columns: ['category_id']
+            isOneToOne: false
+            referencedRelation: 'categories'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'banners_product_id_fkey'
+            columns: ['product_id']
+            isOneToOne: false
+            referencedRelation: 'products'
+            referencedColumns: ['id']
+          },
+        ]
       }
       bonus_activation_skipped: {
         Row: {
@@ -4336,6 +4373,33 @@ export interface Database {
           is_premium: boolean
           product_id: string
           questions_count: number
+        }[]
+      }
+      get_banner_cards: {
+        Args: { p_all?: boolean, p_placements: string[] }
+        Returns: {
+          about: string
+          brand_id: string
+          category_id: string
+          cta_link: string
+          design: Json
+          display_order: number
+          id: string
+          image_url: string
+          is_active: boolean
+          label: string
+          logo_url: string
+          max_discount: number
+          max_price: number
+          min_discount: number
+          min_price: number
+          phrase: string
+          placement: string
+          product_count: number
+          product_id: string
+          target_href: string
+          target_name: string
+          toy_on_sale: boolean
         }[]
       }
       get_bonus_history: {

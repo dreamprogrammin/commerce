@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { SlideRow } from '@/types'
+import type { PosterCard } from '@/utils/bannerPoster'
+import { useSwipe } from '@vueuse/core'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_SLIDES } from '@/constants'
 
@@ -16,17 +18,21 @@ import { BUCKET_NAME_SLIDES } from '@/constants'
  *   • ≥ 1024px — обычный relative-герой, шапка-overlay поверх него.
  * Порог 1024 совпадает с lg-разделением шапки в layouts/Home.vue.
  *
+ * Слайд бывает двух видов: живой баннер (`posters`, рисует BannerPoster) и
+ * готовая картинка (`slides`). Баннеры идут первыми.
+ *
  * Конвейер изображений скопирован из AppCarousel: art-directed <picture>
  * (мобильный источник < 768px) + LQIP-подложка из blur_placeholder.
  */
 const props = withDefaults(
   defineProps<{
+    posters?: PosterCard[]
     slides?: SlideRow[] | null
     isLoading?: boolean
     error?: Error | null
     autoplay?: boolean
   }>(),
-  { autoplay: true },
+  { posters: () => [], autoplay: true },
 )
 
 const { getVariantUrlWide } = useSupabaseStorage()
@@ -78,8 +84,13 @@ const processed = computed(() => {
   })
 })
 
+const items = computed(() => [
+  ...props.posters.map(poster => ({ id: poster.id, poster, picture: null })),
+  ...processed.value.map(picture => ({ id: picture.id, poster: null, picture })),
+])
+
 const showSkeleton = computed(
-  () => props.isLoading && processed.value.length === 0,
+  () => props.isLoading && items.value.length === 0,
 )
 
 const active = ref(0)
@@ -89,31 +100,61 @@ function onLoaded(id: string) {
 }
 
 watch(
-  () => processed.value.length,
+  () => items.value.length,
   (len) => {
     if (active.value >= len)
       active.value = 0
   },
 )
 
+/**
+ * Сколько первых слайдов нарисовано. Следующий готовится на полпути к своему
+ * показу, а не сразу: его не видно, а сеть в это время нужна товарам.
+ */
+const drawn = ref(1)
+
+/** Слайд выбран рукой — дальше сами не листаем: человек уже смотрит, что хотел. */
+let chosen = false
+
 function goTo(i: number) {
-  active.value = i
+  chosen = true
+  stop()
+  drawn.value = items.value.length
+  active.value = (i + items.value.length) % items.value.length
 }
+
+const root = useTemplateRef('root')
+useSwipe(root, {
+  onSwipeEnd(_, direction) {
+    if (items.value.length > 1 && (direction === 'left' || direction === 'right'))
+      goTo(active.value + (direction === 'left' ? 1 : -1))
+  },
+})
 
 // --- автоплей ---
 let timer: ReturnType<typeof setInterval> | null = null
+let prepared = false
 const paused = ref(false)
 
+/** Шаги чередуются: подготовить следующий слайд — показать его. */
 function tick() {
-  const len = processed.value.length
-  if (len > 1 && !paused.value)
+  const len = items.value.length
+  if (len < 2 || paused.value)
+    return
+  prepared = !prepared
+  if (prepared)
+    drawn.value = Math.max(drawn.value, active.value + 2)
+  else
     active.value = (active.value + 1) % len
 }
 
 function start() {
   stop()
-  if (props.autoplay)
-    timer = setInterval(tick, AUTOPLAY_MS)
+  // Ушли со страницы нажатием на слайд — курсор и фокус остались «на нём»
+  paused.value = false
+  prepared = false
+  if (props.autoplay && !chosen && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    timer = setInterval(tick, AUTOPLAY_MS / 2)
 }
 
 function stop() {
@@ -146,63 +187,72 @@ onUnmounted(() => {
 
 <template>
   <section
+    ref="root"
     class="home-hero"
+    aria-label="Главные предложения"
+    :style="{ background: items[active]?.poster?.design.bg }"
     @mouseenter="paused = true"
     @mouseleave="paused = false"
+    @focusin="paused = true"
+    @focusout="paused = false"
   >
     <!-- скелетон / пустое состояние: просто нейтральный фон героя -->
     <div v-if="showSkeleton" class="home-hero__skeleton" />
 
     <template v-else>
-      <component
-        :is="slide.href ? 'a' : 'div'"
-        v-for="(slide, i) in processed"
-        :key="slide.id"
-        :href="slide.href || undefined"
-        :target="slide.external ? '_blank' : undefined"
-        :rel="slide.external ? 'noopener' : undefined"
+      <div
+        v-for="(item, i) in items"
+        :key="item.id"
         class="home-hero__slide"
-        :style="{
-          opacity: i === active ? 1 : 0,
-          zIndex: i === active ? 2 : 1,
-          pointerEvents: i === active && slide.href ? 'auto' : 'none',
-        }"
-        :aria-hidden="i === active ? undefined : 'true'"
+        :class="{ 'home-hero__slide--active': i === active }"
+        :inert="i !== active"
       >
-        <img
-          v-if="slide.blur && !loadedIds.has(slide.id)"
-          :src="slide.blur"
-          alt=""
-          class="home-hero__lqip"
-        >
-        <picture>
-          <source
-            v-if="slide.mobileSrcset"
-            media="(max-width: 767px)"
-            :srcset="slide.mobileSrcset"
-            sizes="100vw"
+        <template v-if="i < drawn">
+          <BannerPoster v-if="item.poster" :card="item.poster" look="hero" :eager="i === 0" />
+          <component
+            :is="item.picture.href ? 'a' : 'div'"
+            v-else
+            :href="item.picture.href || undefined"
+            :target="item.picture.external ? '_blank' : undefined"
+            :rel="item.picture.external ? 'noopener' : undefined"
+            class="home-hero__picture"
           >
-          <img
-            v-if="slide.desktopUrl"
-            :src="slide.desktopUrl"
-            :srcset="slide.desktopSrcset"
-            sizes="100vw"
-            :alt="slide.alt"
-            class="home-hero__img"
-            :fetchpriority="i === 0 ? 'high' : 'auto'"
-            :loading="i === 0 ? 'eager' : 'lazy'"
-            decoding="async"
-            @load="onLoaded(slide.id)"
-            @error="onLoaded(slide.id)"
-          >
-        </picture>
-      </component>
+            <img
+              v-if="item.picture.blur && !loadedIds.has(item.id)"
+              :src="item.picture.blur"
+              alt=""
+              class="home-hero__lqip"
+            >
+            <picture>
+              <source
+                v-if="item.picture.mobileSrcset"
+                media="(max-width: 767px)"
+                :srcset="item.picture.mobileSrcset"
+                sizes="100vw"
+              >
+              <img
+                v-if="item.picture.desktopUrl"
+                :src="item.picture.desktopUrl"
+                :srcset="item.picture.desktopSrcset"
+                sizes="100vw"
+                :alt="item.picture.alt"
+                class="home-hero__img"
+                :fetchpriority="i === 0 ? 'high' : 'auto'"
+                :loading="i === 0 ? 'eager' : 'lazy'"
+                decoding="async"
+                @load="onLoaded(item.id)"
+                @error="onLoaded(item.id)"
+              >
+            </picture>
+          </component>
+        </template>
+      </div>
 
       <!-- точки -->
-      <div v-if="processed.length > 1" class="home-hero__dots">
+      <div v-if="items.length > 1" class="home-hero__dots">
         <button
-          v-for="(slide, i) in processed"
-          :key="`dot-${slide.id}`"
+          v-for="(item, i) in items"
+          :key="`dot-${item.id}`"
           type="button"
           class="home-hero__dot"
           :class="{ 'home-hero__dot--active': i === active }"
@@ -239,6 +289,11 @@ onUnmounted(() => {
     overflow: hidden;
     background: #dfe7ee;
     z-index: 0;
+    /* вверх-вниз листается страница, вбок — слайды */
+    touch-action: pan-y;
+    /* сколько героя закрывает белый лист (.home-content) — см. pages/index.vue */
+    --sheet: 18px;
+    --bp-bottom: var(--sheet);
   }
 
   .home-hero__skeleton {
@@ -247,12 +302,32 @@ onUnmounted(() => {
     background: #dfe7ee;
   }
 
+  /* Новый слайд проявляется поверх прежнего, а прежний гаснет, когда его уже
+     не видно: гаснут оба сразу — и на середине просвечивал бы фон. */
   .home-hero__slide {
     position: absolute;
     inset: 0;
-    display: block;
-    cursor: pointer;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 0s 0.7s;
+  }
+
+  .home-hero__slide--active {
+    z-index: 2;
+    opacity: 1;
     transition: opacity 0.7s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .home-hero__slide {
+      transition: none;
+    }
+  }
+
+  .home-hero__picture {
+    position: absolute;
+    inset: 0;
+    display: block;
   }
 
   .home-hero__lqip {
@@ -275,27 +350,45 @@ onUnmounted(() => {
 
   .home-hero__dots {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 30px;
+    left: 50%;
+    bottom: calc(var(--sheet) + 2px);
     z-index: 6;
     display: flex;
-    justify-content: center;
-    gap: 7px;
+    padding: 0 4px;
+    transform: translateX(-50%);
   }
 
+  /* Подложка: точки стоят поверх игрушки, на светлой их не видно */
+  .home-hero__dots::before {
+    content: '';
+    position: absolute;
+    inset: 5px 0;
+    border-radius: 99px;
+    background: rgb(0 0 0 / 0.18);
+  }
+
+  /* Кнопка больше точки: в девять пикселей пальцем не попасть (WCAG — от 24) */
   .home-hero__dot {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 28px;
+    padding: 0 7.5px;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+
+  .home-hero__dot::before {
+    content: '';
     width: 9px;
     height: 9px;
-    padding: 0;
-    border: none;
     border-radius: 99px;
-    background: rgba(255, 255, 255, 0.55);
-    cursor: pointer;
+    background: rgb(255 255 255 / 0.6);
     transition: all 0.25s ease;
   }
 
-  .home-hero__dot--active {
+  .home-hero__dot--active::before {
     width: 26px;
     background: #fff;
   }
@@ -304,10 +397,14 @@ onUnmounted(() => {
     .home-hero {
       position: relative;
       height: clamp(560px, 80vh, 760px);
+      --sheet: clamp(36px, 4vw, 60px);
+      /* под шапку, она лежит поверх героя */
+      --bp-top: 74px;
     }
 
+    /* над кнопкой «Перейти к покупкам»: она торчит из листа на 19px */
     .home-hero__dots {
-      bottom: clamp(20px, 3vw, 34px);
+      bottom: calc(var(--sheet) + 22px);
     }
   }
 }

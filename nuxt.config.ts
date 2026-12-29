@@ -271,6 +271,9 @@ export default defineNuxtConfig({
       // Montserrat Alternates используется только для логотипа-словомарки
       // («Ухтышка» в шапке, подвале и на бонусной карте) — тянем один вес
       { name: 'Montserrat Alternates', weights: [800] },
+      // Шрифт рекламных баннеров лежит у нас (assets/fonts, @font-face
+      // в components/banner/Poster.vue): искать его у Google не надо
+      { name: 'Onest Poster', provider: 'none' },
     ],
     display: 'swap',
     /*
