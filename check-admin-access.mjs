@@ -79,13 +79,18 @@ async function person(role) {
     throw error
   return { id: user.id, email, cookies: jar.map(c => ({ name: c.name, value: c.value, domain: 'localhost', path: '/' })) }
 }
-/** Роль меняет только администратор: триггер базы не пускает и служебный ключ. */
+/**
+ * Роль меняет только администратор: триггер базы не пускает и служебный ключ.
+ * Входим за него по ссылке, а не паролем: смена пароля гасит его входы, и
+ * стражи, идущие рядом, падают.
+ */
 let chief
 async function setRole(id, role) {
   chief ??= (async () => {
     const [boss] = await api('/rest/v1/profiles?select=id&role=eq.admin&limit=1')
-    const { email } = await api(`/auth/v1/admin/users/${boss.id}`, 'PUT', { password: PASSWORD })
-    return (await api('/auth/v1/token?grant_type=password', 'POST', { email, password: PASSWORD })).access_token
+    const { email } = await api(`/auth/v1/admin/users/${boss.id}`)
+    const { hashed_token } = await api('/auth/v1/admin/generate_link', 'POST', { type: 'magiclink', email })
+    return (await api('/auth/v1/verify', 'POST', { type: 'magiclink', token_hash: hashed_token })).access_token
   })()
   if (role !== 'user' || (await api(`/rest/v1/profiles?id=eq.${id}&select=role`))[0].role !== 'user')
     await api(`/rest/v1/profiles?id=eq.${id}`, 'PATCH', { role }, await chief)

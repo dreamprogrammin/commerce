@@ -1,5 +1,5 @@
 /** Замок админки — utils/adminAccess.ts. */
-export default defineNuxtRouteMiddleware(async (to) => {
+export default defineNuxtRouteMiddleware(async (to, from) => {
   if (!isAdminRoute(to))
     return
 
@@ -9,10 +9,11 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return
   }
 
-  // Страница пришла с сервера: уводить до гидратации нельзя, разметка не
-  // совпадёт. Сразу после неё проверит plugins/admin-access.client.ts
+  // Дальше проверит plugins/admin-access.client.ts, задерживать переход нельзя:
+  //  — внутри админки: пока он ждёт, его отменяет закладка Kaspi;
+  //  — страница пришла с сервера: до гидратации разметка не совпадёт
   const nuxtApp = useNuxtApp()
-  if (nuxtApp.isHydrating && nuxtApp.payload.serverRendered)
+  if (isAdminRoute(from) || (nuxtApp.isHydrating && nuxtApp.payload.serverRendered))
     return
 
   const { adminVerdict } = await import('@/composables/admin/adminVerdict')
