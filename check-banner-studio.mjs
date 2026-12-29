@@ -291,6 +291,11 @@ try {
     await page.getByTestId('shelf-liked').getByText('Гулять не надо').waitFor()
     check(await page.getByTestId('shelf-liked').locator('li').count() === 1, 'фраза, что пошла в дело, — на полке, и один раз')
     await place(page, 'Слайд')
+    await button(page, 'Цена').click()
+    await poster.locator('.bp__mark', { hasText: '₸' }).waitFor()
+    check(plain(await poster.textContent()).split(price).length === 2, 'цена на наклейке — в подписи её уже нет')
+    await button(page, 'Скидка').click()
+    await poster.locator('.bp__mark', { hasText: '%' }).waitFor()
     await shot(page, 'rukami')
   }
 

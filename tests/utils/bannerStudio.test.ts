@@ -3,7 +3,7 @@ import type { SceneId, SceneWords, ToyPose } from '@/utils/studio/scene'
 import { describe, expect, it } from 'vitest'
 import { losesToy, pickColor, rankColors } from '@/utils/studio/colors'
 import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onWhite, solidBox } from '@/utils/studio/cutout'
-import { arrange, breakPhrase, mapToy, noNudge, SCENES, SPECS, toPlace } from '@/utils/studio/scene'
+import { arrange, breakPhrase, mapToy, noNudge, SCENES, SPECS, toPlace, wordsOf } from '@/utils/studio/scene'
 import { readSubject } from '@/utils/studio/subject'
 
 type Rgb = [number, number, number]
@@ -188,6 +188,13 @@ describe('раскладка', () => {
     const card = arrange('card-m', words('card-m', ['Где тут', 'копать?']), car, auto, measure)
     expect(toPlace(card).x).toBeCloseTo(card.toy.x - 712, 0)
   })
+})
+
+it('табличка карточки: число товаров и цена, а без цены — что есть', () => {
+  const pill = (price: string, count: string) => wordsOf({ phrase: 'Мама', name: 'Роботы', label: '', price, count, sticker: null }, 'card', null).pill
+  expect(pill('от 3 590 ₸', '32 товара')).toEqual({ short: 'от 3 590 ₸', full: '32 товара\u00A0от 3 590 ₸' })
+  expect(pill('', '32 товара')).toEqual({ short: '32 товара', full: '32 товара' })
+  expect(pill('', '')).toEqual({ short: 'Смотреть', full: 'Смотреть' })
 })
 
 describe('перенос фразы', () => {

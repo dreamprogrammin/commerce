@@ -455,12 +455,12 @@ export function toPlace(scene: Scene): PosterPlace {
 
 /** Что написано на баннере в этом виде — из той же карточки, что рисует сайт. */
 export function wordsOf(card: Pick<PosterCard, 'phrase' | 'name' | 'label' | 'price' | 'count' | 'sticker'>, look: 'hero' | 'card' | 'picture', logoRatio: number | null): SceneWords {
-  const short = card.price || 'Смотреть'
+  const short = card.price || card.count || 'Смотреть'
   return {
     lines: card.phrase.split('\n').filter(Boolean),
     label: look === 'card' ? '' : card.label,
     plate: logoRatio ? { ratio: logoRatio } : look === 'card' && card.name ? { name: card.name } : null,
-    pill: look === 'card' ? { short, full: `${card.count ? `${card.count}\u00A0` : ''}${short}` } : null,
+    pill: look === 'card' ? { short, full: card.count && card.price ? `${card.count}\u00A0${short}` : short } : null,
     sticker: card.sticker,
   }
 }

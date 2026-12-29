@@ -85,7 +85,7 @@ export interface PosterCard {
   name: string
   /** Строка под фразой на слайде: «Малышам от 1 190 ₸». */
   label: string
-  /** «от 5 890 ₸»; пусто, если баннер не о товарах. */
+  /** «от 5 890 ₸»; пусто, если баннер не о товарах или цена уже на наклейке. */
   price: string
   /** «32 товара»; пусто у одной игрушки. */
   count: string
@@ -207,7 +207,8 @@ export function drawPosterCard(row: BannerCardRow): PosterCard | null {
     return null
 
   const name = row.label?.trim() || row.target_name || ''
-  const price = row.min_price == null
+  // Дважды одну цену не пишем
+  const price = row.min_price == null || design.sticker === 'price'
     ? ''
     : row.min_price === row.max_price ? formatTenge(row.min_price) : `от\u00A0${formatTenge(row.min_price)}`
 

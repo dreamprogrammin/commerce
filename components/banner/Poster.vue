@@ -99,7 +99,7 @@ function onClick() {
             <span v-if="look === 'hero' && card.label" class="bp__label">{{ card.label }}</span>
           </span>
           <span v-if="look === 'card'" class="bp__pill">
-            <span v-if="card.count" class="bp__count">{{ card.count }}&nbsp;</span>{{ card.price || 'Смотреть' }}
+            <span v-if="card.count && card.price" class="bp__count">{{ card.count }}&nbsp;</span>{{ card.price || card.count || 'Смотреть' }}
           </span>
           <img
             v-if="withToy"
