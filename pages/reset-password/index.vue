@@ -24,8 +24,7 @@ async function handleResetPassword() {
       message.value = error.message
       return
     }
-    // Страницы `/login` на сайте нет; после смены пароля место человека —
-    // в личном кабинете.
+    // После смены пароля место человека — в личном кабинете.
     await navigateTo('/profile')
   }
   catch (error) {

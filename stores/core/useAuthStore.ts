@@ -46,10 +46,14 @@ export const useAuthStore = defineStore('authStore', () => {
     }
   }
 
+  /** Идёт выход: дорога — на главную, замок админки её не перехватывает */
+  const signingOut = ref(false)
+
   /**
    * Выполняет выход из системы
    */
   async function signOut() {
+    signingOut.value = true
     try {
       console.log('[Auth Store] Signing out...')
 
@@ -74,6 +78,9 @@ export const useAuthStore = defineStore('authStore', () => {
       profileStore.clearProfile()
       await router.push('/')
     }
+    finally {
+      signingOut.value = false
+    }
   }
 
   // ✅ Отладка состояния авторизации
@@ -88,6 +95,7 @@ export const useAuthStore = defineStore('authStore', () => {
   return {
     user,
     isLoggedIn,
+    signingOut,
     signInWithOAuth,
     signOut,
   }

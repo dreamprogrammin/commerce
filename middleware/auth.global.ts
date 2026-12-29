@@ -8,9 +8,9 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     return
   }
 
-  // Пути, требующие авторизации
+  // Пути, требующие авторизации. Личного кабинета здесь нет: он сам зовёт войти
+  // (components/profile/ProfileShell.vue), а админка — в admin.global.ts
   const protectedPaths = [
-    '/profile/**',
     '/notifications',
   ]
 
@@ -18,9 +18,9 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
 
   // Если это НЕ защищенный путь - пропускаем
   if (!isProtectedPath) {
-    // Проверка для страниц входа/регистрации
+    // Вошедшему регистрация не нужна (`/login` разбирается сам)
     const user = useSupabaseUser()
-    if (user.value && ['/login', '/register'].includes(to.path)) {
+    if (user.value && to.path === '/register') {
       return navigateTo('/')
     }
     return
