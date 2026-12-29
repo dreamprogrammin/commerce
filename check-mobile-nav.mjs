@@ -339,7 +339,7 @@ for (const [width, height] of [[390, 844], [360, 844], [768, 1024]]) {
 {
   const { ctx, page } = await context({ viewport: { width: 390, height: 844 }, ...PHONE })
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
-  await page.locator('a[href^="/catalog/products/"]').first().click()
+  await page.locator('.pc-card a[href^="/catalog/products/"]').first().click()
   await page.waitForURL('**/catalog/products/**')
   await page.waitForTimeout(2500)
   console.log('\n5) страница товара')

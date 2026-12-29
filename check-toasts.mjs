@@ -216,7 +216,7 @@ for (const width of [390, 360]) {
   await page.waitForTimeout(1200)
   const cartToasts = await page.evaluate(seenToasts)
 
-  await page.locator('a[href^="/catalog/products/"]').first().click()
+  await page.locator('.pc-card a[href^="/catalog/products/"]').first().click()
   await page.waitForURL('**/catalog/products/**')
   await page.waitForTimeout(2500)
   await page.locator('button[aria-label="Поделиться"]').first().click()
@@ -273,7 +273,7 @@ for (const width of [390, 360]) {
 {
   const { ctx, page } = await open({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
-  await page.locator('a[href^="/catalog/products/"]').first().click()
+  await page.locator('.pc-card a[href^="/catalog/products/"]').first().click()
   await page.waitForURL('**/catalog/products/**')
   await page.waitForTimeout(2500)
   await page.locator('button.pdp-cta:not(.pdp-cta--pill)').first().click()

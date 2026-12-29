@@ -39,18 +39,22 @@ export function useAdminSlides() {
     isFormOpen.value = true
   }
 
-  async function handleDelete(slideId: string) {
-    // Находим слайд по ID
-    const slide = asyncData.data.value?.find(s => s.id === slideId)
+  /*
+   * Окно открывает свой признак, а не сам слайд: кнопка «Удалить» закрывает
+   * окно раньше своего @click, и слайд обнулился бы до удаления.
+   */
+  const isDeleteOpen = ref(false)
+  const slideToDelete = ref<SlideRow | null>(null)
 
-    if (!slide) {
-      toast.error('Слайд не найден')
-      return
-    }
+  function askDelete(slide: SlideRow) {
+    slideToDelete.value = slide
+    isDeleteOpen.value = true
+  }
 
-    if (!toast.warning(`Вы уверены, что хотите удалить слайд "${slide.title}"?`)) {
+  async function handleDelete() {
+    const slide = slideToDelete.value
+    if (!slide)
       return
-    }
 
     const toastId = toast.loading('Удаление слайда...')
 
@@ -79,6 +83,7 @@ export function useAdminSlides() {
         throw dbError
 
       toast.success('Слайд успешно удален!', { id: toastId })
+      revalidatePages({ paths: ['/'] })
       await asyncData.refresh()
     }
     catch (e: any) {
@@ -92,6 +97,7 @@ export function useAdminSlides() {
   async function handleFormSaved() {
     isFormOpen.value = false
     selectedSlide.value = null
+    revalidatePages({ paths: ['/'] })
     await asyncData.refresh()
   }
 
@@ -105,6 +111,9 @@ export function useAdminSlides() {
     selectedSlide,
     openFormForNew,
     openFormForEdit,
+    isDeleteOpen,
+    slideToDelete,
+    askDelete,
     handleDelete,
     handleFormSaved,
   }

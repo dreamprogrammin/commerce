@@ -97,7 +97,13 @@ export function useEcommerceTracking() {
     gtag('event', 'add_payment_info', { currency: 'KZT', value: totalValue, payment_type: paymentType, items: gaItems(items) })
   }
 
+  /** Нажал на баннер главной: по нему видно, какие баннеры приводят людей. */
+  const trackSelectPromotion = (id: string, name: string, slot: string) => {
+    gtag('event', 'select_promotion', { promotion_id: id, promotion_name: name, creative_slot: slot })
+  }
+
   return {
+    trackSelectPromotion,
     trackViewCart,
     trackAddShippingInfo,
     trackAddPaymentInfo,
