@@ -106,13 +106,17 @@ async function covered(page) {
         const toy = slide.querySelector('.bp__toy')
         if (!toy)
           continue
-        await toy.decode().catch(() => {})
+        // Лист сцены закрашен весь, по нему не понять, где игрушка: у такого слайда сверяем слова и цену
+        const sheet = toy.classList.contains('bp__sheet')
+        if (!sheet)
+          await toy.decode().catch(() => {})
         const image = toy.getBoundingClientRect()
         const canvas = document.createElement('canvas')
-        canvas.width = Math.ceil(image.width)
-        canvas.height = Math.ceil(image.height)
+        canvas.width = Math.ceil(image.width) || 1
+        canvas.height = Math.ceil(image.height) || 1
         const paint = canvas.getContext('2d', { willReadFrequently: true })
-        paint.drawImage(toy, 0, 0, canvas.width, canvas.height)
+        if (!sheet)
+          paint.drawImage(toy, 0, 0, canvas.width, canvas.height)
         const stage = slide.querySelector(hero ? '.bp' : '.bp__stage').getBoundingClientRect()
         for (const el of bs.querySelectorAll('.bs__dot, .bs__arrow')) {
           const r = el.getBoundingClientRect()
@@ -132,7 +136,7 @@ async function covered(page) {
           const y = Math.max(seen.top, image.top, stage.top)
           const w = Math.min(seen.right, image.right, stage.right) - x
           const h = Math.min(seen.bottom, image.bottom, stage.bottom) - y
-          if (w >= 1 && h >= 1 && paint.getImageData(x - image.left, y - image.top, w, h).data.some((v, i) => i % 4 === 3 && v > 60))
+          if (!sheet && w >= 1 && h >= 1 && paint.getImageData(x - image.left, y - image.top, w, h).data.some((v, i) => i % 4 === 3 && v > 60))
             bad.push(`${el.className} на игрушке`)
         }
       }
@@ -155,7 +159,8 @@ try {
         sliders: [...document.querySelectorAll('.bs')].map(b => b.querySelectorAll('.bs__slide').length),
         posters: document.querySelectorAll('.bp').length,
         links: [...document.querySelectorAll('a.bp')].filter(a => a.getAttribute('href')).length,
-        toys: document.querySelectorAll('.bp__toy').length,
+        // У слайда со сценой картинок две: для компьютера и для телефона
+        toys: [...document.querySelectorAll('.bp')].filter(b => b.querySelector('.bp__toy')).length,
         first: document.querySelector('.bp__toy')?.getAttribute('fetchpriority'),
         ages: links('.aq', '/podbor?age='),
         tiles: links('.hc', '/catalog/'),
