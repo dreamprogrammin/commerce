@@ -67,14 +67,12 @@ const accents = computed(() => {
       </p>
     </template>
 
-    <template v-if="accents.length">
+    <div v-if="accents.length" class="sb-colors sb-second" role="group" aria-label="Второй цвет">
       <h4>Второй цвет</h4>
-      <div class="sb-colors" role="group" aria-label="Второй цвет">
-        <button type="button" class="sb-pick" :aria-pressed="!look.accent" @click="look.accent = null">
-          Сам
-        </button>
-        <button v-for="(hex, i) in accents" :key="hex" type="button" class="sb-color" :class="{ 'sb-on': hex === composed?.stage?.accent }" :style="{ background: hex }" :aria-label="`Второй цвет ${i + 1}`" :aria-pressed="hex === look.accent" @click="look.accent = hex" />
-      </div>
-    </template>
+      <button type="button" class="sb-pick" :aria-pressed="!look.accent" @click="look.accent = null">
+        Сам
+      </button>
+      <button v-for="(hex, i) in accents" :key="hex" type="button" class="sb-color" :class="{ 'sb-on': hex === composed?.stage?.accent }" :style="{ background: hex }" :aria-label="`Второй цвет ${i + 1}`" :aria-pressed="hex === look.accent" @click="look.accent = hex" />
+    </div>
   </div>
 </template>

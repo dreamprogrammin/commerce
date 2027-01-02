@@ -124,10 +124,13 @@ function groupToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], room: Roo
   const row = set.stand === 'row'
   const deep = set.deep?.[shot] ?? 0
   const wide = room.x1 - room.x0
-  let best: { score: number, toys: StagedToy[] } | null = null
-  for (const order of orders(maps.length)) {
+  const laps = (row ? LAPS.row : LAPS.group).flatMap(lap => (deep && maps.length > 1 ? [0, 0.5, 1] : [0]).map(l => [lap, l * deep] as const))
+  // Кто кого загораживает, считать долго, а оценку это только снижает. Поэтому начинаем
+  // с лучших по размеру и бросаем, когда остальным найденную уже не обогнать: иначе
+  // четыре игрушки — секунда на каждую букву фразы
+  const tries = orders(maps.length).flatMap((order) => {
     const middle = order.indexOf(0) - (order.length - 1) / 2
-    for (const [lap, lift] of (row ? LAPS.row : LAPS.group).flatMap(lap => (deep && maps.length > 1 ? [0, 0.5, 1] : [0]).map(l => [lap, l * deep] as const))) {
+    return laps.map(([lap, lift]) => {
       const base = maps.map((map, n) => {
         const depth = row || n === 0 || n === 3 ? 1 : 0.94
         const h = Math.sqrt(SHARE[row ? 'row' : 'group'][n]! / map.ratio) * depth
@@ -136,24 +139,36 @@ function groupToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], room: Roo
       const steps = order.slice(1).map((n, i) => lap * Math.min(base[n]!.w, base[order[i]!]!.w))
       const total = base.reduce((sum, t) => sum + t.w, 0) - steps.reduce((a, b) => a + b, 0)
       const k = Math.min(wide / total, ...base.map(t => (t.y - room.top) / t.h))
-      // Все помещаются с запасом — кучка стоит посередине
-      let x = room.x0 + (wide - total * k) / 2
-      const toys: StagedToy[] = order.map((n, i) => {
-        const { w, h, y } = base[n]!
-        const left = x
-        x += (w - (steps[i] ?? 0)) * k
-        // В ряду ближе те, что к середине, в кучке — главная и самая маленькая
-        const near = row ? 9 - Math.abs(i - (order.length - 1) / 2) - n * 0.01 : n === 0 ? 8 : n === 3 ? 9 : 5 - n
-        return { n, x: left + w * k / 2, y, w: w * k, h: h * k, tilt: 0, near, up: 0 }
-      })
-      const shown = toys.map(t => seen(t, toys, maps))
-      if (shown.some((part, i) => part < (toys[i]!.n === 0 ? 0.9 : 0.62)))
-        continue
-      // Крупнее — лучше, загораживать соседа — хуже; главной место в середине
-      const score = Math.log(k) + 0.5 * shown.reduce((sum, part) => sum + Math.log(part), 0) - 0.05 * Math.abs(middle)
-      if (!best || score > best.score)
-        best = { score, toys }
-    }
+      return { order, middle, base, steps, total, k, most: Math.log(k) - 0.05 * Math.abs(middle) }
+    })
+  }).map((t, turn) => ({ ...t, turn })).sort((a, b) => b.most - a.most)
+
+  let best: { score: number, turn: number, toys: StagedToy[] } | null = null
+  for (const { order, middle, base, steps, total, k, most, turn } of tries) {
+    if (best && most < best.score)
+      break
+    // Все помещаются с запасом — кучка стоит посередине
+    let x = room.x0 + (wide - total * k) / 2
+    const toys: StagedToy[] = order.map((n, i) => {
+      const { w, h, y } = base[n]!
+      const left = x
+      x += (w - (steps[i] ?? 0)) * k
+      // В ряду ближе те, что к середине, в кучке — главная и самая маленькая
+      const near = row ? 9 - Math.abs(i - (order.length - 1) / 2) - n * 0.01 : n === 0 ? 8 : n === 3 ? 9 : 5 - n
+      return { n, x: left + w * k / 2, y, w: w * k, h: h * k, tilt: 0, near, up: 0 }
+    })
+    const shown: number[] = []
+    const fits = toys.every((t) => {
+      const part = seen(t, toys, maps)
+      shown.push(part)
+      return part >= (t.n === 0 ? 0.9 : 0.62)
+    })
+    if (!fits)
+      continue
+    // Крупнее — лучше, загораживать соседа — хуже; главной место в середине
+    const score = Math.log(k) + 0.5 * shown.reduce((sum, part) => sum + Math.log(part), 0) - 0.05 * Math.abs(middle)
+    if (!best || score > best.score || (score === best.score && turn < best.turn))
+      best = { score, turn, toys }
   }
   return best?.toys ?? []
 }

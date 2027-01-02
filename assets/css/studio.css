@@ -1218,6 +1218,28 @@ textarea.sb-field {
   right: 20px;
   top: 64px;
   width: 312px;
+  /* ниже листок с просьбой, и он шире просвета под панелью: до него и не дальше */
+  max-height: 445px;
+  display: flex;
+  flex-direction: column;
+}
+/* не помещается — сперва сжимаются списки игрушек и фото, потом прокручивается всё */
+.sb-room:not(.sb-phone) .sb-panel > .sb-group:has(> .sb-tiles) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.sb-room:not(.sb-phone) .sb-panel > .sb-group > * {
+  flex-shrink: 0;
+}
+.sb-room:not(.sb-phone) .sb-panel > .sb-group > .sb-tiles:not(:has(.sb-cutout)) {
+  flex-shrink: 1;
+  min-height: 41px;
+}
+/* рядов больше одного: край второго виден, понятно, что список листается */
+.sb-room:not(.sb-phone) .sb-panel > .sb-group > .sb-tiles:has(> .sb-tile:nth-child(7)) {
+  min-height: 57px;
 }
 .sb-room:not(.sb-phone) .sb-others {
   left: 20px;
@@ -1586,6 +1608,21 @@ textarea.sb-field {
 }
 .sb-color.sb-on {
   box-shadow: 0 0 0 2.5px var(--sb-ink);
+}
+/* второй цвет — в одной строке с заголовком */
+.sb-second {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 12px;
+}
+.sb-second > h4 {
+  flex: 1;
+  margin: 0;
+  white-space: nowrap;
+}
+.sb-second > .sb-pick {
+  padding: 0 10px;
 }
 .sb-stickers {
   display: grid;

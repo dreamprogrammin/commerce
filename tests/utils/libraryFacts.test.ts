@@ -10,6 +10,7 @@ import { LIBRARY_QUIET, libraryDeeds, libraryLive, libraryLog, libraryPage, libr
 import { LIBRARY_DESK, LIBRARY_PHONE, libraryPath } from '../../utils/libraryScene'
 import { LibraryStage } from '../../utils/libraryStage'
 import { libraryView } from '../../utils/libraryView'
+import { emptyShelf } from '../../utils/studio/phrases'
 
 /**
  * «Библиотека Ухтышки» на «Прокачать ИИ» (23.12.2026): ответ страницы и обход —
@@ -247,7 +248,7 @@ describe('что на сцене', () => {
     expect(page(source(), { job: 'pour' }).counts).toEqual({ phrases: 3640, shopping: 190, demand: 151, words: 1, rules: 4, stops: 102, gold: 6, examples: 2, approved: 11, banners: 0 })
   })
   it('«Фразы для баннеров» — всё, чему Дизайнер учится; «Больше не предлагать» не в счёт', () => {
-    expect(page(source({ banners: { found: [TRICK], taken: [TRICK, TRICK], liked: ['Накорми меня!'], rejected: ['Мир игр ждёт'] } })).counts.banners).toBe(4)
+    expect(page(source({ banners: { ...emptyShelf(), found: [TRICK], taken: [TRICK, TRICK], liked: ['Накорми меня!'], rejected: ['Мир игр ждёт'] } })).counts.banners).toBe(4)
   })
   it('сколько запросов, облако не говорит — строка без числа', () => {
     expect(page(source(), { job: 'clean', words: { cleaner: { now: 'Разбираю новые запросы', next: '' } } }).line).toBe('Чистильщик разбирает новые запросы')
@@ -312,7 +313,7 @@ describe('libraryLive — кто работает на самом деле', () 
     expect(libraryLive(source({ buy: buying({ serp: 'skip', demand: 'run' }) })).busy).toMatchObject({ words: false, paid: false, describe: false })
   })
   it('неразобранные фразы в «Студии» зовут Дизайнера', () => {
-    const shelf = { found: [], taken: [TRICK], liked: ['Накорми меня!'], rejected: [] }
+    const shelf = { ...emptyShelf(), taken: [TRICK], liked: ['Накорми меня!'] }
     expect(libraryLive(source()).busy.banners).toBe(false)
     expect(libraryLive(source({ banners: shelf })).busy.banners).toBe(false)
     expect(libraryLive(source({ banners: { ...shelf, found: [TRICK] } })).busy.banners).toBe(true)
