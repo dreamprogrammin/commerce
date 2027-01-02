@@ -1,3 +1,7 @@
+import type { SceneLesson } from './lessons'
+import { FIRST_LESSONS, toLesson } from './lessons'
+import { setOf } from './sets'
+
 /**
  * Фразы баннеров: полка робота «Дизайнер» и проверка того, что он придумал.
  * Полка — строка `banner_phrases` в `ai_settings`, её видит только сервер.
@@ -21,12 +25,19 @@ export interface PhraseShelf {
   liked: string[]
   /** Не понравились — больше не предлагать. */
   rejected: string[]
+  /** Приёмы постановки. */
+  scenes: SceneLesson[]
+  /** Сцены в деле: сколько раз владелец взял такой баннер и сколько раз отказался. */
+  sets: Record<string, [taken: number, refused: number]>
 }
+
+/** Как в счёте сцен зовётся баннер без сцены. */
+export const PLAIN = 'plain'
 
 /** Больше не помним: старое уходит, новое — в начале. */
 const SHELF_SIZE = 80
 
-export const emptyShelf = (): PhraseShelf => ({ found: [], taken: [], liked: [], rejected: [] })
+export const emptyShelf = (): PhraseShelf => ({ found: [], taken: [], liked: [], rejected: [], scenes: [...FIRST_LESSONS], sets: {} })
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : ''
 
@@ -45,6 +56,12 @@ export function parseShelf(raw: unknown): PhraseShelf {
     taken: list(r.taken).map(toFoundPhrase).filter(p => p !== null),
     liked: list(r.liked).map(v => text(v, 80)).filter(Boolean),
     rejected: list(r.rejected).map(v => text(v, 80)).filter(Boolean),
+    // Полка старше сцен: уроков на ней ещё нет — кладём первые
+    scenes: Array.isArray(r.scenes) ? list(r.scenes).map(toLesson).filter(l => l !== null) : [...FIRST_LESSONS],
+    sets: Object.fromEntries(Object.entries((r.sets ?? {}) as Record<string, unknown>).flatMap(([id, pair]) => {
+      const [taken, refused] = (Array.isArray(pair) ? pair : []).map(n => typeof n === 'number' && n > 0 ? Math.round(n) : 0)
+      return setOf(id) || id === PLAIN ? [[id, [taken ?? 0, refused ?? 0]]] : []
+    })),
   }
 }
 
@@ -64,14 +81,20 @@ export function samePhrase(a: string, b: string): boolean {
 export const SHELF_MOVES = ['take', 'like', 'reject', 'forget'] as const
 export type ShelfMove = typeof SHELF_MOVES[number]
 
-/** Новая полка после решения владельца. */
-export function moveOnShelf(shelf: PhraseShelf, move: ShelfMove, phrase: string): PhraseShelf {
+/** Новая полка после решения владельца. `phrase` — фраза или приём постановки, `set` — на какой сцене был баннер. */
+export function moveOnShelf(shelf: PhraseShelf, move: ShelfMove, phrase: string, set = ''): PhraseShelf {
   const without = <T extends string | FoundPhrase>(list: T[]) => list.filter(p => (typeof p === 'string' ? p : p.phrase) !== phrase)
   const next: PhraseShelf = {
     found: without(shelf.found),
     taken: without(shelf.taken),
     liked: without(shelf.liked),
     rejected: without(shelf.rejected),
+    scenes: move === 'forget' ? shelf.scenes.filter(l => l.idea !== phrase) : shelf.scenes,
+    sets: { ...shelf.sets },
+  }
+  if (set && (move === 'like' || move === 'reject')) {
+    const [taken, refused] = shelf.sets[set] ?? [0, 0]
+    next.sets[set] = move === 'like' ? [taken + 1, refused] : [taken, refused + 1]
   }
   if (move === 'take')
     next.taken = [...shelf.found.filter(p => p.phrase === phrase), ...next.taken]

@@ -99,6 +99,7 @@ const UNITS: Record<LibraryShelfId, readonly [string, string, string]> = {
   gold: ['текст', 'текста', 'текстов'],
   examples: ['текст', 'текста', 'текстов'],
   approved: ['текст', 'текста', 'текстов'],
+  banners: ['фраза', 'фразы', 'фраз'],
 }
 /** «1 661 из 4 795»: фраз на бою — тысячи */
 export const libraryOf = (n: number, all: number) => `${n.toLocaleString('ru-RU')} из ${all.toLocaleString('ru-RU')}`
@@ -116,8 +117,8 @@ export function libraryCount(id: LibraryShelfId, n: number): string {
 const shortDay = (when: string) => when.replace(/^(\d+ \p{Ll}{3})\p{Ll}+/u, '$1')
 
 /** Имена роботов в рисунке из Claude Design */
-export const LIBRARY_ROLE: Record<LibraryRobotId, string> = { main: 'chief', cleaner: 'cleaner', counter: 'demand', checker: 'checker', writer: 'author', assessor: 'valuer', describer: 'writer' }
-const CAST = ['main', 'cleaner', 'counter', 'checker', 'writer', 'assessor', 'describer'] as const satisfies readonly LibraryRobotId[]
+export const LIBRARY_ROLE: Record<LibraryRobotId, string> = { main: 'chief', cleaner: 'cleaner', counter: 'demand', checker: 'checker', writer: 'author', assessor: 'valuer', describer: 'writer', designer: 'designer' }
+const CAST = ['main', 'cleaner', 'counter', 'checker', 'writer', 'assessor', 'describer', 'designer'] as const satisfies readonly LibraryRobotId[]
 
 /** up — во сколько раз увеличить мелкий текст, если сцена меньше 1062 px: он не должен стать мельче 12 px */
 export function libraryView(L: LibraryLayout, stage: LibraryStage, facts: LibraryFacts, focus: LibraryFocus, up = 1) {
@@ -139,6 +140,7 @@ export function libraryView(L: LibraryLayout, stage: LibraryStage, facts: Librar
     add(key, name, x, y, w * L.k, h * L.k, z, options, [w, h], more)
   const show = (on: boolean): Style => ({ opacity: on ? 1 : 0 })
 
+  add('studio', 'cellar', ...L.studio.room, 0)
   add('house', 'house', 0, 0, L.w, L.h, 0, { house: L.house })
   add('window', 'window', ...L.window, 2, { time }, [L.window[2] / L.k, L.window[3] / L.k])
   small('clock', 'clock', ...L.clock, 42, 42, 2, { hour: facts.hour, minute: facts.minute })
@@ -181,6 +183,9 @@ export function libraryView(L: LibraryLayout, stage: LibraryStage, facts: Librar
     small('doorway', 'doorway', ...L.door, 72, 116, 10)
     small('door-leaf', 'doorLeaf', ...L.door, 72, 116, 12, {}, { css: `lb-leaf${fx.door ? ' lb-open' : ''}` })
   }
+  // Мастерская внизу: своя дверь, оттуда приходит Дизайнер
+  small('studio-way', 'doorway', ...L.studio.door, 72, 116, 10)
+  small('studio-leaf', 'doorLeaf', ...L.studio.door, 72, 116, 12, { tone: ['#A9D3F5', '#7FB6E6', '#C9E3F9'] }, { css: `lb-leaf${fx.studio ? ' lb-open' : ''}` })
   small('lever-arm', 'leverArm', ...L.lever, 30, 38, 23, {}, { css: `lb-lever${fx.lever ? ' lb-open' : ''}` })
   small('lever-box', 'leverBox', ...L.lever, 30, 38, 23)
   const seats = Object.entries(L.chairs) as [LibraryRobotId, { x: number, y: number, w: number, h: number, tone: readonly [string, string, string] }][]
@@ -227,6 +232,7 @@ export function libraryView(L: LibraryLayout, stage: LibraryStage, facts: Librar
   const drop = (id: LibraryRobotId) => [bots[id].x + (bots[id].cart?.dx ?? L.cart.stand) + 20 * L.k, floorY(bots[id]) - 56 * L.k] as const
   burst('to-stops', 'stops', 'crumple', 14, 14, { n: 5 }, drop('cleaner'), [[stops.w / L.k * 0.02 - 30, -26], [-6, -34], [22, -30], [44, -20], [8, -14]])
   burst('to-words', 'words', 'card', 16, 13, { tone: ['#A584D2', '#8362B3', '#E4D8F5'] }, drop('assessor'), [[26, -56], [60, -42], [96, -54]], 'lb-fly', 1.3)
+  burst('to-banners', 'banners', 'card', 16, 13, { tone: ['#63B3F5', '#2F7FD0', '#C6E2FB'] }, drop('designer'), [[40, -40], [72, -52], [108, -46], [146, -38]], 'lb-fly', 1.3)
   const e = L.shelves.examples
   const slot = [e.x + (11 + 2 * 22.4) * (e.w / e.art[0]), e.y + 23 * (e.h / e.art[1])] as const
   const [cx, cy] = drop('checker')
@@ -322,6 +328,9 @@ export function libraryView(L: LibraryLayout, stage: LibraryStage, facts: Librar
         { left: px(right), top: px(L.house.floors[0]![0]), width: px(L.house.shaft[1] - right), height: px(L.house.floors[last]![1] - L.house.floors[0]![0]), background: [pool((L.house.shaft[0] + L.house.shaft[1]) / 2 - right, stage.cabin.y - L.house.floors[0]![0] - L.lift.cabin.h * 0.5, L.lift.cabin.w * 0.6, L.lift.cabin.h * 0.62), shade].join(', ') } as Style,
       ]
     : []
+
+  if (dim)
+    dusk.push({ left: px(L.studio.room[0]), top: px(L.studio.room[1] + 5), width: px(L.studio.room[2]), height: px(L.studio.room[3] - 11), background: shade })
 
   // ---------- на что навели ----------
 

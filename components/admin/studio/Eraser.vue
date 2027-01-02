@@ -11,7 +11,7 @@ type Point = [x: number, y: number]
 type Stroke = { tool: 'brush', size: number, points: Point[] } | { tool: 'frame', from: Point, to: Point }
 
 const tool = ref<Stroke['tool']>('brush')
-const size = ref([40])
+const size = ref(40)
 const strokes = ref<Stroke[]>([])
 const sheet = useTemplateRef<HTMLCanvasElement>('sheet')
 
@@ -66,7 +66,7 @@ function onDown(event: PointerEvent) {
   const point = at(event)
   // Точка дважды: иначе одно касание ничего не сотрёт
   strokes.value.push(tool.value === 'brush'
-    ? { tool: 'brush', size: size.value[0]! * props.canvas.width / 500, points: [point, point] }
+    ? { tool: 'brush', size: size.value * props.canvas.width / 500, points: [point, point] }
     : { tool: 'frame', from: point, to: point })
   draw(true)
 }
@@ -98,20 +98,17 @@ function undo() {
 
 <template>
   <Dialog :open="true" @update:open="(open) => { if (!open) emit('close') }">
-    <DialogContent class="max-h-[94vh] overflow-y-auto sm:max-w-3xl">
-      <DialogHeader>
-        <DialogTitle>Подчистить вырезку</DialogTitle>
-        <DialogDescription>
-          {{ tool === 'brush' ? 'Проведите по лишнему — оно сотрётся.' : 'Обведите игрушку рамкой — всё снаружи исчезнет.' }}
-        </DialogDescription>
-      </DialogHeader>
+    <DialogContent class="sb sb-window">
+      <DialogTitle>Подчистить вырезку</DialogTitle>
+      <DialogDescription>
+        {{ tool === 'brush' ? 'Проведите по лишнему — оно сотрётся.' : 'Обведите игрушку рамкой — всё снаружи исчезнет.' }}
+      </DialogDescription>
 
-      <div class="flex justify-center rounded-lg p-3" :style="{ background: bg }">
+      <div class="sb-wipe" :style="{ background: bg }">
         <canvas
           ref="sheet"
           :width="canvas.width"
           :height="canvas.height"
-          class="max-h-[56vh] max-w-full cursor-crosshair touch-none"
           data-testid="studio-eraser"
           @pointerdown="onDown"
           @pointermove="onMove"
@@ -120,35 +117,28 @@ function undo() {
         />
       </div>
 
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div class="flex gap-2">
-          <Button size="sm" :variant="tool === 'brush' ? 'default' : 'outline'" :aria-pressed="tool === 'brush'" @click="tool = 'brush'">
-            <Icon name="lucide:eraser" class="size-4" />
-            Ластик
-          </Button>
-          <Button size="sm" :variant="tool === 'frame' ? 'default' : 'outline'" :aria-pressed="tool === 'frame'" @click="tool = 'frame'">
-            <Icon name="lucide:crop" class="size-4" />
-            Рамка
-          </Button>
-        </div>
-        <div v-if="tool === 'brush'" class="flex min-w-44 flex-1 items-center gap-3 text-sm">
-          Толщина
-          <Slider v-model="size" :min="8" :max="120" :step="4" aria-label="Толщина ластика" />
-        </div>
-        <Button variant="outline" size="sm" :disabled="!strokes.length" @click="undo">
+      <div class="sb-tools">
+        <button type="button" class="sb-pick" :aria-pressed="tool === 'brush'" @click="tool = 'brush'">
+          Ластик
+        </button>
+        <button type="button" class="sb-pick" :aria-pressed="tool === 'frame'" @click="tool = 'frame'">
+          Рамка
+        </button>
+        <label class="sb-slider" :class="{ 'sb-idle': tool !== 'brush' }">Толщина<input v-model.number="size" type="range" min="8" max="120" step="4" aria-label="Толщина ластика"></label>
+        <button type="button" class="sb-btn" :disabled="!strokes.length" @click="undo">
           <Icon name="lucide:undo-2" class="size-4" />
           Отменить
-        </Button>
+        </button>
       </div>
 
-      <DialogFooter>
-        <Button variant="outline" @click="emit('close')">
+      <div class="sb-finish">
+        <button type="button" class="sb-btn" @click="emit('close')">
           Закрыть
-        </Button>
-        <Button :disabled="!strokes.length" @click="emit('done', sheet!)">
+        </button>
+        <button type="button" class="sb-btn sb-main" :disabled="!strokes.length" @click="emit('done', sheet!)">
           Готово
-        </Button>
-      </DialogFooter>
+        </button>
+      </div>
     </DialogContent>
   </Dialog>
 </template>

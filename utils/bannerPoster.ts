@@ -74,6 +74,25 @@ export interface PosterDesign {
   stickerText?: string
   /** s — телефон, m — планшет (у карточки — компьютер), l — слайд на компьютере */
   places: { s: PosterPlace, m: PosterPlace, l?: PosterPlace }
+  stage?: PosterStage
+}
+
+/**
+ * Баннер со сценой: вместо одной игрушки — готовый лист, на нём фон и игрушки с
+ * тенями. Слова, цена и наклейка по-прежнему живые. Лист стоит на тех же местах,
+ * что и игрушка: `w`, `x`, `b` в `places` — его ширина, середина и низ.
+ */
+export interface PosterStage {
+  /** Какая сцена и какого цвета: их знает только студия. */
+  set: string
+  wall: string
+  /** Остальные игрушки на листе: кончится любая — баннер прячется. */
+  toys: string[]
+  /** Размер листа в точках: l — компьютер, планшет и карточка, s — телефонный слайд. */
+  l: [number, number]
+  s?: [number, number]
+  /** Студия: лист только что нарисован, на хранилище его ещё нет. */
+  draft?: { l: string, s?: string }
 }
 
 /** Всё, что нужно для отрисовки. Едет в payload главной — лишнего не класть. */
@@ -118,6 +137,16 @@ function parsePlace(raw: unknown): PosterPlace | null {
   return p && PLACE_KEYS.every(k => numeric(p[k])) ? p as unknown as PosterPlace : null
 }
 
+const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(n => numeric(n) && n > 0)
+
+/** Лист со сценой из базы; `null` — без него баннер был бы пустым цветом. */
+function parseStage(raw: unknown): PosterStage | null {
+  const g = raw as Partial<PosterStage> | null
+  if (!g || typeof g.set !== 'string' || typeof g.wall !== 'string' || !pair(g.l) || (g.s !== undefined && !pair(g.s)))
+    return null
+  return { ...g, set: g.set, wall: g.wall, l: g.l, toys: Array.isArray(g.toys) ? g.toys.filter(id => typeof id === 'string') : [] }
+}
+
 /** Оформление из базы; `null` — недоделано, такой баннер на сайт не идёт. */
 export function parsePosterDesign(raw: unknown): PosterDesign | null {
   const d = raw as (Partial<PosterDesign> & { places?: Record<string, unknown> }) | null | undefined
@@ -126,9 +155,20 @@ export function parsePosterDesign(raw: unknown): PosterDesign | null {
   const l = parsePlace(d?.places?.l)
   if (!d || typeof d.bg !== 'string' || !HEX.test(d.bg) || !s || !m)
     return null
-  if (!Array.isArray(d.size) || d.size.length !== 2 || !d.size.every(n => numeric(n) && n > 0))
+  const stage = d.stage === undefined ? undefined : parseStage(d.stage)
+  if (!pair(d.size) || stage === null)
     return null
-  return { ...d, bg: d.bg, size: d.size, places: l ? { s, m, l } : { s, m } }
+  return { ...d, bg: d.bg, size: d.size, places: l ? { s, m, l } : { s, m }, stage }
+}
+
+/** Ширина файлов листа: `uhti-roboty-l-1100.webp`… Самый крупный — для чётких экранов. */
+export const STAGE_STEPS = { l: [1100, 1760, 2400], s: [600, 900, 1120] } as const
+
+export const stageFile = (base: string, shot: 'l' | 's', width: number) => `${base}-${shot}-${width}.webp`
+
+/** Все файлы листов баннера. */
+export function stageFiles(base: string, stage: PosterStage): string[] {
+  return (['l', 's'] as const).flatMap(shot => stage[shot] ? STAGE_STEPS[shot].map(width => stageFile(base, shot, width)) : [])
 }
 
 /**

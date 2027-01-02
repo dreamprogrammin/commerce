@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { teamSteps, teamView } from '../../utils/aiAgentTeam'
 import { buySteps } from '../../utils/buyTeam'
 import { LIBRARY_QUIET, libraryDeeds, libraryLive, libraryLog, libraryPage, libraryRoad, libraryUpdated, libraryWhen, libraryWords } from '../../utils/libraryFacts'
-import { LIBRARY_DESK, LIBRARY_PHONE } from '../../utils/libraryScene'
+import { LIBRARY_DESK, LIBRARY_PHONE, libraryPath } from '../../utils/libraryScene'
 import { LibraryStage } from '../../utils/libraryStage'
 import { libraryView } from '../../utils/libraryView'
 
@@ -19,6 +19,8 @@ import { libraryView } from '../../utils/libraryView'
 type Ok = Extract<AkPanel, { state: 'ok' }>
 const NOW = new Date('2026-12-23T05:05:00Z') // 10:05 по Алматы
 const at = (t: string, day = '2026-12-23') => new Date(`${day}T${t}:00+05:00`).toISOString()
+/** Приём с чужого баннера */
+const TRICK = { phrase: 'Тут был пирожок', who: 'кофейня', trick: 'вещь признаётся сама', why: '' }
 /** Пробелы в числах — неразрывные */
 const flat = (s: string | null | undefined) => (s ?? '').replace(/[\u00A0\u202F]/g, ' ')
 
@@ -242,7 +244,10 @@ describe('что на сцене', () => {
     expect(p.now?.next).toBe('Потом — спать до следующего налива')
   })
   it('числа на табличках — сразу из базы', () => {
-    expect(page(source(), { job: 'pour' }).counts).toEqual({ phrases: 3640, shopping: 190, demand: 151, words: 1, rules: 4, stops: 102, gold: 6, examples: 2, approved: 11 })
+    expect(page(source(), { job: 'pour' }).counts).toEqual({ phrases: 3640, shopping: 190, demand: 151, words: 1, rules: 4, stops: 102, gold: 6, examples: 2, approved: 11, banners: 0 })
+  })
+  it('«Фразы для баннеров» — всё, чему Дизайнер учится; «Больше не предлагать» не в счёт', () => {
+    expect(page(source({ banners: { found: [TRICK], taken: [TRICK, TRICK], liked: ['Накорми меня!'], rejected: ['Мир игр ждёт'] } })).counts.banners).toBe(4)
   })
   it('сколько запросов, облако не говорит — строка без числа', () => {
     expect(page(source(), { job: 'clean', words: { cleaner: { now: 'Разбираю новые запросы', next: '' } } }).line).toBe('Чистильщик разбирает новые запросы')
@@ -305,6 +310,13 @@ describe('libraryLive — кто работает на самом деле', () 
     expect(libraryLive(source({ buy: buying({ serp: 'done' }) })).busy).toMatchObject({ words: true, paid: false, describe: true })
     expect(libraryLive(source({ buy: buying({ demand: 'done', serp: 'run' }) })).busy).toMatchObject({ words: false, paid: true, describe: false })
     expect(libraryLive(source({ buy: buying({ serp: 'skip', demand: 'run' }) })).busy).toMatchObject({ words: false, paid: false, describe: false })
+  })
+  it('неразобранные фразы в «Студии» зовут Дизайнера', () => {
+    const shelf = { found: [], taken: [TRICK], liked: ['Накорми меня!'], rejected: [] }
+    expect(libraryLive(source()).busy.banners).toBe(false)
+    expect(libraryLive(source({ banners: shelf })).busy.banners).toBe(false)
+    expect(libraryLive(source({ banners: { ...shelf, found: [TRICK] } })).busy.banners).toBe(true)
+    expect(page(source({ banners: shelf }), { job: 'banners' })).toMatchObject({ mode: 'guests', line: 'Дизайнер несёт новые фразы из «Студии баннеров»', words: { designer: { now: 'Несу новые фразы на полку' } } })
   })
   it('по чему видно, что вышло', () => {
     expect(libraryLive(source()).marks).toEqual({ gsc: at('05:12'), merchant: at('05:12'), stops: 102, examples: 2, tray: 3 })
@@ -379,6 +391,16 @@ describe('книги, папки и «было — стало»', () => {
   it('время — Алматы', () => {
     expect(page(source())).toMatchObject({ hour: 10, minute: 5 })
     expect(libraryPage(source(), LIBRARY_QUIET, new Date('2026-12-22T19:07:00Z'))).toMatchObject({ hour: 0, minute: 7 })
+  })
+})
+
+describe('десятая полка', () => {
+  it('этажом ниже зала: Дизайнер идёт к ней без лифта', () => {
+    for (const layout of [LIBRARY_DESK, LIBRARY_PHONE]) {
+      expect(new LibraryStage(layout, () => {}).bots.designer).toMatchObject({ floor: 0, y: layout.floor[0]!.y, shown: false })
+      expect(libraryPath(layout, 'designer', 'banners').d.match(/H/g)).toHaveLength(1)
+      expect(libraryPath(layout, 'assessor', 'words').d.match(/H/g)).toHaveLength(2)
+    }
   })
 })
 

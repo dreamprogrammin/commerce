@@ -11,6 +11,8 @@
  *  3) робот: негодные фразы вычёркивает программа, редактор не видит доводов
  *     автора, грязную вырезку меняет запасное фото, наклейка уходит с лица;
  *     просьба владельца, его правила, прежняя фраза и отказы доходят до модели;
+ *     сцена: робот ставит на «Дугу» две игрушки, на сайт уходит лист с ними,
+ *     кончилась любая — баннер прячется, удалили — файлов не осталось;
  *  4) полка: обход магазинов (с паузой посреди ответа), закрытая от роботов
  *     страница, Kaspi, снимок чужого баннера; приём с полки доходит до робота;
  *  5) раздел и бренд: список ищется, даже если печатать начали до загрузки;
@@ -41,6 +43,7 @@ const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vI
 const H = { 'apikey': SERVICE, 'Authorization': `Bearer ${SERVICE}`, 'Content-Type': 'application/json' }
 const PASSWORD = 'ProbaPassword123!'
 const AI_KEY = `sk-ant-probe-${Date.now()}`
+const LESSON = 'Проба стража: игрушка стоит на стопке книг, слева пусто'
 const RULE = `Проба стража: пиши «малыш», а не «карапуз» ${Date.now()}`
 
 if (!/localhost|127\.0\.0\.1/.test(BASE))
@@ -79,11 +82,14 @@ const money = n => Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ')
 // ---------- заглушка Claude ----------
 
 /** Что отвечать: меняет страж по ходу. */
-const answer = { proof: '', looks: [], closed: false, pause: false }
+const answer = { proof: '', looks: [], closed: false, pause: false, scene: false }
 const asked = []
 const page1 = { type: 'web_fetch_tool_result', tool_use_id: 'srvtoolu_1', caller: { type: 'direct' }, content: { type: 'web_fetch_result', url: 'https://marwin.kz/', retrieved_at: null, content: { type: 'document', title: 'Марвин', citations: null, source: { type: 'text', media_type: 'text/plain', data: 'Маме не говорите. Скидки до 30%' } } } }
 const closed1 = { ...page1, content: { type: 'web_fetch_tool_result_error', error_code: 'url_not_allowed' } }
 const use1 = { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_fetch', caller: { type: 'direct' }, input: { url: 'https://marwin.kz/' } }
+
+/** Номер первого фото каждой игрушки — из подписи к листу. */
+const firstPhotos = text => [...text.matchAll(/^Фото (\d+)/gm)].map(m => Number(m[1]))
 
 function reply(kind, body) {
   const json = data => [{ type: 'text', text: JSON.stringify(data) }]
@@ -101,13 +107,17 @@ function reply(kind, body) {
     ] })
   }
   if (kind === 'picks') {
-    const pick = (n, more) => ({ n, photo: 1, spare: 1, show: 'auto', tilt: 0, color: 'auto', sticker: 'discount', label: 'Пробная игрушка', why: `Довод ${n}`, ...more })
-    return json({ picks: [pick(1, { spare: 2 }), pick(2, { color: 'фиолетовый' }), pick(3, { tilt: 6 })] })
+    const pick = (n, more) => ({ n, set: 'plain', toys: [{ photo: 1, spare: 1 }], show: 'auto', tilt: 0, color: 'auto', accent: 'auto', sticker: 'discount', label: 'Пробная игрушка', why: `Довод ${n}`, ...more })
+    if (answer.scene) {
+      const toys = firstPhotos(body.messages[0].content.map(p => p.text ?? '').join('\n')).slice(0, 2).map(photo => ({ photo, spare: photo }))
+      return json({ picks: [pick(1, { set: 'arc', toys, color: 'синий', accent: 'жёлтый' })] })
+    }
+    return json({ picks: [pick(1, { toys: [{ photo: 1, spare: 2 }] }), pick(2, { color: 'фиолетовый' }), pick(3, { tilt: 6 })] })
   }
   if (kind === 'banners')
     return json({ banners: answer.looks.shift() ?? [] })
   if (!body.tools)
-    return json({ phrases: [{ phrase: 'Уснёт раньше вас', who: 'Чужой магазин', trick: 'обещание родителю', why: 'Узнают все.' }] })
+    return json({ phrases: [{ phrase: 'Уснёт раньше вас', who: 'Чужой магазин', trick: 'обещание родителю', why: 'Узнают все.' }], scene: { idea: LESSON, toys: 1, set: 'arch' } })
   const text = json({ phrases: answer.closed ? [] : [{ phrase: 'Маме не говорите', who: 'Марвин', trick: 'секрет с ребёнком', why: 'Улыбает.' }, { phrase: 'Без приёма', who: '', trick: '', why: '' }] })
   return answer.closed ? [use1, closed1, ...text] : body.messages.length > 1 ? text : [use1, page1, ...text]
 }
@@ -228,6 +238,13 @@ async function pickToy(page, sku) {
   await page.locator('[data-testid=studio-hero-l] .bp').waitFor()
 }
 const place = (page, name) => page.getByRole('tab', { name, exact: true }).click()
+/** Настройки руками: доводку открывает «Сделать самому», поля лежат в трёх вкладках. */
+const group = place
+async function byHand(page) {
+  if (await button(page, 'Сделать самому').count())
+    await button(page, 'Сделать самому').click()
+  await group(page, 'Слова')
+}
 
 const before = new Set((await rest('banners?select=id')).map(b => b.id))
 let started = false
@@ -269,6 +286,7 @@ try {
   {
     await pickToy(page, toy.sku)
     check(plain(await poster.locator('.bp__phrase').textContent()) === 'Ваша фраза', 'фразы нет — на её месте образец')
+    await byHand(page)
     check(await button(page, 'На сайт').isDisabled(), 'без фразы на сайт не отправить')
     await phrase.fill('Гулять не надо')
     await page.waitForFunction(() => document.querySelector('[data-testid=studio-hero-l] .bp__phrase')?.textContent.includes('Гулять'))
@@ -291,6 +309,7 @@ try {
     await page.getByTestId('shelf-liked').getByText('Гулять не надо').waitFor()
     check(await page.getByTestId('shelf-liked').locator('li').count() === 1, 'фраза, что пошла в дело, — на полке, и один раз')
     await place(page, 'Слайд')
+    await group(page, 'Вид')
     await button(page, 'Цена').click()
     await poster.locator('.bp__mark', { hasText: '₸' }).waitFor()
     check(plain(await poster.textContent()).split(price).length === 2, 'цена на наклейке — в подписи её уже нет')
@@ -302,6 +321,7 @@ try {
   console.log('\n== на сайт и обратно')
   {
     // Своя фраза: по ней страж потом удаляет, а чужого баннера не заденет
+    await group(page, 'Слова')
     await phrase.fill('Проба студии')
     await poster.locator('.bp__phrase', { hasText: 'Проба' }).waitFor()
     const shown = plain(await poster.textContent())
@@ -333,8 +353,8 @@ try {
   {
     // Первый взгляд: первый баннер грязный, у второго наклейка на лице. Второй — запасное фото чистое
     answer.looks = [
-      [{ n: 1, cut: 'dirty', sticker: 'ok' }, { n: 2, cut: 'clean', sticker: 'hides' }, { n: 3, cut: 'clean', sticker: 'ok' }],
-      [{ n: 1, cut: 'clean', sticker: 'ok' }],
+      [{ n: 1, dirty: [1], sticker: 'ok', stage: 'ok' }, { n: 2, dirty: [], sticker: 'hides', stage: 'ok' }, { n: 3, dirty: [], sticker: 'ok', stage: 'ok' }],
+      [{ n: 1, dirty: [], sticker: 'ok', stage: 'ok' }],
     ]
     await page.locator('#studio-wish').fill('смешнее, для мальчика 5 лет')
     await button(page, 'Придумать три баннера').click()
@@ -353,20 +373,22 @@ try {
     const looks = asked.filter(a => a.kind === 'banners')
     check(looks.length === 2 && looks[0].pictures.length === 3 && looks[1].pictures.length === 1, `робот посмотрел на ${looks.map(l => l.pictures.length).join(', потом на ')}`)
     check(looks[0].pictures[0].data !== looks[1].pictures[0].data, 'грязную вырезку сменило запасное фото')
+    check(second.pictures.length === 2 && second.text.includes('Каталог сцен') && second.text.includes('Приёмы постановки'), 'постановщик видит каталог сцен и приёмы с полки')
     check(await page.getByText('Вырезано неровно').count() === 0, 'и жалоб на неё больше нет')
     check(/около \d+ ₸/.test(await page.getByText('Потрачено на этот баннер').textContent()), plain(await page.getByText('Потрачено на этот баннер').textContent()))
     await shot(page, 'robot')
 
-    await variants.nth(1).getByRole('button', { name: 'Взять' }).click()
-    await page.waitForFunction(() => document.querySelector('#studio-phrase').value.includes('Мама') || document.querySelector('#studio-phrase').value.includes('Тише'))
-    const took = plain(phrases[1]).slice(1, -1)
-    check(plain(await phrase.inputValue()) === took && plain(await poster.locator('.bp__phrase').textContent()).replace(/\s/g, '') === took.replace(/\s/g, ''), `«Взять» — на баннере «${took}»`)
-    check(await poster.evaluate(el => getComputedStyle(el).backgroundColor) !== 'rgba(0, 0, 0, 0)', 'с цветом')
-
+    // «Не то» — пока все три на мольбертах: после «Взять» остальные стоят маленькими
     const bad = plain(phrases[2]).slice(1, -1)
     await variants.nth(2).getByRole('button', { name: 'Не то' }).click()
     await page.getByTestId('shelf-rejected').getByText(bad, { exact: true }).waitFor()
     check(await variants.count() === 2, `«Не то» — «${bad}» ушла в «Больше не предлагать»`)
+
+    await variants.nth(1).getByRole('button', { name: 'Взять' }).click()
+    await page.waitForFunction(() => /Мама|Тише/.test(document.querySelector('#studio-phrase')?.value ?? ''))
+    const took = plain(phrases[1]).slice(1, -1)
+    check(plain(await phrase.inputValue()) === took && plain(await poster.locator('.bp__phrase').textContent()).replace(/\s/g, '') === took.replace(/\s/g, ''), `«Взять» — на баннере «${took}»`)
+    check(await poster.evaluate(el => getComputedStyle(el).backgroundColor) !== 'rgba(0, 0, 0, 0)', 'с цветом')
 
     answer.looks = [[]]
     await button(page, 'Ещё три').click()
@@ -414,6 +436,10 @@ try {
     await page.locator('input[type=file][accept="image/*"]').last().setInputFiles({ name: 'banner.webp', mimeType: 'image/webp', buffer: photos[0] })
     await page.getByTestId('shelf-taken').getByText('обещание родителю').waitFor()
     check(await page.getByTestId('shelf-taken').locator('li').count() === 2, 'снимок чужого баннера — тоже приём')
+    await page.getByTestId('shelf-scenes').getByText(LESSON).waitFor()
+    await page.getByTestId('shelf-scenes').getByRole('button', { name: `Убрать с полки: ${LESSON}` }).click()
+    await page.getByTestId('shelf-scenes').getByText(LESSON).waitFor({ state: 'detached' })
+    check(true, 'и урок о постановке: лёг на полку, убрали — ушёл')
     await page.getByTestId('shelf-taken').getByRole('button', { name: 'Убрать с полки: Уснёт раньше вас' }).click()
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=shelf-taken] li').length === 1)
     await shot(page, 'polka')
@@ -440,6 +466,7 @@ try {
 
     /** Сохранить карточкой и сверить её цифры с функцией базы. */
     const save = async (phrase, spot) => {
+      await byHand(page)
       await page.locator('#studio-phrase').fill(phrase)
       await place(page, 'Карточка')
       const poster = page.locator('[data-testid=studio-card-m] .bp')
@@ -455,6 +482,7 @@ try {
     }
     await save('Всё сразу', 'homepage_sections')
 
+    await button(page, 'Сменить').click()
     await button(page, 'Бренд').click()
     await page.getByPlaceholder('Найти бренд').fill(brand.name)
     await page.getByRole('option', { name: brand.name, exact: true }).first().click()
@@ -465,7 +493,41 @@ try {
     const row = await save('Свои в доме', 'homepage_brands')
     check(row.brand_id === brand.id && row.design.logo === `banners/${row.image_url}` && (await files('brand-logos', 'banners', row.image_url)).length === 1, 'знак без полей — отдельным файлом')
 
+    // Сцена: робот ставит на «Дугу» две игрушки бренда
+    answer.scene = true
+    answer.looks = [[{ n: 1, dirty: [], sticker: 'ok', stage: 'ok' }]]
+    await button(page, 'Ещё три').click()
+    await page.getByTestId('studio-variant').first().waitFor()
+    await page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 30000 })
+    check(asked.findLast(a => a.kind === 'banners').text.includes('; 2 — '), 'на проверке робот знает, какие игрушки слева направо')
+    await page.getByTestId('studio-variant').first().getByRole('button', { name: 'Взять' }).click()
+    await place(page, 'Слайд')
+    await page.locator('[data-testid=studio-hero-l] .bp__sheet').first().waitFor()
+    await shot(page, 'scena')
+    await button(page, 'На сайт').click()
+    await page.getByText('спрятанным — включите там').waitFor()
+    const staged = (await rest('banners?select=*&order=created_at.desc&limit=5')).find(b => !before.has(b.id) && b.design?.stage)
+    check(staged?.design.stage.set === 'arc' && staged.design.stage.toys.length === 1, 'в базе — сцена и вторая игрушка')
+    const sheets = (await files('banners', '', staged.image_url)).sort()
+    check(sheets.length === 6 && sheets.every(f => /-(?:l|s)-\d+\.webp$/.test(f)), `листы слайда: ${sheets.length}`)
+    const onSale = async () => (await rest('rpc/get_banner_cards', { method: 'POST', body: { p_placements: ['homepage_hero'], p_all: true } })).find(b => b.id === staged.id).toy_on_sale
+    const [mate] = await rest(`products?select=id,stock_quantity&id=eq.${staged.design.stage.toys[0]}`)
+    check(await onSale() === true, 'обе в продаже — баннер показывать можно')
+    await rest(`products?id=eq.${mate.id}`, { method: 'PATCH', body: { stock_quantity: 0 } })
+    try {
+      check(await onSale() === false, 'кончилась вторая — баннер прячется (миграция 20270101120000)')
+    }
+    finally {
+      await rest(`products?id=eq.${mate.id}`, { method: 'PATCH', body: { stock_quantity: mate.stock_quantity } })
+    }
+
     const list = await open('/admin/banners')
+    const scene = list.page.locator('[data-slot=card]', { has: list.page.locator('.bp__sheet') }).filter({ hasText: plain(staged.title).split(' ')[0] }).first()
+    await scene.getByRole('button', { name: 'Удалить' }).click()
+    await list.page.getByRole('alertdialog').getByRole('button', { name: 'Удалить' }).click()
+    await list.page.waitForFunction(() => !document.querySelector('[role=alertdialog]'))
+    await list.page.waitForTimeout(700)
+    check((await files('banners', '', staged.image_url)).length === 0, 'удалили баннер со сценой — все листы ушли')
     const item = list.page.locator('[data-slot=card]', { has: list.page.locator('.bp__phrase', { hasText: 'Свои' }) })
     await item.getByRole('button', { name: 'Удалить' }).click()
     await list.page.getByRole('alertdialog').getByRole('button', { name: 'Удалить' }).click()
@@ -481,6 +543,7 @@ try {
   {
     const { ctx, page, errors } = await open('/admin/banner-studio', [390, 844])
     await pickToy(page, toy.sku)
+    await byHand(page)
     await page.locator('#studio-phrase').fill('Гулять не надо')
     const wide = await page.evaluate(() => document.documentElement.scrollWidth)
     check(wide <= 390, `страница не шире экрана: ${wide}`)
@@ -492,7 +555,8 @@ try {
   console.log('\n== «Библиотека»')
   {
     const { ctx, page, errors } = await open('/admin/ai-knowledge')
-    await page.getByTestId('ak-banner-phrases').waitFor()
+    // Полка студии — десятая в «Библиотеке»
+    await page.locator('[data-testid=library-plate][data-shelf=banners]').waitFor()
     await page.getByTestId('library-log').waitFor()
     check(!/Обход магазинов|чужого баннера|Баннер «/.test(await page.locator('main, #__nuxt').first().textContent()), 'дела «Дизайнера» не вытесняют роботов библиотеки')
     await shot(page, 'biblioteka')

@@ -7,6 +7,7 @@ import type { BuyStep } from './buyTeam'
 import type { LibraryJob, LibraryMode, LibraryRobotId, LibraryShelfId, LibraryVisit } from './libraryScene'
 import type { LibraryLive, LibraryPour } from './libraryStage'
 import type { LibraryFacts } from './libraryView'
+import type { PhraseShelf } from './studio/phrases'
 import { akFreshLevel } from './aiKnowledgeFlow'
 import { isLibraryVisit, LIBRARY_ROBOTS, LIBRARY_STEP_IDS, LIBRARY_STEPS, LIBRARY_VISITS } from './libraryScene'
 import { plural } from './restockOrder'
@@ -61,6 +62,8 @@ export interface LibrarySource {
   pour: Record<LibraryPour, boolean>
   /** Шаги «Умного закупа» — по ним приходят гости */
   buy: readonly BuyStep[]
+  /** Полка «Фразы для баннеров» из «Студии»; null — ещё не прочитана */
+  banners?: PhraseShelf | null
   atCouncil: boolean
 }
 
@@ -102,7 +105,7 @@ const count = (n: number, one: string, few: string, many: string) => `${n.toLoca
 /** По этим лицам видно, что робот правда работает: в обходе, по кнопке и из другой вкладки */
 const WORKS: Record<TeamStepId, TeamMood> = { pour: 'drink', clean: 'clean', demand: 'count', results: 'check', drafts: 'type' }
 /** Гость приходит, когда шаг «Умного закупа» сделан; Описатель — следом за Оценщиком, за новыми словами */
-const CALLS: Record<LibraryVisit, { step: BuyStep['id'], when: readonly TeamStepStatus[] }> = {
+const CALLS: Record<Exclude<LibraryVisit, 'banners'>, { step: BuyStep['id'], when: readonly TeamStepStatus[] }> = {
   words: { step: 'serp', when: ['done'] },
   paid: { step: 'demand', when: ['done'] },
   describe: { step: 'serp', when: ['done'] },
@@ -152,10 +155,11 @@ export function libraryLive(s: LibrarySource): LibraryLive {
   const plan = planOf(s)
   const mood = Object.fromEntries([view.main, ...view.agents].map(r => [r.id, r.mood]))
   const steps = Object.fromEntries(LIBRARY_STEP_IDS.map(id => [id, plan[id] === 'run' || mood[LIBRARY_STEPS[id].robot] === WORKS[id]])) as Record<TeamStepId, boolean>
-  const calls = Object.fromEntries((Object.keys(CALLS) as LibraryVisit[]).map(v => [v, s.buy.some(b => b.id === CALLS[v].step && CALLS[v].when.includes(b.status))])) as Record<LibraryVisit, boolean>
+  const calls = Object.fromEntries((Object.keys(CALLS) as (keyof typeof CALLS)[]).map(v => [v, s.buy.some(b => b.id === CALLS[v].step && CALLS[v].when.includes(b.status))])) as Record<keyof typeof CALLS, boolean>
   const mode = quietMode(s)
   return {
-    busy: { ...steps, ...calls },
+    // Дизайнер приходит, когда на полке лежат фразы, которые владелец ещё не разобрал
+    busy: { ...steps, ...calls, banners: !!s.banners?.found.length },
     fail: Object.fromEntries(LIBRARY_STEP_IDS.map(id => [id, plan[id] === 'fail'])),
     round: s.running,
     pour: s.pour,
@@ -219,6 +223,7 @@ export function libraryUpdated(s: Pick<LibrarySource, 'panel' | 'drafts' | 'word
 // ---------- что показать ----------
 
 const VISIT: Record<LibraryVisit, { line: string, now: string, next: string }> = {
+  banners: { line: 'Дизайнер несёт новые фразы из «Студии баннеров»', now: 'Несу новые фразы на полку', next: 'Потом — назад, в «Студию баннеров»' },
   words: { line: 'Оценщик несёт новые слова из «Умного закупа»', now: 'Несу новые слова в «Как ищут покупатели»', next: 'Потом — назад, в «Умный закуп»' },
   paid: { line: 'Оценщик встречает платную капсулу', now: 'Встречаю платную капсулу: цифры спроса про новинки', next: 'Потом — назад, в «Умный закуп»' },
   describe: { line: 'Описатель забирает новые слова, правила и эталоны', now: 'Беру новые слова, ваши правила и эталоны', next: 'Потом — ждать вас в форме товара' },
@@ -350,6 +355,8 @@ export function libraryPage(s: LibrarySource, shown: LibraryShown = LIBRARY_QUIE
       gold: drafts?.gold ? drafts.gold.product + drafts.gold.category + drafts.gold.brand : 0,
       examples: flow?.verdicts.better ?? 0,
       approved: flow?.approved ?? 0,
+      // Всё, чему Дизайнер учится; «Больше не предлагать» — не в счёт
+      banners: s.banners ? s.banners.found.length + s.banners.taken.length + s.banners.liked.length : 0,
     },
     phrases: p?.demand.phrases ?? 0,
     mail: { gsc: p?.refresh ? libraryWhen(p.refresh.at, now) : null, merchant: merchant ? libraryWhen(merchant.at, now) : null },

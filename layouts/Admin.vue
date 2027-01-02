@@ -78,8 +78,10 @@ provide(AGENT_WORK, useAgentWork())
 // Роботы ходят по админке поверх страниц. Кнопка в шапке прячет картинку, работа идёт.
 // «Уменьшить движение» — не ходят вовсе, стоят в своих сценах; кнопки тогда нет
 const { hidden: robotsHidden, still: robotsStill, active: robotsActive } = useAdminRobots()
-/** На «Совете» и в «Библиотеке» у роботов своя сцена: ни гуляющих, ни кнопки, которая их прячет */
-const ownScene = computed(() => ['/admin/council', '/admin/ai-knowledge'].includes(route.path))
+/** На «Совете», в «Библиотеке» и в «Студии» у роботов своя сцена: ни гуляющих, ни кнопки, которая их прячет */
+const ownScene = computed(() => ['/admin/council', '/admin/ai-knowledge', '/admin/banner-studio'].includes(route.path))
+/** В «Студии» на телефоне баннер прилипает к верху, пока его правят: внутри прокрутки это не работает */
+const onStudio = computed(() => route.path === '/admin/banner-studio')
 /** Имя «Совета» — в строке админки, чтобы сцена вошла в экран */
 const onCouncil = computed(() => route.path === '/admin/council')
 const { data: council } = useNuxtData<CouncilPage>('admin-council')
@@ -224,7 +226,7 @@ function goBack(event: MouseEvent) {
       </header>
 
       <!-- Контент -->
-      <main class="flex-1 overflow-y-auto">
+      <main class="flex-1" :class="onStudio ? 'overflow-clip' : 'overflow-y-auto'">
         <slot />
       </main>
     </div>

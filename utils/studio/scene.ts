@@ -81,6 +81,21 @@ export interface ToyMap {
 const CELLS = 120
 const RIM = 20
 
+/** Поле, где ноль — это игрушка, а остальное не посчитано, → расстояние до неё в клетках. */
+export function spread(near: Float32Array, W: number, H: number): void {
+  // В два прохода: вниз-вправо и вверх-влево
+  const D = Math.SQRT2
+  const at = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H ? 1e6 : near[y * W + x]!
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++)
+      near[y * W + x] = Math.min(at(x, y), at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + D, at(x + 1, y - 1) + D)
+  }
+  for (let y = H - 1; y >= 0; y--) {
+    for (let x = W - 1; x >= 0; x--)
+      near[y * W + x] = Math.min(at(x, y), at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D)
+  }
+}
+
 export function mapToy({ data, width, height }: Pixels): ToyMap {
   const cell = Math.max(width, height) / CELLS
   const w = Math.max(1, Math.round(width / cell))
@@ -108,18 +123,7 @@ export function mapToy({ data, width, height }: Pixels): ToyMap {
       lower += row / Math.max(1, h - split)
   }
 
-  // Расстояние в два прохода: вниз-вправо и вверх-влево
-  const D = Math.SQRT2
-  const H = h + RIM * 2
-  const at = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H ? 1e6 : near[y * W + x]!
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++)
-      near[y * W + x] = Math.min(at(x, y), at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + D, at(x + 1, y - 1) + D)
-  }
-  for (let y = H - 1; y >= 0; y--) {
-    for (let x = W - 1; x >= 0; x--)
-      near[y * W + x] = Math.min(at(x, y), at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D)
-  }
+  spread(near, W, h + RIM * 2)
   return { ratio: width / height, w, h, rim: RIM, near, base: lower / Math.max(1, upper) }
 }
 
@@ -165,6 +169,8 @@ export interface Scene {
   plate: { x: number, y: number, w: number, h: number, name: string | null } | null
   pill: { x: number, y: number, w: number, h: number, text: string, size: number } | null
   toy: { x: number, y: number, w: number, h: number, tilt: number }
+  /** Баннер со сценой: `toy` — весь лист, а игрушки на нём — здесь, см. `stage.ts`. */
+  toys?: { n: number, x: number, y: number, w: number, h: number }[]
   /** Место наклейки: считаем и когда клеить нечего — скидка может появиться завтра. */
   spot: { x: number, y: number }
   sticker: { d: number, top: string, big: string } | null
@@ -181,7 +187,7 @@ const widthOf = (measure: Measure, text: string, size: number, track: number) =>
 interface Rect { x: number, y: number, w: number, h: number }
 
 /** Слова на своих местах — как в Poster.vue. */
-function placeWords(id: SceneId, spec: SceneSpec, words: SceneWords, size: number, measure: Measure) {
+export function placeWords(id: SceneId, spec: SceneSpec, words: SceneWords, size: number, measure: Measure) {
   const card = id === 'card-s' || id === 'card-m'
   const lines: SceneLine[] = []
   const rects: Rect[] = []
@@ -480,6 +486,9 @@ function fitSize(id: SceneId, lines: number, wide: number, map: ToyMap, show: To
   return Math.min(spec.head, width / wide, room / (lines * 1.03)) / spec.head
 }
 
+/** Слова фразы. Тире со слова впереди не отрываем: с него строка не начинается. */
+export const wordsIn = (phrase: string) => phrase.replace(/\s+([—–-])\s+/g, '\u00A0$1 ').split(' ').filter(Boolean)
+
 /**
  * Перенести фразу так, чтобы буквы вышли самыми крупными сразу во всех видах:
  * на сайте перенос один и для телефона, и для компьютера. `most` — сколько
@@ -490,7 +499,7 @@ export function breakPhrase(text: string, ids: readonly SceneId[], most: number,
   const own = text.split('\n').map(line => line.trim()).filter(Boolean)
   if (own.length > 1 && own.length <= most)
     return own
-  const words = own.join(' ').split(' ').filter(Boolean)
+  const words = wordsIn(own.join(' '))
   let best: { score: number, lines: string[] } | null = null
   for (let mask = 0; mask < 1 << Math.max(0, words.length - 1); mask++) {
     const lines: string[][] = [[]]

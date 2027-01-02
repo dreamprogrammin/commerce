@@ -10,14 +10,14 @@ import type { LibraryHouse, LibraryThingName, LibraryThingOptions } from './libr
  * 358 × 672. Имена роботов и шагов — те же, что в utils/aiAgentTeam.ts.
  */
 
-export type LibraryShelfId = 'phrases' | 'shopping' | 'demand' | 'words' | 'rules' | 'stops' | 'gold' | 'examples' | 'approved'
+export type LibraryShelfId = 'phrases' | 'shopping' | 'demand' | 'words' | 'rules' | 'stops' | 'gold' | 'examples' | 'approved' | 'banners'
 export type LibraryTubeId = 'gsc' | 'merchant' | 'dfs'
-/** Живут в библиотеке — Главный и четверо обхода; Оценщик и Описатель приходят в гости */
-export type LibraryRobotId = TeamRobotId | Exclude<BuyAgentId, 'reader'>
+/** Живут в библиотеке — Главный и четверо обхода; Оценщик, Описатель и Дизайнер приходят в гости */
+export type LibraryRobotId = TeamRobotId | Exclude<BuyAgentId, 'reader'> | 'designer'
 /** Где робот останавливается: у полки, у платной трубы, у стола Писателя, у двери */
 export type LibraryStop = LibraryShelfId | 'paid' | 'desk' | 'door'
-/** Гости: Оценщик несёт слова или встречает платную капсулу, Описатель забирает слова, правила и эталоны */
-export type LibraryVisit = 'words' | 'paid' | 'describe'
+/** Гости: Оценщик несёт слова или встречает платную капсулу, Описатель забирает слова, правила и эталоны, Дизайнер приносит фразы */
+export type LibraryVisit = 'words' | 'paid' | 'describe' | 'banners'
 /** Дело: шаг обхода или визит гостя. На сцене всегда идёт одно */
 export type LibraryJob = TeamStepId | LibraryVisit
 /** Состояние библиотеки: пилюля и строка вверху */
@@ -114,6 +114,13 @@ export const LIBRARY_SHELVES: Record<LibraryShelfId, LibraryShelfInfo> = {
     bring: { who: [], text: 'Вы — кнопкой «Одобрить»' },
     take: { who: ['checker'], text: 'Проверяющий' },
   },
+  banners: {
+    title: 'Фразы для баннеров',
+    short: ['Фразы для', 'баннеров'],
+    what: 'По ней учится робот «Дизайнер». Чужую фразу он не повторяет — берёт только приём.',
+    bring: { who: ['designer'], text: 'Дизайнер — из магазинов; вы — снимком чужого баннера' },
+    take: { who: ['designer'], text: 'Дизайнер — когда придумывает баннер' },
+  },
 }
 export const LIBRARY_SHELF_IDS = Object.keys(LIBRARY_SHELVES) as LibraryShelfId[]
 
@@ -159,6 +166,7 @@ export const LIBRARY_ROBOTS: Record<LibraryRobotId, LibraryRobotInfo> = {
   writer: { name: 'Писатель', half: 36, job: 'Пишет черновики текстов', color: '#B04FA0', shelves: ['shopping', 'phrases', 'rules', 'gold', 'examples'] },
   assessor: { name: 'Оценщик', half: 36, job: 'Узнаёт, ищут ли новинки', color: '#86B428', shelves: ['words', 'demand'] },
   describer: { name: 'Описатель', half: 41, job: 'Пишет тексты по вашей кнопке', color: '#B97F50', shelves: ['words', 'rules', 'gold'] },
+  designer: { name: 'Дизайнер', half: 38, job: 'Придумывает баннеры', color: '#3F97E8', shelves: ['banners'] },
 }
 /** Дома всегда; остальные роботы здесь гости */
 export const LIBRARY_RESIDENTS = ['main', 'cleaner', 'counter', 'checker', 'writer'] as const satisfies readonly LibraryRobotId[]
@@ -173,11 +181,12 @@ export const LIBRARY_STEPS: Record<TeamStepId, { title: string, robot: LibraryRo
 }
 export const LIBRARY_STEP_IDS = Object.keys(LIBRARY_STEPS) as TeamStepId[]
 
-/** Гости из «Умного закупа»: приходят через дверь, на телефоне — на лифте */
+/** Гости из «Умного закупа»: приходят через дверь, на телефоне — на лифте. Дизайнер — через свою дверь, внизу */
 export const LIBRARY_VISITS: Record<LibraryVisit, { robot: LibraryRobotId, route: readonly LibraryStop[] }> = {
   words: { robot: 'assessor', route: ['words'] },
   paid: { robot: 'assessor', route: ['paid'] },
   describe: { robot: 'describer', route: ['words', 'rules', 'gold'] },
+  banners: { robot: 'designer', route: ['banners'] },
 }
 export const LIBRARY_VISIT_IDS = Object.keys(LIBRARY_VISITS) as LibraryVisit[]
 export const isLibraryVisit = (job: LibraryJob): job is LibraryVisit => job in LIBRARY_VISITS
@@ -216,6 +225,8 @@ export interface LibraryHome {
   z: number
   /** Где табличка с именем */
   name: number
+  /** Этаж, если не зал: Дизайнер приходит из мастерской внизу */
+  floor?: number
 }
 export interface LibrarySay {
   x: number
@@ -255,6 +266,8 @@ export interface LibraryLayout {
   lock: readonly [number, number]
   lever: readonly [number, number]
   door: readonly [number, number] | null
+  /** Мастерская под домом: дверь «Студия баннеров» и сама комната — x, y, ширина, высота */
+  studio: { door: readonly [number, number], room: readonly [number, number, number, number] }
   tray: { x: number, y: number, w: number, h: number, art: readonly [number, number], plate: readonly [number, number] }
   onDesk: readonly [number, number]
   typing: readonly [number, number]
@@ -285,12 +298,12 @@ function deskShelf(floor: number, x: number, w: number, h: number): LibraryShelf
 export const LIBRARY_DESK: LibraryLayout = {
   id: 'desk',
   w: 1062,
-  h: 620,
+  h: 755,
   k: 1,
   robot: { w: 61.2, h: 88 },
   guests: 2.3,
   house: { floors: [[117, 283], [297, 443], [455, 606]], wall: [10, 1052], room: [18, 930], shaft: [938, 1044], roof: [58, 111], base: 615, panel: 550, doorway: 110 },
-  floor: { 3: { top: 117, y: 283 }, 2: { top: 297, y: 443 }, 1: { top: 455, y: 606 } },
+  floor: { 3: { top: 117, y: 283 }, 2: { top: 297, y: 443 }, 1: { top: 455, y: 606 }, 0: { top: 617, y: 738 } },
   lift: { x: 991, loaded: 1006, door: 896, cabin: { x: 940, w: 102, h: 112, sill: 103, art: [102, 112] } },
   cart: { w: 58, h: 50, lift: -59, walk: -78, stand: -80, broom: -96 },
   shelves: {
@@ -303,6 +316,7 @@ export const LIBRARY_DESK: LibraryLayout = {
     gold: deskShelf(2, 386, 176, 134),
     examples: deskShelf(2, 574, 126, 134),
     approved: deskShelf(2, 712, 214, 134),
+    banners: { floor: 0, x: 470, y: 641, w: 350, h: 98, art: [350, 98], plate: [645, 636] },
   },
   stops: {
     phrases: { floor: 3, x: 139 },
@@ -315,6 +329,7 @@ export const LIBRARY_DESK: LibraryLayout = {
     gold: { floor: 2, x: 492 },
     examples: { floor: 2, x: 676 },
     approved: { floor: 2, x: 772 },
+    banners: { floor: 0, x: 440 },
     desk: { floor: 1, x: 893 },
     door: { floor: 1, x: 62 },
   },
@@ -326,6 +341,7 @@ export const LIBRARY_DESK: LibraryLayout = {
     writer: { x: 800, up: 27, z: 21, name: 598 },
     assessor: { x: 62, up: 0, z: 11, name: 604 },
     describer: { x: 62, up: 0, z: 11, name: 604 },
+    designer: { x: 62, up: 0, z: 11, name: 734, floor: 0 },
   },
   say: {
     main: { x: 3, y: 493, w: 133, side: 'left', tail: 36 },
@@ -336,6 +352,7 @@ export const LIBRARY_DESK: LibraryLayout = {
     words: { x: 810, y: 152, w: 236, side: 'right', tail: 62 },
     paid: { x: 808, y: 152, w: 236, side: 'right', tail: 62 },
     desk: { x: 838, y: 490, w: 210, side: 'right', tail: 34 },
+    banners: { x: 106, y: 662, w: 240, side: 'left', tail: 26 },
   },
   tubes: {
     gsc: { x: 30, y: 60, h: 133, dir: 1, capsule: 143, tag: { x: 46, y: 69, w: 0, h: 36 }, flap: 124 },
@@ -345,6 +362,7 @@ export const LIBRARY_DESK: LibraryLayout = {
   lock: [265, 368],
   lever: [195, 528],
   door: [26, 491],
+  studio: { door: [26, 623], room: [10, 612, 1042, 143] },
   tray: { x: 848, y: 543, w: 80, h: 64, art: [80, 64], plate: [856, 474] },
   onDesk: [772, 560],
   typing: [741, 520],
@@ -365,6 +383,7 @@ export const LIBRARY_DESK: LibraryLayout = {
     { text: 'Что ищут люди', x: 991, y: 135, tight: true },
     { text: 'Правила и\nлучшие тексты', x: 991, y: 325, tight: true },
     { text: 'Зал', x: 991, y: 474 },
+    { text: 'Студия баннеров', x: 176, y: 640 },
   ],
   things: [
     ['wheel', 976, 72, 30, 30, 3],
@@ -378,12 +397,14 @@ export const LIBRARY_DESK: LibraryLayout = {
     ['pendant', 723, 455, 32, 28, 3],
     ['desk', 756, 576, 88, 31, 24],
     ['blanks', 818, 565, 24, 12, 25],
+    ['studioEasel', 854, 640, 84, 99, 10, { fill: 1 }],
+    ['studioEasel', 950, 640, 84, 99, 10, { fill: 0 }],
   ],
 }
 
 // ── телефон: 358 × 672, четыре этажа, полки по три ──
 
-const PHONE_FLOOR = { 4: { top: 108, y: 236 }, 3: { top: 248, y: 376 }, 2: { top: 388, y: 516 }, 1: { top: 528, y: 654 } } as const
+const PHONE_FLOOR = { 4: { top: 108, y: 236 }, 3: { top: 248, y: 376 }, 2: { top: 388, y: 516 }, 1: { top: 528, y: 654 }, 0: { top: 666, y: 782 } } as const
 const PHONE_COLUMN = [8, 100, 192] as const
 function phoneShelf(floor: 2 | 3 | 4, column: 0 | 1 | 2, tube = false): LibraryShelfPlace {
   const { top, y } = PHONE_FLOOR[floor]
@@ -396,7 +417,7 @@ const phoneTube = (column: 0 | 1 | 2) => ({ x: PHONE_COLUMN[column] + 6, y: 38, 
 export const LIBRARY_PHONE: LibraryLayout = {
   id: 'phone',
   w: 358,
-  h: 672,
+  h: 796,
   k: 0.61,
   robot: { w: 44.5, h: 64 },
   guests: 1.4,
@@ -414,6 +435,7 @@ export const LIBRARY_PHONE: LibraryLayout = {
     gold: phoneShelf(2, 0),
     examples: phoneShelf(2, 1),
     approved: phoneShelf(2, 2),
+    banners: { floor: 0, x: 108, y: 715, w: 172, h: 68, art: [172 / 0.61, 68 / 0.61], plate: [194, 670] },
   },
   stops: {
     phrases: { floor: 4, x: 73 },
@@ -426,6 +448,7 @@ export const LIBRARY_PHONE: LibraryLayout = {
     gold: { floor: 2, x: 70 },
     examples: { floor: 2, x: 162 },
     approved: { floor: 2, x: 254 },
+    banners: { floor: 0, x: 100 },
     desk: { floor: 1, x: 262 },
     door: { floor: 1, x: 320 },
   },
@@ -437,12 +460,14 @@ export const LIBRARY_PHONE: LibraryLayout = {
     writer: { x: 214, up: 17, z: 21, name: 649 },
     assessor: { x: 320, up: 0, z: 34, name: 652 },
     describer: { x: 320, up: 0, z: 34, name: 652 },
+    designer: { x: 32, up: 0, z: 11, name: 775, floor: 0 },
   },
   say: {},
   tubes: { gsc: phoneTube(0), merchant: phoneTube(1), dfs: phoneTube(2) },
   lock: [228, 324],
   lever: [44, 605],
   door: null,
+  studio: { door: [10, 712], room: [2, 661, 354, 133] },
   tray: { x: 242, y: 615, w: 40, h: 40, art: [40 / 0.61, 40 / 0.61], plate: [239, 532] },
   onDesk: [196, 626],
   typing: [207, 608],
@@ -459,6 +484,7 @@ export const LIBRARY_PHONE: LibraryLayout = {
   signs: [
     { text: 'Библиотека Ухтышки', x: 145, y: 17, size: 15 },
     { text: 'Тише,\nроботы читают', x: 106, y: 550, tight: true },
+    { text: 'Студия\nбаннеров', x: 46, y: 690, tight: true },
   ],
   things: [
     ['wheel', 310, 48, 19, 19, 3],
@@ -467,6 +493,7 @@ export const LIBRARY_PHONE: LibraryLayout = {
     ['cloud', 185, 28, 30, 12, 9],
     ['counter', 7, 629, 48, 26, 22, undefined, [48 / 0.61, 26 / 0.61]],
     ['desk', 190, 636, 48, 19, 24, undefined, [48 / 0.61, 19 / 0.61]],
+    ['studioEasel', 292, 722, 52, 61, 10, { fill: 1 }, [84, 99]],
   ],
 }
 
@@ -475,11 +502,13 @@ export function libraryPath(L: LibraryLayout, robot: LibraryRobotId, shelf: Libr
   const gap = L.id === 'desk' ? 4 : 3
   const home = L.homes[robot]
   const s = L.shelves[shelf]
+  const from = home.floor ?? 1
   const x = s.x + s.w / 2 + (i - 0.5) * gap * 2
   const lift = L.lift.x + (i - 0.5) * gap * 2
   const lane = (floor: number) => L.floor[floor]!.y + 3 + i * gap
   return {
-    d: `M${home.x} ${lane(1)}H${lift}V${lane(s.floor)}H${x}V${L.floor[s.floor]!.y - 6}`,
+    // У Дизайнера полка на его же этаже: лифт не нужен
+    d: `M${home.x} ${lane(from)}${from === s.floor ? '' : `H${lift}V${lane(s.floor)}`}H${x}V${L.floor[s.floor]!.y - 6}`,
     end: [x, L.floor[s.floor]!.y - 6],
   }
 }

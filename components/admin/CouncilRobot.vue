@@ -10,24 +10,30 @@ import type { CouncilSpeaker } from '@/utils/council'
  * (host) и Главный (main) — один робот. Ещё Чистильщик (cleaner), Писатель (writer) и
  * Дизайнер (designer) из «Студии баннеров».
  * mood — лицо; sleep — глаза закрыты, над головой «z», look не действует.
+ * squint — прищурился: один глаз закрыт, смотрит, ровно ли вырезано.
  * failed — сбой: на правом ухе мигает красная лампочка, при любом лице.
  * pose — правая рука (левая держит вещь), move — покачивается, пока говорит, или
  * идёт; look — куда повернулся, x и y от −1 до 1.
  * detail: full — весь мерч (от 90 px ширины), mini — «У» и одна главная вещь.
  * free — за рабочим столом: руки пустые. head — только голова, для аватаров.
+ * hold — что в левой руке у Дизайнера; noRight — правую руку рисует сама
+ * «Студия» (components/admin/studio/Worker.vue): она тянется до мольберта.
  *
  * Место под робота: 160 × 230 (голова — 152 × 130). Низ ног — на 98 % высоты.
  */
 const props = withDefaults(defineProps<{
   role: CouncilSpeaker | 'cleaner' | 'writer' | 'designer'
-  mood?: 'calm' | 'talk' | 'happy' | 'think' | 'work' | 'sleep'
+  mood?: 'calm' | 'talk' | 'happy' | 'think' | 'work' | 'sleep' | 'squint'
   /** Сбой: мигает красная лампочка */
   failed?: boolean
-  pose?: 'rest' | 'vote' | 'open' | 'point' | 'wave'
+  pose?: 'rest' | 'vote' | 'open' | 'point' | 'wave' | 'work'
   move?: 'rock' | 'hop' | null
   look?: { x: number, y: number } | null
   detail?: 'full' | 'mini'
   free?: boolean
+  /** Только у Дизайнера */
+  hold?: 'loupe' | 'pencil' | 'scissors' | 'brush' | null
+  noRight?: boolean
   head?: boolean
   /** Место ещё пустое — бледный силуэт */
   ghost?: boolean
@@ -35,10 +41,10 @@ const props = withDefaults(defineProps<{
   blink?: boolean
   /** Подпись для диктора; нет — рисунок для украшения */
   label?: string
-}>(), { mood: 'calm', pose: 'rest', move: null, look: null, detail: 'full' })
+}>(), { mood: 'calm', pose: 'rest', move: null, look: null, detail: 'full', hold: null })
 
 type Who = Exclude<CouncilSpeaker, 'host'> | 'cleaner' | 'writer' | 'designer'
-type Wear = 'vest' | 'tee' | 'polo' | 'jumper' | 'apron' | 'overall' | 'shop'
+type Wear = 'vest' | 'tee' | 'polo' | 'jumper' | 'apron' | 'overall' | 'shop' | 'smock'
 
 /** main — корпус, dark — тень и руки, light — ладони; wear — во что одет */
 const LOOK: Record<Who, { main: string, dark: string, light: string, wear: Wear }> = {
@@ -51,15 +57,15 @@ const LOOK: Record<Who, { main: string, dark: string, light: string, wear: Wear 
   seller: { main: '#FF8570', dark: '#E2583F', light: '#FFC9BE', wear: 'shop' },
   cleaner: { main: '#C2CDDD', dark: '#8C9BB5', light: '#D9E1ED', wear: 'overall' },
   writer: { main: '#C565B8', dark: '#96418C', light: '#F2CBEC', wear: 'jumper' },
-  // Набросок (29.12.2026): настоящий вид нарисует Claude Design
-  designer: { main: '#63B3F5', dark: '#2F7FD0', light: '#C6E2FB', wear: 'shop' },
+  designer: { main: '#63B3F5', dark: '#2F7FD0', light: '#C6E2FB', wear: 'smock' },
 }
 const BIB = { strap: 'M54 118 L47 92 M106 118 L113 92', bib: 'M45 122 Q45 112 55 112 H105 Q115 112 115 122 L116 150 Q117 158 125 160 L170 168 V214 H-10 V168 L35 160 Q43 158 44 150 Z' }
-/** Фартук цвета команды: Закуп — зелёный, Магазин — оранжевый; комбинезон Чистильщика — синий, SEO */
+/** Фартук цвета команды: Закуп — зелёный, Магазин — оранжевый; комбинезон Чистильщика — синий, SEO; у Дизайнера — фартук художника */
 const APRON = {
   apron: { main: '#27AE60', dark: '#1B8A49', ...BIB },
   overall: { main: '#2F80ED', dark: '#1F66C7', ...BIB },
   shop: { main: '#F2994A', dark: '#CE6A1F', strap: 'M44 116 L38 90 M116 116 L122 90', bib: 'M30 120 Q30 109 41 109 H119 Q130 109 130 120 L131 158 L170 168 V214 H-10 V168 L29 158 Z' },
+  smock: { main: '#F2994A', dark: '#CE6A1F', ...BIB },
 }
 /** Клавиши машинки Писателя: на маленьком их меньше, но крупнее */
 const KEYS = {
@@ -75,7 +81,7 @@ const clip = useId()
 const who = computed<Who>(() => props.role === 'host' ? 'main' : props.role)
 const paint = computed(() => LOOK[who.value])
 const wear = computed(() => paint.value.wear)
-const apron = computed(() => wear.value === 'apron' || wear.value === 'overall' || wear.value === 'shop' ? APRON[wear.value] : null)
+const apron = computed(() => wear.value === 'apron' || wear.value === 'overall' || wear.value === 'shop' || wear.value === 'smock' ? APRON[wear.value] : null)
 const blue = computed(() => wear.value === 'tee' || wear.value === 'polo' || wear.value === 'jumper')
 const asleep = computed(() => props.mood === 'sleep')
 const mini = computed(() => props.detail === 'mini')
@@ -86,12 +92,16 @@ const plate = computed(() => !mini.value && !(props.free && blue.value))
 const item = computed(() => {
   const w = who.value
   const show = !props.head && !props.free
+  const hold = w === 'designer' && !props.head ? props.hold : null
   return {
     plan: w === 'main' && show && !mini.value,
     chart: w === 'counter' && show,
     lens: w === 'checker' && !props.head && !(mini.value && props.free),
     papers: w === 'reader' && show,
-    pencil: (w === 'describer' || w === 'designer') && show,
+    pencil: (w === 'describer' && show) || hold === 'pencil',
+    loupe: hold === 'loupe',
+    scissors: hold === 'scissors',
+    brush: hold === 'brush',
     tag: w === 'describer' && show && !mini.value,
     help: w === 'seller' && !props.head && !mini.value,
     gift: w === 'seller' && show,
@@ -104,10 +114,10 @@ const hug = computed(() => item.value.gift || item.value.typer)
 
 const arms = computed(() => {
   const i = item.value
-  const up = props.pose === 'vote' || props.pose === 'wave'
+  const up = props.pose === 'vote' || props.pose === 'wave' || props.pose === 'work'
   const [l, r] = props.free && props.pose === 'rest'
     ? [7, -7]
-    : { rest: [24, -24], vote: [24, -139], open: [80, -80], point: [24, -84], wave: [24, -128] }[props.pose] as [number, number]
+    : { rest: [24, -24], work: [24, -56], vote: [24, -139], open: [80, -80], point: [24, -84], wave: [24, -128] }[props.pose] as [number, number]
   // Левая ладонь — на краю того, что держит
   const hand: Partial<Record<Who, [number, number]>> = { main: [5, 191], counter: mini.value ? [8, 186] : [5, 191], reader: [16, 190], describer: [13, 165], seller: [46, 186], cleaner: [13, 165], writer: [46, 186], designer: [13, 165] }
   const [x, y] = hand[who.value] ?? [0, 0]
@@ -117,7 +127,7 @@ const arms = computed(() => {
     right: turn(r, 129),
     len: up ? 68 : 48,
     handY: up ? 184 : 163,
-    holdL: i.plan || i.chart || i.papers || i.pencil || i.broom || hug.value,
+    holdL: i.plan || i.chart || i.papers || i.pencil || i.broom || i.loupe || i.scissors || i.brush || hug.value,
     // Двумя руками — пока правая не занята
     holdR: hug.value && props.pose === 'rest',
     pathL: hug.value ? 'M35 129 Q15 141 14 163' : 'M34 128 Q13 141 9 168',
@@ -161,6 +171,7 @@ const at = computed(() => {
     apron: ['translate(80 131) scale(.9)', 'translate(80 140) scale(1.35)'],
     overall: ['translate(80 131) scale(.9)', 'translate(80 140) scale(1.35)'],
     shop: ['translate(57 118.3) scale(.6)', 'translate(80 131) scale(1.15)'],
+    smock: ['translate(70 138.5) scale(.86)', 'translate(80 131)'],
   }
   return {
     badge: badge[wear.value][m ? 1 : 0],
@@ -170,6 +181,10 @@ const at = computed(() => {
     lens: m ? 'translate(56 168) scale(1.25)' : props.free ? 'translate(62 145) scale(.86)' : 'translate(62 166)',
     papers: m ? 'translate(28 160) rotate(-10) scale(1.16)' : 'translate(24 161) rotate(-11)',
     pencil: m ? 'translate(14 160) rotate(-12) scale(1.12)' : 'translate(13 160) rotate(-13)',
+    tool: m ? 'translate(14 160) rotate(-12) scale(1.12)' : 'translate(13 162) rotate(-13)',
+    pocket: m ? 'translate(98 172) scale(1.18)' : 'translate(102 176.5) scale(1.06)',
+    bigU: m ? 'translate(43.5 112) scale(.52)' : 'translate(48.5 110.5) scale(.415)',
+    beretU: big ? 'translate(44 19) scale(1.2)' : 'translate(43 19)',
     gift: m ? 'translate(80 171) scale(1.1)' : 'translate(80 178) scale(.8)',
     broom: m ? 'translate(12 157) rotate(-8) scale(1.16)' : 'translate(12 165) rotate(-8)',
     typer: m ? 'translate(80 172) scale(1.16)' : 'translate(80 178) scale(.8)',
@@ -212,7 +227,7 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           <rect v-if="blue" x="19.5" y="117" width="23" height="25" rx="10" fill="#1F66C7" />
           <circle cx="31" cy="163" r="11.5" :fill="paint.light" />
         </g>
-        <g v-if="!arms.holdR" class="cr-turn" :style="arms.right">
+        <g v-if="!arms.holdR && !noRight" class="cr-turn" :style="arms.right">
           <rect x="119" y="119" width="20" :height="arms.len" rx="10" :fill="paint.dark" />
           <rect v-if="blue" x="117.5" y="117" width="23" height="25" rx="10" fill="#1F66C7" />
           <circle cx="129" :cy="arms.handY" r="11.5" :fill="paint.light" />
@@ -259,6 +274,12 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
             <path :d="apron.bib" :fill="apron.main" stroke="#fff" stroke-width="3" />
             <path d="M-6 164 Q80 152 166 164 V171 Q80 159 -6 171 Z" :fill="apron.dark" />
           </template>
+          <!-- краска на фартуке художника -->
+          <template v-if="wear === 'smock'">
+            <path d="M41 178 q8 -7 14 0 q5 8 -3 10.5 q-12 2 -11 -10.5 Z" fill="#8FE3CB" />
+            <circle cx="35.5" cy="174.5" r="3" fill="#8FE3CB" />
+            <path d="M60.5 188 q5 -4.5 9.5 0 q2.5 5.5 -3 6.5 q-7.5 1 -6.5 -6.5 Z" fill="#FFD766" />
+          </template>
           <path d="M20 150 C18 182 46 203 80 203 C114 203 142 182 140 150 C134 176 110 190 80 190 C50 190 26 176 20 150 Z" fill="#16264D" opacity=".13" />
         </g>
         <template v-if="wear === 'overall'">
@@ -266,15 +287,31 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           <circle cx="105.5" cy="118.5" r="4.2" fill="#FFD766" />
         </template>
         <!-- маленький логотип на кармане или большая «Ухтышка» на груди -->
-        <template v-if="apron && wear !== 'shop' && !mini">
+        <template v-if="(wear === 'apron' || wear === 'overall') && apron && !mini">
           <rect x="54" y="171" width="52" height="21" rx="7.5" :fill="apron.dark" />
           <path transform="translate(60 185) scale(.0362)" :d="WORD" fill="#fff" />
         </template>
         <path v-if="(wear === 'tee' || wear === 'jumper' || wear === 'shop') && !mini" :transform="at.word" :d="WORD" fill="#fff" :stroke="at.wordLine" stroke-width="26" stroke-linejoin="round" paint-order="stroke" />
+        <!-- фартук художника: кисть в кармане и большая «У» -->
+        <template v-if="wear === 'smock' && apron">
+          <g :transform="at.pocket">
+            <g transform="translate(9 -6) rotate(13)">
+              <path d="M-3.4 12 L-2.6 -17 H2.6 L3.4 12 Z" fill="#FFC83D" />
+              <rect x="-3.6" y="-25" width="7.2" height="9" rx="1.6" fill="#C9D5E8" />
+              <path d="M-4.6 -24.5 C-7 -33 -2.5 -38 .5 -45 C4 -38 7.5 -32 4.6 -24.5 Z" fill="#F0407F" />
+              <path d="M-2.4 -31 C-2.2 -34.5 -.6 -37 .4 -40" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".55" />
+            </g>
+            <path d="M-17 -9 H17 V6 A7 7 0 0 1 10 13 H-10 A7 7 0 0 1 -17 6 Z" :fill="apron.dark" />
+            <path d="M-17 -4.5 H17" stroke="#fff" stroke-width="1.8" stroke-dasharray="3.4 2.6" opacity=".75" />
+          </g>
+          <path :transform="at.bigU" :d="U" fill="#fff" />
+        </template>
         <!-- бейдж: «У» и табличка с именем -->
         <g :transform="at.badge">
-          <rect x="-11" y="-11" width="22" height="22" rx="6" fill="#2F80ED" stroke="#fff" stroke-width="2.4" />
-          <path transform="translate(-9.9 -10) scale(.2)" :d="U" fill="#fff" />
+          <template v-if="wear !== 'smock'">
+            <rect x="-11" y="-11" width="22" height="22" rx="6" fill="#2F80ED" stroke="#fff" stroke-width="2.4" />
+            <path transform="translate(-9.9 -10) scale(.2)" :d="U" fill="#fff" />
+          </template>
           <g v-if="plate" transform="translate(0 20)" fill="#1C2740" font-weight="800" text-anchor="middle">
             <template v-if="who === 'main'">
               <rect x="-22.5" y="-6.5" width="45" height="13" rx="4" fill="#fff" />
@@ -312,6 +349,10 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
             <template v-if="who === 'writer'">
               <rect x="-27.5" y="-6.75" width="55" height="13.5" rx="4" fill="#fff" />
               <text x="0" y="3.5" font-size="10.2" textLength="46" lengthAdjust="spacingAndGlyphs">Писатель</text>
+            </template>
+            <template v-if="who === 'designer'">
+              <rect x="-27.5" y="-6.75" width="55" height="13.5" rx="4" fill="#fff" stroke="#E3D2B4" />
+              <text x="0" y="3.5" font-size="10.2" textLength="46" lengthAdjust="spacingAndGlyphs">Дизайнер</text>
             </template>
           </g>
         </g>
@@ -355,6 +396,26 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           <rect x="-2.7" y="-34" width="5.4" height="58" fill="#FFE08A" />
           <rect x="-8" y="24" width="16" height="6" fill="#C9D5E8" />
           <path d="M-8 30 H8 V35 A6 6 0 0 1 2 41 H-2 A6 6 0 0 1 -8 35 Z" fill="#FF7BA5" />
+        </g>
+        <!-- вещи Дизайнера: лупа, ножницы, кисть -->
+        <g v-if="item.loupe" :transform="at.tool">
+          <path d="M0 12 V-18" stroke="#F0407F" stroke-width="9.5" stroke-linecap="round" />
+          <circle cx="0" cy="-41" r="20" fill="#E6F6FF" stroke="#FFC83D" stroke-width="7.5" />
+          <path d="M-11 -43 C-10.5 -48.5 -6 -52 -1 -52.5" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" />
+        </g>
+        <g v-if="item.scissors" :transform="at.tool">
+          <path d="M-4.5 -13 L6 -50 Q10.5 -44 8.5 -35 L4 -11 Z" fill="#C9D5E8" />
+          <path d="M4.5 -13 L-6 -50 Q-10.5 -44 -8.5 -35 L-4 -11 Z" fill="#DDE6F2" />
+          <path d="M2 -12 L-7 6 M-2 -12 L7 6" stroke="#F0407F" stroke-width="6.5" stroke-linecap="round" />
+          <ellipse cx="-9.5" cy="15" rx="7.5" ry="10.5" fill="none" stroke="#F0407F" stroke-width="6" transform="rotate(12 -9.5 15)" />
+          <ellipse cx="9.5" cy="15" rx="7.5" ry="10.5" fill="none" stroke="#F0407F" stroke-width="6" transform="rotate(-12 9.5 15)" />
+          <circle cx="0" cy="-15" r="3" fill="#8C9BB5" />
+        </g>
+        <g v-if="item.brush" :transform="at.tool">
+          <path d="M-3 34 L-4.6 -18 H4.6 L3 34 A3 3 0 0 1 -3 34 Z" fill="#FFC83D" />
+          <rect x="-5.8" y="-30" width="11.6" height="14" rx="2.4" fill="#C9D5E8" />
+          <path d="M-7 -29 C-10.5 -42 -4 -49 .5 -59 C5.5 -49 10.5 -40 7 -29 Z" fill="#F0407F" />
+          <path d="M-3.6 -38 C-3.4 -43 -1 -46.5 .4 -50.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".55" />
         </g>
         <template v-if="item.tag">
           <path d="M112 163 Q121 163 124 170" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" />
@@ -453,10 +514,6 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
               <path d="M-1 6 Q3 -11 15 -27" fill="none" stroke="#CFE2FC" stroke-width="3" stroke-linecap="round" />
             </g>
           </template>
-          <template v-if="who === 'designer'">
-            <path d="M92 6 Q94 -4 101 -7" fill="none" stroke="#C92D66" stroke-width="7" stroke-linecap="round" />
-            <path d="M28 44 C16 16 58 -2 94 3 C130 8 146 28 132 46 Z" fill="#F0407F" />
-          </template>
         </g>
         <!-- уши и голова -->
         <g class="cr-turn" :style="turn.ears">
@@ -472,19 +529,24 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           <g class="cr-turn" :style="turn.eyes">
             <ellipse cx="50.5" :cy="who === 'counter' ? 85.5 : 81" rx="6.2" ry="3.9" fill="#FF8FA8" opacity=".85" />
             <ellipse cx="109.5" :cy="who === 'counter' ? 85.5 : 81" rx="6.2" ry="3.9" fill="#FF8FA8" opacity=".85" />
-            <g v-if="mood !== 'happy' && !asleep" :class="blink && 'cr-blink'" :style="beat">
+            <g v-if="mood !== 'happy' && mood !== 'squint' && !asleep" :class="blink && 'cr-blink'" :style="beat">
               <ellipse cx="62" cy="67" rx="7.3" ry="9.2" fill="#fff" />
               <ellipse cx="98" cy="67" rx="7.3" ry="9.2" fill="#fff" />
             </g>
+            <template v-if="mood === 'squint'">
+              <path d="M54 69 Q62 64 70 69" fill="none" stroke="#fff" stroke-width="5.4" stroke-linecap="round" />
+              <ellipse cx="98" cy="67" rx="7.3" ry="6.2" fill="#fff" />
+              <path d="M89.5 55 Q98 50.5 106 54" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" />
+            </template>
             <path v-if="mood === 'happy'" d="M53.5 70 Q62 56.5 70.5 70 M89.5 70 Q98 56.5 106.5 70" fill="none" stroke="#fff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" />
             <path v-if="asleep" d="M53.5 66 Q62 76.5 70.5 66 M89.5 66 Q98 76.5 106.5 66" fill="none" stroke="#fff" stroke-width="5.4" stroke-linecap="round" />
             <g :transform="who === 'counter' ? 'translate(0 5)' : undefined">
               <ellipse v-if="asleep" cx="80" cy="83" rx="4.2" ry="3.4" fill="#fff" />
-              <path v-if="mood !== 'talk' && mood !== 'think' && !asleep" d="M72.5 80 Q80 87.5 87.5 80" fill="none" stroke="#fff" stroke-width="4.3" stroke-linecap="round" />
+              <path v-if="mood !== 'talk' && mood !== 'think' && mood !== 'squint' && !asleep" d="M72.5 80 Q80 87.5 87.5 80" fill="none" stroke="#fff" stroke-width="4.3" stroke-linecap="round" />
               <g v-if="mood === 'talk'" class="cr-mouth">
                 <rect x="71.5" y="75.5" width="17" height="13" rx="6.5" fill="#fff" />
               </g>
-              <path v-if="mood === 'think'" d="M75 82 L85 82" fill="none" stroke="#fff" stroke-width="4.3" stroke-linecap="round" />
+              <path v-if="mood === 'think' || mood === 'squint'" d="M75 82 L85 82" fill="none" stroke="#fff" stroke-width="4.3" stroke-linecap="round" />
             </g>
             <!-- очки Счётчика -->
             <g v-if="who === 'counter'" fill="none" stroke="#FFC83D" stroke-width="4.8" stroke-linecap="round">
@@ -510,6 +572,19 @@ const bodyStyle = computed(() => ({ animationDelay: `-${(beatNo.value * 0.19).to
           <path d="M27 41 C8 28 22 2 62 -6 C106 -14 151 2 148 27 C146 42 120 46 84 46 C60 46 40 49 27 41 Z" fill="#FF6FA0" />
           <path d="M27 41 C40 49 60 46 84 46 C120 46 146 42 148 27 C140 35 112 37 82 37 C56 37 38 38 21 29 C22 34 24 38 27 41 Z" fill="#DB4680" />
           <path d="M38 14 C46 6 58 1 70 -1" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity=".55" />
+        </g>
+        <!-- берет Дизайнера — такой же, набекрень в другую сторону, со значком «У» -->
+        <g v-if="who === 'designer'" class="cr-turn" :style="turn.hat">
+          <g transform="translate(160 0) scale(-1 1)">
+            <path d="M92 -8 Q92 -15 99 -16" fill="none" stroke="#DB4680" stroke-width="6" stroke-linecap="round" />
+            <path d="M27 41 C8 28 22 2 62 -6 C106 -14 151 2 148 27 C146 42 120 46 84 46 C60 46 40 49 27 41 Z" fill="#FF6FA0" />
+            <path d="M27 41 C40 49 60 46 84 46 C120 46 146 42 148 27 C140 35 112 37 82 37 C56 37 38 38 21 29 C22 34 24 38 27 41 Z" fill="#DB4680" />
+            <path d="M38 14 C46 6 58 1 70 -1" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity=".55" />
+          </g>
+          <g :transform="at.beretU">
+            <circle r="10.5" fill="#2F80ED" stroke="#fff" stroke-width="2.6" />
+            <path transform="translate(-8.4 -8.6) scale(.17)" :d="U" fill="#fff" />
+          </g>
         </g>
         <template v-if="who === 'assessor' && !mini && !head">
           <g :transform="at.earPencil">

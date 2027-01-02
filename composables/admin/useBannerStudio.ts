@@ -1,12 +1,13 @@
 import type { InjectionKey } from 'vue'
 import type { Database, Json } from '@/types'
-import type { Nudges, StudioLook, ToyFacts } from '@/utils/studio/compose'
+import type { Composed, Nudges, StageMoves, StudioLook, ToyFacts } from '@/utils/studio/compose'
 import type { CutKind } from '@/utils/studio/cut.worker'
 import type { Hero } from '@/utils/studio/hero'
 import type { SceneArt } from '@/utils/studio/paint'
 import type { PhraseShelf, ShelfMove } from '@/utils/studio/phrases'
 import type { StudioPlace } from '@/utils/studio/places'
 import type { Nudge, Scene } from '@/utils/studio/scene'
+import type { SetId, Shot } from '@/utils/studio/sets'
 import type { StudioSubject, StudioToy, SubjectRequest } from '@/utils/studio/subject'
 import { computedAsync, useLocalStorage } from '@vueuse/core'
 import { toast } from 'vue-sonner'
@@ -14,14 +15,17 @@ import { useToyCutter } from '@/composables/admin/useToyCutter'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_BANNERS, BUCKET_NAME_BRANDS, BUCKET_NAME_PRODUCT } from '@/constants'
 import { adminFetch } from '@/utils/adminFetch'
-import { HOME_BANNER_PLACES, parsePosterDesign, POSTER_MIN_DISCOUNT, posterSteps } from '@/utils/bannerPoster'
+import { HOME_BANNER_PLACES, parsePosterDesign, POSTER_MIN_DISCOUNT, posterSteps, STAGE_STEPS, stageFile } from '@/utils/bannerPoster'
 import { slugify } from '@/utils/slugify'
-import { compose, emptyLook } from '@/utils/studio/compose'
-import { copyCanvas, loadBitmap, loadLogo, makeHero, toFile } from '@/utils/studio/hero'
+import { paintStage } from '@/utils/studio/backdrop'
+import { compose, emptyLook, SITE_SHEET } from '@/utils/studio/compose'
+import { copyCanvas, loadBitmap, loadLogo, makeHero, readToy, toFile } from '@/utils/studio/hero'
 import { measurePhrase, paintScene, posterFonts, toBlob, toCanvas } from '@/utils/studio/paint'
-import { emptyShelf } from '@/utils/studio/phrases'
+import { emptyShelf, PLAIN } from '@/utils/studio/phrases'
 import { homePlace, placeOf } from '@/utils/studio/places'
 import { noNudge } from '@/utils/studio/scene'
+import { fitsSet, setOf, SHOTS } from '@/utils/studio/sets'
+import { shotOf } from '@/utils/studio/stage'
 import { readSubject, shortName } from '@/utils/studio/subject'
 
 /**
@@ -29,12 +33,21 @@ import { readSubject, shortName } from '@/utils/studio/subject'
  * чём баннер, — берём игрушку, вырезаем с фото, раскладываем на все места.
  * Содержание одно на все места, меняется только раскладка.
  *
- * На сайт уходит не картинка, а строка `banners` и файлы вырезанной игрушки:
- * цену и скидку сайт подставляет сам.
+ * На сайт уходит не картинка, а строка `banners` и файлы вырезанной игрушки —
+ * или листа со сценой, если игрушек несколько и они где-то стоят. Цену и скидку
+ * сайт подставляет сам.
  */
 
 /** Одна вырезка на выбор. */
 export interface CutChoice { kind: CutKind, canvas: HTMLCanvasElement, thumb: string }
+
+/** Игрушка сцены рядом с главной. */
+export interface CrewToy {
+  toy: StudioToy | null
+  photo: string
+  canvas: HTMLCanvasElement
+  facts: ToyFacts
+}
 
 /** Баннер, который собрал робот: его можно показать и взять в работу. */
 export interface StudioVariant {
@@ -44,8 +57,17 @@ export interface StudioVariant {
   cuts: CutChoice[]
   kind: CutKind
   facts: ToyFacts
+  crew: CrewToy[]
   look: StudioLook
 }
+
+/** Лист сцены: холст — чтобы рисовать дальше, адрес — чтобы показать. */
+interface Sheet { canvas: HTMLCanvasElement, url: string }
+
+/** Пикселей в точке листа: пока правят — поменьше, чтобы рисовалось на ходу; в файл — сколько нужно самому крупному. */
+const SHEET_SCALE: Record<'draft' | 'file', Record<Shot, number>> = { draft: { l: 0.8, s: 2 }, file: { l: 2400 / 1760, s: 2 } }
+/** Прозрачная точка: лист ещё рисуется. */
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 
 /** Пока фразы нет, на её месте — эта, чтобы было видно раскладку. */
 const SAMPLE = 'Ваша фраза'
@@ -74,6 +96,12 @@ export function useBannerStudio() {
 
   const look = reactive(emptyLook())
   const nudges = ref<Nudges>({})
+  /** Остальные игрушки сцены. */
+  const crew = shallowRef<CrewToy[]>([])
+  const moves = ref<StageMoves>({})
+  /** Какую игрушку сцены взяли последней: её увеличивает ползунок «Размер». */
+  const picked = ref(0)
+  watch(crew, () => picked.value = 0)
   const place = ref<StudioPlace>('slide')
 
   // ---------- игрушка ----------
@@ -167,6 +195,7 @@ export function useBannerStudio() {
   async function pickPhoto(path: string | null) {
     photo.value = path
     nudges.value = {}
+    moves.value = {}
     Object.assign(look, { face: null, tilt: 0, show: 'auto' })
     dropHero()
     // Быстрая вырезка — сразу на баннер, чистая придёт следом
@@ -176,23 +205,93 @@ export function useBannerStudio() {
 
   async function pickToy(next: StudioToy | null) {
     toy.value = next
+    // Одна игрушка дважды на сцене не нужна
+    crew.value = crew.value.filter(c => c.toy?.id !== next?.id)
     if (subject.value?.about === 'product' && next)
       look.label = shortName(next.name)
     await pickPhoto(next?.photos[0] ?? null)
   }
 
   /** Взять в работу вариант робота. */
-  async function take({ toy: next, photo: path, cuts: pieces, kind: best, look: ready }: StudioVariant) {
+  async function take({ toy: next, photo: path, cuts: pieces, kind: best, crew: others, look: ready }: StudioVariant) {
     cutTurn++
     cutting.value = false
     problem.value = ''
     toy.value = next
     photo.value = path
     nudges.value = {}
+    moves.value = {}
+    crew.value = others
     Object.assign(look, ready)
     cuts.value = pieces
     even.value = true
     await chooseCut(best)
+  }
+
+  // ---------- сцена ----------
+
+  /** Вырезать игрушку для сцены: лучшее, что вышло. */
+  async function cutCrew(next: StudioToy | null, path: string, smart = smartWorks.value): Promise<CrewToy> {
+    const { cuts, best } = await cutPhoto(path, smart).catch(() => cutPhoto(path, false))
+    const { canvas } = cuts.find(c => c.kind === best)!
+    return { toy: next, photo: path, canvas, facts: readToy(canvas) }
+  }
+
+  const staging = ref(false)
+  /** Поставить ещё одну игрушку. `false` — не вышло, причина в `problem`. */
+  async function addToy(next: StudioToy, path = next.photos[0]): Promise<boolean> {
+    const about = subject.value
+    if (!path || next.id === toy.value?.id || crew.value.some(c => c.toy?.id === next.id))
+      return false
+    staging.value = true
+    problem.value = ''
+    try {
+      const ready = await cutCrew(next, path)
+      // Пока вырезали, могли открыть другой баннер
+      if (about !== subject.value)
+        return false
+      crew.value = [...crew.value, ready]
+      moves.value = {}
+      return true
+    }
+    catch (error) {
+      problem.value = (error as Error).message
+      return false
+    }
+    finally {
+      staging.value = false
+    }
+  }
+  function dropToy(i: number) {
+    crew.value = crew.value.filter((_, n) => n !== i)
+    moves.value = {}
+  }
+
+  /** Выбрать сцену руками. Мало игрушек — добавим соседей из того же раздела или бренда. */
+  async function setStage(id: SetId | null) {
+    Object.assign(look, { set: id, accent: null, tilt: 0 })
+    nudges.value = {}
+    moves.value = {}
+    const set = id && setOf(id)
+    if (!set)
+      return
+    crew.value = crew.value.slice(0, set.toys[1] - 1)
+    const spare = (subject.value?.toys ?? []).filter(t => t.id !== toy.value?.id && !crew.value.some(c => c.toy?.id === t.id))
+    while (crew.value.length + 1 < set.toys[0] && spare.length && look.set === id)
+      await addToy(spare.shift()!)
+  }
+
+  /** Сцене не хватает игрушек: пока стоит ровный цвет. */
+  const short = computed(() => {
+    const set = look.set && setOf(look.set)
+    return set && !fitsSet(set, crew.value.length + 1) ? set.toys[0] - crew.value.length - 1 : 0
+  })
+
+  /** Сдвинуть или увеличить игрушку на листе; номер ноль — главная. */
+  function move(shot: Shot, n: number, change: Partial<Nudge>) {
+    const list = [...moves.value[shot] ?? []]
+    list[n] = { ...noNudge(), ...list[n], ...change }
+    moves.value = { ...moves.value, [shot]: list }
   }
 
   // ---------- о чём баннер ----------
@@ -208,6 +307,8 @@ export function useBannerStudio() {
       return false
     subject.value = next
     made.clear()
+    crew.value = []
+    moves.value = {}
     Object.assign(look, emptyLook(), {
       label: next.about === 'link' ? next.name : '',
       sticker: (next.maxDiscount ?? 0) >= POSTER_MIN_DISCOUNT ? 'discount' : 'none',
@@ -233,12 +334,12 @@ export function useBannerStudio() {
   async function readNeighbours() {
     const { data } = await supabase.from('banners').select('placement, design').in('placement', [...HOME_BANNER_PLACES])
     neighbours.value = (data ?? []).flatMap(({ placement, design }) => {
-      const bg = parsePosterDesign(design)?.bg
-      return bg ? [{ placement, bg }] : []
+      const saved = parsePosterDesign(design)
+      return saved ? [{ placement, bg: saved.stage?.wall ?? saved.bg }] : []
     })
   }
 
-  interface Draft { toy: ToyFacts, toyId: string | null, image: string, look: StudioLook, nudges?: Nudges }
+  interface Draft { toy: ToyFacts, toyId: string | null, crew: readonly CrewToy[], image: string, look: StudioLook, nudges?: Nudges, moves?: StageMoves }
 
   /** Цвета, которые на этом месте уже есть. */
   function takenAt(at: StudioPlace): string[] {
@@ -252,6 +353,8 @@ export function useBannerStudio() {
     return compose(at, {
       subject: subject.value,
       ...draft,
+      crew: draft.crew.map(c => c.facts),
+      crewIds: draft.crew.flatMap(c => c.toy?.id ?? []),
       logo: logo.value && { url: logoUrl!, ratio: logo.value.ratio },
       taken: takenAt(at),
       measure: measurePhrase,
@@ -262,25 +365,107 @@ export function useBannerStudio() {
   const draft = (image: string): Draft | null => hero.value && {
     toy: hero.value,
     toyId: toy.value?.id ?? null,
+    crew: crew.value,
     image,
     look: { ...look, phrase: look.phrase.trim() || SAMPLE },
     nudges: nudges.value,
+    moves: moves.value,
   }
 
-  const composed = computed(() => {
+  /** Нарисовать лист сцены; у баннера без сцены его нет. */
+  async function drawSheet({ stage }: Composed, shot: Shot, toys: readonly HTMLCanvasElement[], scale: number): Promise<HTMLCanvasElement | null> {
+    const staged = stage?.sheets[shot]
+    return stage && staged ? paintStage(staged, { set: setOf(stage.set)!, colors: stage, toys }, scale) : null
+  }
+
+  const laid = computed(() => {
     const now = draft(hero.value?.url ?? '')
     return now && layOut(place.value, now)
   })
 
+  // Листы рисуются следом за раскладкой; пока новый не готов, виден прежний
+  const sheets = shallowRef<Partial<Record<Shot, Sheet>>>({})
+  let sheetTurn = 0
+  function showSheets(next: Partial<Record<Shot, Sheet>>) {
+    Object.values(sheets.value).forEach(s => URL.revokeObjectURL(s.url))
+    sheets.value = next
+  }
+  watch(laid, async (now) => {
+    const mine = ++sheetTurn
+    if (!now?.stage || !hero.value)
+      return showSheets({})
+    const toys = [hero.value.canvas, ...crew.value.map(c => c.canvas)]
+    try {
+      const next = await Promise.all((Object.keys(now.stage.sheets) as Shot[]).map(async (shot) => {
+        const canvas = (await drawSheet(now, shot, toys, SHEET_SCALE.draft[shot]))!
+        // Рисуется быстрее, чем жмётся: сдвинули ещё раз — этот уже не нужен
+        return [shot, { canvas, url: mine === sheetTurn ? URL.createObjectURL(await toBlob(canvas, 'image/webp', 0.86)) : '' }] as const
+      }))
+      if (mine === sheetTurn)
+        showSheets(Object.fromEntries(next))
+      else
+        next.forEach(([, s]) => s.url && URL.revokeObjectURL(s.url))
+    }
+    catch (error) {
+      if (mine === sheetTurn)
+        problem.value = (error as Error).message
+    }
+  })
+
+  /** То же с листами: их `BannerPoster` показывает прямо из памяти. */
+  const composed = computed((): Composed | null => {
+    const now = laid.value
+    const stage = now?.card.design.stage
+    if (!now || !stage)
+      return now
+    const { l, s } = sheets.value
+    return { ...now, card: { ...now.card, design: { ...now.card.design, stage: { ...stage, draft: { l: l?.url ?? BLANK, s: s?.url ?? BLANK } } } } }
+  })
+
+  // Листы вариантов робота: один раз на каждое место. Ключ — вид варианта: поменялся вид, нужен и новый лист
+  const drawn = new WeakMap<StudioLook, Map<StudioPlace, HTMLCanvasElement | null>>()
+  const drawnCount = ref(0)
+
+  function sketchOf(variant: StudioVariant, at = place.value) {
+    const done = layOut(at, { toy: variant.facts, toyId: variant.toy?.id ?? null, crew: variant.crew, image: 'sketch', look: variant.look })
+    const scene = done?.scenes[placeOf(at).scenes[0]]
+    const piece = variant.cuts.find(c => c.kind === variant.kind)
+    return done && scene && piece ? { done, scene, piece } : null
+  }
+
+  /** Подготовить лист варианта для выбранного места. */
+  async function prepare(variant: StudioVariant): Promise<void> {
+    const at = place.value
+    const now = sketchOf(variant, at)
+    const ready = drawn.get(variant.look) ?? new Map<StudioPlace, HTMLCanvasElement | null>()
+    if (!now?.done.stage || ready.has(at))
+      return
+    drawn.set(variant.look, ready.set(at, null))
+    const shot = shotOf(now.scene.id)
+    ready.set(at, await drawSheet(now.done, shot, [now.piece.canvas, ...variant.crew.map(c => c.canvas)], SHEET_SCALE.draft[shot]).catch(() => null))
+    drawnCount.value++
+  }
+
+  /** Чем рисовать вариант на выбранном месте; `null` — лист сцены ещё не готов. */
+  function artOf(variant: StudioVariant): { scene: Scene, art: SceneArt } | null {
+    const now = sketchOf(variant)
+    if (!now)
+      return null
+    // Счётчик — чтобы холсты перерисовались, когда лист будет готов
+    const sheet = drawnCount.value >= 0 && now.done.stage ? drawn.get(variant.look)?.get(place.value) ?? null : now.piece.canvas
+    if (!sheet) {
+      void prepare(variant)
+      return null
+    }
+    return { scene: now.scene, art: { bg: now.done.bg, toy: sheet, logo: logo.value?.canvas, code: null, foot: FLYER_FOOT } }
+  }
+
   /** Вариант робота на выбранном месте: рисуем на холст и отдаём раскладку. */
   function sketch(variant: StudioVariant, canvas: HTMLCanvasElement, width: number): Scene | null {
-    const done = layOut(place.value, { toy: variant.facts, toyId: variant.toy?.id ?? null, image: 'sketch', look: variant.look })
-    const scene = done?.scenes[placeOf(place.value).scenes[0]]
-    const piece = variant.cuts.find(c => c.kind === variant.kind)
-    if (!done || !scene || !piece)
-      return null
-    paintScene(canvas, scene, { bg: done.bg, toy: piece.canvas, logo: logo.value?.canvas, code: null, foot: FLYER_FOOT }, width / scene.w)
-    return scene
+    const now = artOf(variant)
+    if (now)
+      paintScene(canvas, now.scene, now.art, width / now.scene.w)
+    return now?.scene ?? null
   }
 
   /** Сдвинуть игрушку или наклейку поверх раскладки. */
@@ -298,27 +483,28 @@ export function useBannerStudio() {
     return encode(link.href, { ecc: 'M', border: 0 }).data
   }, null)
 
-  const art = computed<SceneArt | null>(() => composed.value && hero.value && {
-    bg: composed.value.bg,
-    toy: hero.value.canvas,
-    logo: logo.value?.canvas,
-    code: code.value,
-    foot: FLYER_FOOT,
+  const art = computed<SceneArt | null>(() => {
+    const now = composed.value
+    const picture = now?.stage ? sheets.value[shotOf(placeOf(place.value).scenes[0])]?.canvas : hero.value?.canvas
+    return now && picture ? { bg: now.bg, toy: picture, logo: logo.value?.canvas, code: code.value, foot: FLYER_FOOT } : null
   })
 
   // ---------- готово ----------
 
-  const ready = computed(() => !!composed.value && !!look.phrase.trim() && !cutting.value)
+  const ready = computed(() => !!composed.value && !!look.phrase.trim() && !cutting.value && !staging.value)
   const saving = ref(false)
   const fileName = () => slugify(look.label || subject.value!.name).slice(0, 40).replace(/-$/, '') || 'banner'
 
   /** Баннер картинкой — в полном размере. */
   async function download() {
     const scene = composed.value?.scenes[placeOf(place.value).scenes[0]]
-    if (!scene || !art.value)
+    if (!scene || !art.value || !hero.value)
       return
+    const shot = shotOf(scene.id)
+    // На странице лист уменьшенный, в файл — в полном размере
+    const sheet = await drawSheet(composed.value!, shot, [hero.value.canvas, ...crew.value.map(c => c.canvas)], scene.toy.w / SHOTS[shot].w)
     const canvas = document.createElement('canvas')
-    paintScene(canvas, scene, art.value)
+    paintScene(canvas, scene, sheet ? { ...art.value, toy: sheet } : art.value)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await toBlob(canvas, 'image/png'))
     link.download = `uhti-${fileName()}-${place.value}.png`
@@ -329,7 +515,7 @@ export function useBannerStudio() {
 
   /** Фраза пошла в дело — роботу это образец. Не записалась — баннеру это не мешает. */
   function remember() {
-    onShelf('like', look.phrase.trim()).catch(() => {})
+    onShelf('like', look.phrase.trim(), look.set).catch(() => {})
   }
 
   /** На сайт — спрятанным: показывает его владелец в «Баннерах». */
@@ -340,6 +526,7 @@ export function useBannerStudio() {
       return false
     saving.value = true
     const { canvas, size } = hero.value
+    const toys = [canvas, ...crew.value.map(c => c.canvas)]
     const base = `uhti-${fileName()}-${crypto.randomUUID().slice(0, 8)}`
     const sent: { bucket: string, path: string }[] = []
     const send = async (bucket: string, path: string, file: Blob) => {
@@ -349,7 +536,20 @@ export function useBannerStudio() {
       sent.push({ bucket, path })
     }
     try {
-      await Promise.all(posterSteps(size).map(async side => send(BUCKET_NAME_BANNERS, `${base}-${side}.webp`, await toFile(canvas, side))))
+      const done = layOut(place.value, draft(base)!)!
+      if (done.stage) {
+        for (const shot of Object.keys(done.stage.sheets) as Shot[]) {
+          const whole = (await drawSheet(done, shot, toys, SHEET_SCALE.file[shot]))!
+          // Верх телефонного листа нужен только Stories: на сайте его не видно, а весит он треть файла
+          const high = Math.round(whole.width * SITE_SHEET[shot][1] / SITE_SHEET[shot][0])
+          const sheet = copyCanvas(whole, [0, whole.height - high, whole.width, high])
+          await Promise.all(STAGE_STEPS[shot].map(async width =>
+            send(BUCKET_NAME_BANNERS, stageFile(base, shot, width), await toFile(sheet, width * Math.max(1, high / whole.width), 0.82))))
+        }
+      }
+      else {
+        await Promise.all(posterSteps(size).map(async side => send(BUCKET_NAME_BANNERS, `${base}-${side}.webp`, await toFile(canvas, side))))
+      }
       const sign = logo.value && `banners/${base}`
       if (sign)
         await send(BUCKET_NAME_BRANDS, `${sign}_sm.webp`, await toFile(logo.value!.canvas, 400))
@@ -389,11 +589,17 @@ export function useBannerStudio() {
   // ---------- чему учится робот ----------
 
   const shelf = shallowRef<PhraseShelf>(emptyShelf())
-  async function onShelf(move: ShelfMove, phrase: string) {
-    shelf.value = await adminFetch<PhraseShelf>('/api/admin/banner-studio/shelf', { method: 'POST', body: { move, phrase } })
+  /** `set` — сцена баннера: по ней робот узнаёт вкус владельца; не передали — решение только о фразе. */
+  async function onShelf(move: ShelfMove, phrase: string, set?: SetId | null) {
+    const body = { move, phrase, ...(set === undefined ? {} : { set: set ?? PLAIN }) }
+    shelf.value = await adminFetch<PhraseShelf>('/api/admin/banner-studio/shelf', { method: 'POST', body })
   }
 
-  onScopeDispose(dropHero)
+  onScopeDispose(() => {
+    dropHero()
+    sheetTurn++
+    showSheets({})
+  })
 
   return {
     subject,
@@ -409,6 +615,11 @@ export function useBannerStudio() {
     loaded: cutter.loaded,
     look,
     nudges,
+    crew,
+    moves,
+    picked,
+    staging: readonly(staging),
+    short,
     place,
     composed,
     art,
@@ -423,6 +634,13 @@ export function useBannerStudio() {
     cut,
     chooseCut,
     take,
+    cutCrew,
+    addToy,
+    dropToy,
+    setStage,
+    move,
+    prepare,
+    artOf,
     sketch,
     setHero,
     nudge,

@@ -4,7 +4,7 @@ import { NuxtLink } from '#components'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { useEcommerceTracking } from '@/composables/useEcommerceTracking'
 import { BUCKET_NAME_BANNERS, BUCKET_NAME_BRANDS } from '@/constants'
-import { posterSrcset, posterSteps, posterVars } from '@/utils/bannerPoster'
+import { posterSrcset, posterSteps, posterVars, STAGE_STEPS, stageFile } from '@/utils/bannerPoster'
 
 /**
  * Живой баннер магазина: слайд героя (`look="hero"`) или карточка в ряду
@@ -13,6 +13,10 @@ import { posterSrcset, posterSteps, posterVars } from '@/utils/bannerPoster'
  * Картинка здесь одна — вырезанная игрушка. Фон, фраза, цена и наклейка —
  * обычная вёрстка: цена всегда из каталога, текст читают поиск и озвучка, а
  * слайд не режется по краям ни на каком экране.
+ *
+ * У баннера со сценой (`design.stage`) вместо игрушки лист: фон и игрушки с
+ * тенями одной картинкой. Стоит он на том же месте и в том же масштабе, а слова
+ * и цена всё так же живые.
  *
  * Размеры — в точках макета, одну точку задаёт `--u`. Она считается от коробки
  * баннера, а не от окна, поэтому один и тот же баннер одинаков на телефоне, на
@@ -59,6 +63,53 @@ const toy = computed(() => {
   }
 })
 
+/** Листы сцены: свой у телефонного слайда, общий у остальных видов. */
+const sheets = computed(() => {
+  const { image, design: { stage, places: { s, m, l } } } = props.card
+  if (!stage)
+    return []
+  const px = (n: number) => `${Math.round(n)}px`
+  const sheet = (shot: 'l' | 's', sizes: string, media: string) => {
+    const [width, height] = stage[shot]!
+    const steps = STAGE_STEPS[shot]
+    // Студия: лист только что нарисован, на хранилище его ещё нет
+    const draft = stage.draft?.[shot]
+    return {
+      shot,
+      media,
+      sizes,
+      width,
+      height,
+      src: draft ?? toyUrl(stageFile(image, shot, steps[1])),
+      srcset: draft ? undefined : steps.map(w => `${toyUrl(stageFile(image, shot, w))} ${w}w`).join(', '),
+    }
+  }
+  // Телефоны втрое плотнее обычных экранов: просим файл поменьше, разницы не видно
+  return props.look === 'hero' && l
+    ? [
+        sheet('l', `(min-width: 1536px) ${px(l.w * 1.09)}, (min-width: 1024px) ${px(l.w * 0.9)}, ${px(m.w)}`, '(min-width: 600px), (orientation: landscape)'),
+        ...(stage.s ? [sheet('s', px(s.w * 0.8), '(max-width: 599px) and (orientation: portrait)')] : []),
+      ]
+    : [sheet('l', `(min-width: 1536px) ${px(m.w)}, (min-width: 1280px) ${px(m.w * 0.82)}, (min-width: 1024px) ${px(s.w * 1.45)}, ${px(s.w * 0.7)}`, 'all')]
+})
+
+// Листов два, а нужен один: какой — решает ширина баннера, и ненужный браузер не
+// качает (`display: none` и `lazy`). Первому слайду ждать разметки нельзя — просим заранее
+if (props.eager && props.card.design.stage && !props.card.design.stage.draft) {
+  useHead({
+    link: sheets.value.map(({ shot, media, srcset, sizes, src }) => ({
+      key: `bp-${props.card.id}-${shot}`,
+      rel: 'preload',
+      as: 'image' as const,
+      href: src,
+      imagesrcset: srcset,
+      imagesizes: sizes,
+      media,
+      fetchpriority: 'high' as const,
+    })),
+  })
+}
+
 const logoUrl = computed(() => {
   const { logo } = props.card
   return !logo || /^(?:\/|data:)/.test(logo) ? logo : getVariantUrl(BUCKET_NAME_BRANDS, logo, 'sm')
@@ -101,8 +152,24 @@ function onClick() {
           <span v-if="look === 'card'" class="bp__pill">
             <span v-if="card.count && card.price" class="bp__count">{{ card.count }}&nbsp;</span>{{ card.price || card.count || 'Смотреть' }}
           </span>
+          <template v-if="card.design.stage">
+            <span v-for="sheet in withToy ? sheets : []" :key="sheet.shot" :class="`bp__shot--${sheet.shot}`">
+              <img
+                class="bp__toy bp__sheet"
+                :src="sheet.src"
+                :srcset="sheet.srcset"
+                :sizes="sheet.sizes"
+                :width="sheet.width"
+                :height="sheet.height"
+                alt=""
+                decoding="async"
+                loading="lazy"
+                :fetchpriority="eager ? 'high' : undefined"
+              >
+            </span>
+          </template>
           <img
-            v-if="withToy"
+            v-else-if="withToy"
             class="bp__toy"
             :src="toy.src"
             :srcset="toy.srcset"
@@ -191,6 +258,24 @@ function onClick() {
         calc(var(--sh) * 1.7 * var(--u)) calc(var(--sh) * 1.6 * var(--u)) calc(var(--sh) * 1.3 * var(--u))
           rgb(0 0 0 / 0.1)
       );
+  }
+
+  /* Лист сцены: тени на нём уже нарисованы, а край сливается с цветом баннера.
+     Он шире самого баннера, и `min-width` здесь не лишний: на локальном сервере
+     слои стилей идут в другом порядке, и общее `max-width: 100%` побеждает */
+  .bp__sheet {
+    min-width: calc(var(--w) * var(--u));
+    filter: none;
+    transform: translateX(-50%);
+  }
+
+  .bp__shot--l,
+  .bp__shot--s {
+    display: contents;
+  }
+
+  .bp--hero .bp__shot--l {
+    display: none;
   }
 
   .bp__mark {
@@ -335,6 +420,14 @@ function onClick() {
       top: 50%;
       transform: translateY(-50%);
     }
+
+    .bp--hero .bp__shot--l {
+      display: contents;
+    }
+
+    .bp--hero .bp__shot--s {
+      display: none;
+    }
   }
 
   /* Компьютер */
@@ -352,6 +445,23 @@ function onClick() {
       --sh: 24;
       --plate: 80;
       --label: 38;
+    }
+
+    /* Лист со сценой уже экрана — бока тают в цвет баннера; шире — виден целиком.
+       Зазор слева и справа считаем от окна: баннер стоит в нём посередине */
+    .bp--hero .bp__sheet {
+      --left: calc(50vw + 50cqw + (var(--x) - var(--w) / 2) * var(--u));
+      --right: calc(50vw - 50cqw - (var(--x) + var(--w) / 2) * var(--u));
+      --soft: calc(var(--w) * 0.09 * var(--u));
+      --melt: linear-gradient(
+        90deg,
+        transparent,
+        #000 clamp(0px, var(--left) * 9999, var(--soft)),
+        #000 calc(100% - clamp(0px, var(--right) * 9999, var(--soft))),
+        transparent
+      );
+      -webkit-mask-image: var(--melt);
+      mask-image: var(--melt);
     }
   }
 
@@ -480,7 +590,7 @@ function onClick() {
   }
 
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    a.bp--card:hover .bp__toy {
+    a.bp--card:hover .bp__toy:not(.bp__sheet) {
       scale: 1.05;
     }
   }

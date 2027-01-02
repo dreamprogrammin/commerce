@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { toPosterCard } from '@/utils/bannerPoster'
 import { compose, emptyLook } from '@/utils/studio/compose'
 import { plainIdeas, readDrafts, readLooks, readPicks, toIdeaRequest } from '@/utils/studio/ideas'
+import { FIRST_LESSONS } from '@/utils/studio/lessons'
 import { addFound, emptyShelf, moveOnShelf, parseShelf, phraseProblem, provenBy, samePhrase } from '@/utils/studio/phrases'
 import { homePlace } from '@/utils/studio/places'
 import { mapToy } from '@/utils/studio/scene'
@@ -56,22 +57,56 @@ describe('ответ робота', () => {
     expect(drafts.map(d => d.phrase)).toEqual(['Гулять не надо', 'Спою, если попросишь'])
   })
 
+  const A = '0b5f3a52-1d3c-4e0f-9a55-3c6f0a1b2c3d'
+  const B = '1b5f3a52-1d3c-4e0f-9a55-3c6f0a1b2c3d'
+  const C = '2b5f3a52-1d3c-4e0f-9a55-3c6f0a1b2c3d'
+  /** На листе по два фото трёх игрушек. */
+  const cells = [A, A, B, B, C, C]
+  const pick = { n: 1, set: 'plain', toys: [{ photo: 2, spare: 1 }], show: 'whole', tilt: 6, color: 'синий', accent: 'auto', sticker: 'discount', label: 'Робот-собака с очень длинным именем', why: 'Сразу понятно' }
+
   it('номера с листа переводим в свои, чужие номера и цвета не берём', () => {
-    const pick = { n: 1, photo: 2, spare: 3, show: 'whole', tilt: 6, color: 'синий', sticker: 'discount', label: 'Робот-собака с очень длинным именем', why: 'Сразу понятно' }
-    const ideas = readPicks({ picks: [pick, { ...pick, n: 9 }, { ...pick, photo: 7 }, { ...pick, n: 1 }, { ...pick, n: 2, spare: 2, color: 'auto', tilt: 90, sticker: 'text', show: '?' }] }, drafts, 4)
+    const ideas = readPicks({ picks: [pick, { ...pick, n: 9 }, { ...pick, toys: [{ photo: 7, spare: 7 }] }, { ...pick, n: 1 }, { ...pick, n: 2, toys: [{ photo: 2, spare: 2 }], color: 'auto', tilt: 90, sticker: 'text', show: '?' }] }, drafts, cells)
     expect(ideas).toHaveLength(2)
-    expect(ideas[0]).toMatchObject({ phrase: 'Гулять не надо', photo: 1, spare: 2, show: 'whole', tilt: 6, bg: '#2f6fff', sticker: 'discount' })
+    expect(ideas[0]).toMatchObject({ phrase: 'Гулять не надо', set: null, photo: 1, spare: 0, crew: [], show: 'whole', tilt: 6, bg: '#2f6fff', sticker: 'discount' })
     expect(ideas[0]!.label.length).toBeLessThanOrEqual(20)
     expect(ideas[1]).toMatchObject({ phrase: 'Спою, если попросишь', spare: null, bg: null, tilt: 0, sticker: 'none', show: 'auto' })
   })
 
+  it('на сцену встаёт столько игрушек, сколько на ней мест', () => {
+    const toys = [{ photo: 1, spare: 2 }, { photo: 3, spare: 3 }, { photo: 5, spare: 6 }]
+    const stage = (set: string, list = toys) => readPicks({ picks: [{ ...pick, set, toys: list }] }, drafts, cells)[0]!
+    expect(stage('cubes')).toMatchObject({ set: 'cubes', photo: 0, spare: 1, crew: [{ photo: 2, spare: null }, { photo: 4, spare: 5 }] })
+    // Подарков хватает на двоих, ровному цвету нужен один
+    expect(stage('gifts').crew).toHaveLength(1)
+    expect(stage('plain').crew).toHaveLength(0)
+    // Троих на кубы не набралось, а такой сцены нет вовсе
+    expect(stage('cubes', toys.slice(0, 2))).toMatchObject({ set: 'arc', crew: [{ photo: 2 }] })
+    expect(stage('beach')).toMatchObject({ set: null, crew: [] })
+  })
+
+  it('одна игрушка дважды на сцену не встаёт', () => {
+    const [idea] = readPicks({ picks: [{ ...pick, set: 'arc', toys: [{ photo: 1, spare: 1 }, { photo: 2, spare: 2 }, { photo: 1, spare: 1 }, { photo: 6, spare: 6 }] }] }, drafts, cells)
+    expect([idea!.photo, ...idea!.crew.map(c => c.photo)]).toEqual([0, 5])
+  })
+
+  it('второй цвет — из пары к стене', () => {
+    const accent = (change: object) => readPicks({ picks: [{ ...pick, set: 'arc', ...change }] }, drafts, cells)[0]!.accent
+    expect(accent({ accent: 'жёлтый' })).toBe('#ffd300')
+    expect(accent({ accent: 'светлый' })).toBe('#bfe0ff')
+    expect(accent({ accent: 'жёлтый', color: 'auto' })).toBeNull()
+    expect(accent({ accent: 'жёлтый', set: 'plain' })).toBeNull()
+  })
+
   it('редактор не ответил — фразы не пропадают', () => {
-    expect(readPicks(undefined, drafts, 4)).toEqual([])
-    expect(plainIdeas(drafts, true)).toMatchObject([{ phrase: 'Гулять не надо', photo: 0, sticker: 'discount' }, { phrase: 'Спою, если попросишь' }])
+    expect(readPicks(undefined, drafts, cells)).toEqual([])
+    expect(plainIdeas(drafts, true)).toMatchObject([{ phrase: 'Гулять не надо', photo: 0, set: null, sticker: 'discount' }, { phrase: 'Спою, если попросишь' }])
   })
 
   it('взгляд на картинки: лишние номера не ломают', () => {
-    expect(readLooks({ banners: [{ n: 2, cut: 'dirty', sticker: 'ok' }, { n: 2, cut: 'clean' }, { n: 5, cut: 'dirty' }] }, 3)).toEqual([{ n: 1, dirty: true, hides: false }])
+    expect(readLooks({ banners: [{ n: 2, dirty: [2, 2, 9], sticker: 'ok', stage: 'lost' }, { n: 2, dirty: [] }, { n: 5, dirty: [1] }, { n: 3, sticker: 'hides', stage: 'ok' }] }, 3)).toEqual([
+      { n: 1, dirty: [1], hides: false, fault: 'lost' },
+      { n: 2, dirty: [], hides: true, fault: null },
+    ])
     expect(readLooks(null, 3)).toEqual([])
   })
 })
@@ -114,13 +149,27 @@ describe('полка', () => {
   })
   it('испорченная строка в базе — пустая полка, а не ошибка', () => {
     expect(parseShelf(null)).toEqual(emptyShelf())
-    expect(parseShelf({ found: [{ phrase: 'без приёма' }], taken: 'нет', liked: [1, ' Да '], rejected: {} })).toEqual({ ...emptyShelf(), liked: ['Да'] })
+    expect(parseShelf({ found: [{ phrase: 'без приёма' }], taken: 'нет', liked: [1, ' Да '], rejected: {}, sets: { arc: 'много', beach: [1, 1] } })).toEqual({ ...emptyShelf(), liked: ['Да'], sets: { arc: [0, 0] } })
+  })
+  it('на прежней полке уроков о сценах нет — кладём первые; убранные владельцем не возвращаются', () => {
+    const old = parseShelf({ found: [], taken: [], liked: ['Да'], rejected: [] })
+    expect(old.scenes).toEqual(FIRST_LESSONS)
+    const less = moveOnShelf(old, 'forget', FIRST_LESSONS[0]!.idea)
+    expect(less.scenes).toEqual(FIRST_LESSONS.slice(1))
+    expect(parseShelf(JSON.parse(JSON.stringify({ ...less, scenes: [] }))).scenes).toEqual([])
+  })
+  it('вкус владельца: какие сцены берёт, от каких отказывается', () => {
+    let shelf = moveOnShelf(emptyShelf(), 'like', 'Гулять не надо', 'arc')
+    shelf = moveOnShelf(shelf, 'like', 'Накорми меня', 'arc')
+    shelf = moveOnShelf(shelf, 'reject', 'Мир детства', 'snow')
+    shelf = moveOnShelf(shelf, 'forget', 'Накорми меня', 'arc')
+    expect(shelf.sets).toEqual({ arc: [2, 0], snow: [0, 1] })
   })
 })
 
 describe('баннер целиком', () => {
   const data = new Uint8ClampedArray(100 * 100 * 4).fill(255)
-  const toy = { size: [100, 100] as [number, number], map: mapToy({ data, width: 100, height: 100 }), rank: [{ hex: '#ffd300', score: 1, lost: 0 }, { hex: '#6b4eff', score: 0.5, lost: 0 }] }
+  const toy = { size: [100, 100] as [number, number], map: mapToy({ data, width: 100, height: 100 }), duo: [], rank: [{ hex: '#ffd300', score: 1, lost: 0 }, { hex: '#6b4eff', score: 0.5, lost: 0 }] }
   const subject = { about: 'product' as const, id: 'p', name: 'Робот-собака S-Cyber Dog', href: '/catalog/products/x', logo: null, count: 1, minPrice: 13490, maxPrice: 13490, minDiscount: 15, maxDiscount: 15, toys: [] }
   const make = (place: 'slide' | 'card' | 'post', change = {}) => compose(place, { subject, toyId: 'p', image: 'x', toy, look: { ...emptyLook(), phrase: 'Гулять не надо', label: 'Робот-собака', ...change }, measure: t => t.length * 0.62 })!
 

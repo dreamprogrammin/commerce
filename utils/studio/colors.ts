@@ -31,13 +31,10 @@ function toLab(r: number, g: number, b: number): Lab {
   ]
 }
 
-const COLORS = POSTER_COLORS.map(({ hex }) => ({
-  hex,
-  lab: toLab(...[1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16)) as Lab),
-}))
+const POSTER = POSTER_COLORS.map(c => c.hex as string)
 
-/** Восемь цветов, лучший — первым. */
-export function rankColors({ data, width, height }: Pixels): ColorFit[] {
+/** Восемь цветов магазина или другие, `hexes`; лучший — первым. */
+export function rankColors({ data, width, height }: Pixels, hexes: readonly string[] = POSTER): ColorFit[] {
   const step = Math.max(1, Math.max(width, height) / 220)
   const w = Math.floor(width / step)
   const h = Math.floor(height / step)
@@ -60,7 +57,8 @@ export function rankColors({ data, width, height }: Pixels): ColorFit[] {
   }
   const hue = Math.atan2(sumB, sumA)
   const n = Math.max(1, edge.length)
-  return COLORS.map(({ hex, lab: [L, A, B] }) => {
+  return hexes.map((hex) => {
+    const [L, A, B] = toLab(...[1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16)) as Lab)
     let sum = 0
     let lost = 0
     for (const [l, a, b] of edge) {
@@ -92,6 +90,14 @@ export function pickColor(rank: readonly ColorFit[], { dark = false, taken = [] 
     .filter(c => c === best || (c.lost < MAY_LOSE && c.score > best.score - CLOSE))
     .reduce((a, b) => count(b.hex) < count(a.hex) ? b : a)
     .hex
+}
+
+/** Несколько игрушек на одном фоне: каждой должно быть хорошо, поэтому потери — у худшей. */
+export function rankTogether(ranks: readonly (readonly ColorFit[])[]): ColorFit[] {
+  return ranks[0]!.map(({ hex }) => {
+    const own = ranks.map(rank => rank.find(c => c.hex === hex)!)
+    return { hex, score: own.reduce((sum, c) => sum + c.score, 0) / own.length, lost: Math.max(...own.map(c => c.lost)) }
+  }).sort((a, b) => b.score - a.score)
 }
 
 /** Сольётся ли игрушка с этим цветом — проверка того, что выбрал робот или человек. */

@@ -5,6 +5,7 @@ import type { LibraryShelfId } from '@/utils/libraryScene'
 import type { LibraryPour } from '@/utils/libraryStage'
 import { useElementSize } from '@vueuse/core'
 import { useInjectedAgentWork } from '@/composables/admin/useAgentWork'
+import { useBannerShelf } from '@/composables/admin/useBannerShelf'
 import { useBuyerWords } from '@/composables/admin/useBuyerWords'
 import { useLibraryStage } from '@/composables/admin/useLibraryStage'
 import { libraryUpdated } from '@/utils/libraryFacts'
@@ -15,8 +16,8 @@ import { LIBRARY_DESK, LIBRARY_PHONE, LIBRARY_WIDE } from '@/utils/libraryScene'
  * 23.12.2026), вместо «Команды агентов» и «Как это работает».
  *
  * Здесь только данные и кнопки: обход и наливы — из макета админки (useAgentWork),
- * кто куда идёт — useLibraryStage, рисует LibraryBoard. Свой запрос один — «Как
- * ищут покупатели», общий с карточкой AkBuyerWords.
+ * кто куда идёт — useLibraryStage, рисует LibraryBoard. Свои запросы — «Как ищут
+ * покупатели», общий с карточкой AkBuyerWords, и полка «Студии баннеров».
  */
 const props = defineProps<{
   /** Ответ /api/admin/ai-knowledge; null — ещё грузится */
@@ -31,6 +32,15 @@ const emit = defineEmits<{
 
 const { data: buyer, refresh: rereadWords } = useBuyerWords()
 const words = computed(() => buyer.value ? (buyer.value.state === 'ok' ? buyer.value.kinds : []).flatMap(k => k.words) : null)
+
+const { data: banners, refresh: rereadBanners } = useBannerShelf()
+// Фразы разбирают в студии: вернулись оттуда — перечитать
+let left = false
+onDeactivated(() => (left = true))
+onActivated(() => {
+  if (left)
+    rereadBanners()
+})
 
 const work = useInjectedAgentWork()
 // Оценщик посмотрел выдачу Google — слов прибавилось
@@ -48,6 +58,7 @@ const source = computed<LibrarySource>(() => ({
   pour: pour.value,
   buy: work.buy.steps.value,
   atCouncil: work.atCouncil.value,
+  banners: banners.value,
 }))
 
 // Раскладку выбирает своё место, а не окно: слева ещё меню админки
@@ -82,7 +93,7 @@ function refresh(tubes: LibraryPour[]) {
       <AdminLibraryRoad :road="panel ? page.road : null" />
       <AdminLibraryLog :log="page.log" :money="page.money" :loading="!panel" />
     </div>
-    <AdminLibraryPanel v-if="shelf && panel" :key="shelf" :shelf="shelf" :panel="panel" :total="page.counts[shelf]" :updated="updated[shelf] ?? null" :phone="phone" :reload="reload" @close="shelf = null" />
+    <AdminLibraryPanel v-if="shelf && panel" :key="shelf" :shelf="shelf" :panel="panel" :total="page.counts[shelf]" :updated="updated[shelf] ?? null" :phone="phone" :reload="reload" :banners="banners ?? null" @close="shelf = null" />
   </div>
 </template>
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AkEntity, AkPanel, AkPhrase, AkRule, AkScope } from '@/utils/aiKnowledge'
 import type { LibraryShelfId } from '@/utils/libraryScene'
+import type { FoundPhrase, PhraseShelf } from '@/utils/studio/phrases'
 import { onKeyStroke } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import { adminFetch } from '@/utils/adminFetch'
@@ -13,7 +14,8 @@ import { scImpressions } from '@/utils/searchConsole'
  * Панель полки «Библиотеки Ухтышки» — макет LibraryBoard.dc.html (Claude Design,
  * 23.12.2026): справа, на телефоне снизу. У всех полок — что здесь лежит, кто
  * приносит, кто берёт, когда обновилось; у «Запросов из Google», «Не использовать»
- * и «Ваших правил» ещё и список с кнопками.
+ * и «Ваших правил» ещё и список с кнопками. Фразы для баннеров здесь только
+ * читают: разбирают их в «Студии баннеров», туда ведёт ссылка внизу.
  *
  * Правит те же адреса, что карточки ниже на странице, и просит её перечитать знания.
  */
@@ -26,6 +28,8 @@ const props = defineProps<{
   updated: string | null
   phone: boolean
   reload: () => Promise<unknown>
+  /** Полка «Фразы для баннеров»; null — ещё не прочитана */
+  banners: PhraseShelf | null
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -122,6 +126,22 @@ async function giveBack(r: AkRule) {
   if (await save(() => adminFetch(`${RULES}/${r.id}`, { method: 'DELETE' }), 'Не удалось вернуть'))
     toast.success(`«${r.text}» вернули — ИИ снова его видит`, { description: 'Агент его больше не спрячет' })
 }
+
+// ---------- «Фразы для баннеров» ----------
+
+const trick = (p: FoundPhrase) => ({ text: `«${p.phrase}»`, note: [p.who, p.trick].filter(Boolean).join(' · ') })
+const plain = (text: string) => ({ text, note: '' })
+const phrasesOf = computed(() => {
+  const s = props.banners
+  return s
+    ? [
+        { name: 'Робот принёс — брать?', rows: s.found.map(trick) },
+        { name: 'Приёмы с чужих баннеров', rows: s.taken.map(trick) },
+        { name: 'Наши удачные', rows: s.liked.map(plain) },
+        { name: 'Больше не предлагать', rows: s.rejected.map(plain) },
+      ].filter(part => part.rows.length)
+    : []
+})
 
 /** Поле открылось — сразу можно писать */
 const vFocus = { mounted: (el: HTMLElement) => el.focus() }
@@ -266,6 +286,22 @@ async function add() {
               </button>
             </template>
           </form>
+        </template>
+
+        <template v-if="shelf === 'banners'">
+          <div v-if="phrasesOf.length" class="lb-list">
+            <template v-for="part in phrasesOf" :key="part.name">
+              <h3>{{ part.name }}</h3>
+              <div v-for="r in part.rows" :key="r.text" class="lb-item lb-trick" data-testid="library-banner-phrase">
+                <span><span>{{ r.text }}</span><small v-if="r.note">{{ r.note }}</small></span>
+              </div>
+            </template>
+          </div>
+          <p class="lb-studio">
+            <NuxtLink to="/admin/banner-studio#phrases" class="lb-line" @click="emit('close')">
+              Открыть студию →
+            </NuxtLink>
+          </p>
         </template>
       </aside>
     </div>

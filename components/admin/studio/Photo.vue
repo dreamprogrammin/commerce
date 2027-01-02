@@ -5,7 +5,7 @@ import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { trimCanvas } from '@/utils/studio/hero'
 
-/** Шаг 2: какая игрушка, с какого фото и как вырезана. */
+/** Настройки «Игрушка»: какая, с какого фото и как вырезана. */
 const { subject, toy, photo, cuts, kind, even, hero, cutting, step, loaded, composed, pickToy, pickPhoto, cut, chooseCut, setHero } = useStudio()
 const { getVariantUrl } = useSupabaseStorage()
 
@@ -17,7 +17,7 @@ const status = computed(() => step.value === 'model'
   ? `Качаем нейросеть: ${Math.round(loaded.value * 100)}%. Это один раз, дальше она лежит в браузере`
   : step.value === 'think' ? 'Вырезаем, это около 10 секунд…' : 'Вырезаем…')
 
-const own = ref<string | null>(null)
+const own = ref<string | null>(photo.value?.startsWith('blob:') ? photo.value : null)
 function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -41,97 +41,53 @@ function onErased(canvas: HTMLCanvasElement) {
 </script>
 
 <template>
-  <Card class="py-0">
-    <CardContent class="p-4">
-      <h2 class="font-semibold">
-        Игрушка на баннере
-      </h2>
-
-      <AdminStudioToySearch v-if="subject?.about === 'link'" class="mt-3" @pick="pickToy" />
-
-      <template v-if="subject && subject.about !== 'product' && subject.about !== 'link'">
-        <p v-if="!subject.toys.length" class="mt-2 text-sm text-muted-foreground">
-          Здесь сейчас нет игрушек в наличии с фото — баннер не покажется.
-        </p>
-        <div v-else class="mt-3 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Игрушка">
-          <button
-            v-for="item in subject.toys"
-            :key="item.id"
-            type="button"
-            class="size-16 shrink-0 rounded-lg border bg-white p-0.5"
-            :class="{ 'ring-2 ring-primary': item.id === toy?.id }"
-            :title="item.name"
-            :aria-label="item.name"
-            :aria-pressed="item.id === toy?.id"
-            @click="pickToy(item)"
-          >
-            <img :src="thumb(item.photos[0]!)" alt="" loading="lazy" class="size-full rounded-md object-contain">
-          </button>
-        </div>
-      </template>
-
-      <p class="mt-4 text-sm font-medium">
-        Фото
-      </p>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <button
-          v-for="(path, i) in photos"
-          :key="path"
-          type="button"
-          class="size-16 rounded-lg border bg-white p-0.5"
-          :class="{ 'ring-2 ring-primary': path === photo }"
-          :aria-label="`Фото ${i + 1}`"
-          :aria-pressed="path === photo"
-          data-testid="studio-photo"
-          @click="pickPhoto(path)"
-        >
-          <img :src="thumb(path)" alt="" loading="lazy" class="size-full rounded-md object-contain">
+  <div class="sb-group">
+    <template v-if="subject?.about === 'link'">
+      <h4>Игрушка</h4>
+      <AdminStudioToySearch class="sb-small" @pick="pickToy" />
+    </template>
+    <template v-else-if="subject && subject.toys.length > 1">
+      <h4>Игрушка</h4>
+      <div class="sb-tiles sb-row-tiles" role="group" aria-label="Игрушка">
+        <button v-for="item in subject.toys" :key="item.id" type="button" class="sb-tile" :title="item.name" :aria-label="item.name" :aria-pressed="item.id === toy?.id" @click="pickToy(item)">
+          <img :src="thumb(item.photos[0]!)" alt="" loading="lazy">
         </button>
-        <label class="flex size-16 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-[11px] leading-none text-muted-foreground hover:bg-muted">
-          <Icon name="lucide:upload" class="size-4" />
-          Своё
-          <input type="file" accept="image/*" class="sr-only" @change="onFile">
-        </label>
       </div>
+    </template>
 
-      <template v-if="photo">
-        <p class="mt-4 text-sm font-medium">
-          Вырезка
-        </p>
-        <div class="mt-2 flex flex-wrap gap-2">
-          <button
-            v-for="item in cuts"
-            :key="item.kind"
-            type="button"
-            class="w-20 rounded-lg border p-1 text-xs"
-            :class="{ 'ring-2 ring-primary': item.kind === kind }"
-            :aria-pressed="item.kind === kind"
-            data-testid="studio-cut"
-            @click="chooseCut(item.kind)"
-          >
-            <img :src="item.thumb" alt="" class="h-16 w-full rounded-md object-contain p-1" :style="{ background: composed?.bg }">
-            <span class="mt-1 block">{{ CUT_NAMES[item.kind] }}</span>
-          </button>
-        </div>
-        <p v-if="cutting" class="mt-2 text-sm text-muted-foreground" role="status">
-          {{ status }}
-        </p>
-        <p v-else-if="!even && !isSmart" class="mt-2 text-sm text-amber-700">
-          Фон на этом фото неровный. Возьмите другое фото или вырежьте умнее.
-        </p>
-        <div class="mt-3 flex flex-wrap gap-2">
-          <Button v-if="!isSmart" variant="outline" size="sm" :disabled="cutting" @click="cut(true)">
-            <Icon name="lucide:wand-sparkles" class="size-4" />
-            Вырезать умнее
-          </Button>
-          <Button variant="outline" size="sm" :disabled="cutting || !hero" @click="erasing = true">
-            <Icon name="lucide:eraser" class="size-4" />
-            Подчистить
-          </Button>
-        </div>
-      </template>
+    <h4>Фото</h4>
+    <div class="sb-tiles">
+      <button v-for="(path, i) in photos" :key="path" type="button" class="sb-tile" :aria-label="`Фото ${i + 1}`" :aria-pressed="path === photo" data-testid="studio-photo" @click="pickPhoto(path)">
+        <img :src="thumb(path)" alt="" loading="lazy">
+      </button>
+      <label class="sb-tile sb-own"><Icon name="lucide:upload" class="size-4" />Своё<input type="file" accept="image/*" class="sb-hide" @change="onFile"></label>
+    </div>
 
-      <AdminStudioEraser v-if="erasing && hero" :canvas="hero.canvas" :bg="composed?.bg ?? '#0f9d8a'" @done="onErased" @close="erasing = false" />
-    </CardContent>
-  </Card>
+    <template v-if="photo">
+      <h4>Вырезка</h4>
+      <div v-if="cuts.length" class="sb-tiles">
+        <button v-for="item in cuts" :key="item.kind" type="button" class="sb-cutout" :aria-pressed="item.kind === kind" data-testid="studio-cut" @click="chooseCut(item.kind)">
+          <span :style="{ background: composed?.bg }"><img :src="item.thumb" alt=""></span>{{ CUT_NAMES[item.kind] }}
+        </button>
+      </div>
+      <p v-if="cutting" class="sb-tip" role="status">
+        {{ status }}
+      </p>
+      <p v-else-if="!even && !isSmart" class="sb-warn">
+        Фон на этом фото неровный. Возьмите другое фото или вырежьте умнее.
+      </p>
+      <div class="sb-line">
+        <button v-if="!isSmart" type="button" class="sb-btn" :disabled="cutting" @click="cut(true)">
+          <Icon name="lucide:wand-sparkles" class="size-4" />
+          Вырезать умнее
+        </button>
+        <button type="button" class="sb-btn" :disabled="cutting || !hero" @click="erasing = true">
+          <Icon name="lucide:eraser" class="size-4" />
+          Подчистить
+        </button>
+      </div>
+    </template>
+
+    <AdminStudioEraser v-if="erasing && hero" :canvas="hero.canvas" :bg="composed?.bg ?? '#0f9d8a'" @done="onErased" @close="erasing = false" />
+  </div>
 </template>

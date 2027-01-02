@@ -69,10 +69,12 @@ export interface LibraryFx {
   sheet: boolean
   /** Дверь «Умный закуп» открыта */
   door: boolean
+  /** Дверь «Студия баннеров» открыта */
+  studio: boolean
 }
 
 /** Дело сделано на сцене: карточки встали, бумажки в шкафу, лист в лотке */
-export type LibraryEvent = LibraryPour | 'stops' | 'list' | 'examples' | 'draft' | 'words' | 'paid'
+export type LibraryEvent = LibraryPour | 'stops' | 'list' | 'examples' | 'draft' | 'words' | 'paid' | 'banners'
 
 /** Чем кончилась работа: fail — не вышло, empty — вышло, но нести нечего; mail — по каким трубам почта и правда пришла */
 export interface LibraryDone { fail?: boolean, empty?: boolean, mail?: readonly LibraryPour[] }
@@ -132,7 +134,7 @@ export class LibraryStage {
   // ---------- покой ----------
 
   private quiet(): LibraryFx {
-    return { lever: false, mail: { gsc: 'in', merchant: 'in', dfs: 'in' }, burst: {}, swap: false, locked: true, list: false, pile: false, taken: false, verdict: false, sheet: false, door: false }
+    return { lever: false, mail: { gsc: 'in', merchant: 'in', dfs: 'in' }, burst: {}, swap: false, locked: true, list: false, pile: false, taken: false, verdict: false, sheet: false, door: false, studio: false }
   }
 
   /** Как держится дома: спит, машет владельцу, показывает на рычаг */
@@ -152,9 +154,9 @@ export class LibraryStage {
     return {
       id,
       x: home.x,
-      y: this.L.floor[1]!.y - home.up,
+      y: this.L.floor[home.floor ?? 1]!.y - home.up,
       z: home.z,
-      floor: 1,
+      floor: home.floor ?? 1,
       ms: 0,
       ease: 'line',
       ...this.manner(id),
@@ -683,21 +685,26 @@ export class LibraryStage {
       await c.wait(400)
   }
 
-  /** «Гости»: Оценщик приносит слова или встречает платную капсулу, Описатель забирает слова, правила и эталоны */
+  /** «Гости»: Оценщик приносит слова или встречает платную капсулу, Описатель забирает слова, правила и эталоны, Дизайнер — из своей двери внизу — приносит фразы */
   async visit(kind: LibraryVisit, on: (event: LibraryEvent) => void = () => {}): Promise<void> {
     const { robot, route } = LIBRARY_VISITS[kind]
     const c = this.cue(robot)
     const { L, fx } = this
     const { run } = LIBRARY_SPEED
     const b = this.bots[robot]
-    const byLift = !L.door
+    const own = kind === 'banners'
+    const byLift = !own && !L.door
+    const home = L.homes[robot]
     // У полки не спешит: облако надо успеть прочесть
     const stay = (ms: number) => c.wait(ms * this.pace)
-    fx.door = !byLift
+    if (own)
+      fx.studio = true
+    else
+      fx.door = !byLift
     this.worker = robot
     c.show()
     await c.wait(byLift ? 0 : 450)
-    Object.assign(b, { shown: true, home: false, z: GAP, mood: 'calm', pose: 'rest', x: byLift ? L.lift.loaded : L.homes[robot].x, y: L.floor[1]!.y, floor: 1, ms: 0, cart: { load: kind === 'words' ? 'cards' : 'empty', dx: byLift ? L.cart.lift : L.cart.walk } })
+    Object.assign(b, { shown: true, home: false, z: GAP, mood: 'calm', pose: 'rest', x: byLift ? L.lift.loaded : home.x, y: L.floor[home.floor ?? 1]!.y, floor: home.floor ?? 1, ms: 0, cart: { load: kind === 'words' || own ? 'cards' : 'empty', dx: byLift ? L.cart.lift : L.cart.walk } })
     c.show()
     await c.wait(120)
     for (const [i, stop] of route.entries()) {
@@ -705,14 +712,14 @@ export class LibraryStage {
       Object.assign(b, { mood: 'work', look: kind === 'paid' ? { x: -0.7, y: -0.5 } : { x: -0.4, y: 0 } })
       if (!i)
         this.say = { who: robot, at: stop }
-      if (kind === 'words') {
+      if (kind === 'words' || kind === 'banners') {
         c.show()
         await stay(600)
         b.cart!.load = 'empty'
-        this.burst('words')
+        this.burst(kind)
         c.show()
         await stay(700)
-        on('words')
+        on(kind)
       }
       else if (kind === 'paid') {
         fx.mail.dfs = 'flow'
@@ -745,6 +752,10 @@ export class LibraryStage {
     }
     if (byLift) {
       await c.go(b, { floor: 1, x: L.lift.loaded }, run)
+    }
+    else if (own) {
+      await c.go(b, { floor: 0, x: home.x }, run)
+      fx.studio = false
     }
     else {
       await c.go(b, 'door', run)
