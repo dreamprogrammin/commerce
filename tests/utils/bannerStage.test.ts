@@ -1,52 +1,22 @@
-import type { Pixels } from '@/utils/studio/cutout'
-import type { Measure } from '@/utils/studio/scene'
 import type { SetId, StageSet } from '@/utils/studio/sets'
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { CHECKER, EDITOR, stageBlock, TEACHER, WRITER } from '@/server/utils/designerPrompts'
+import { CHECKER, EDITOR, ideaBrief, ideaPlan, tasteBlock, TEACHER, WRITER } from '@/server/utils/designerPrompts'
 import { parsePosterDesign, POSTER_COLORS, posterInk, stageFiles, toPosterCard } from '@/utils/bannerPoster'
 import { hushOf } from '@/utils/studio/backdrop'
-import { rankColors } from '@/utils/studio/colors'
-import { compose, emptyLook, stageColors } from '@/utils/studio/compose'
+import { stageColors } from '@/utils/studio/compose'
 import { FIRST_LESSONS } from '@/utils/studio/lessons'
-import { STUDIO_PLACES } from '@/utils/studio/places'
-import { mapToy, SPECS } from '@/utils/studio/scene'
-import { ACCENTS, DUOS, setFiles, setOf, SHOTS, STAGE_SETS } from '@/utils/studio/sets'
+import { ideaOf, IDEAS } from '@/utils/studio/library'
+import { DUOS, setFiles, setOf, SHOTS, STAGE_SETS } from '@/utils/studio/sets'
+import { pointOn } from '@/utils/studio/stage'
 import { clayRamp, parseHex, recolorWall, shadeHex } from '@/utils/studio/tint'
+import { trickOf } from '@/utils/studio/tricks'
+import { focusOf, noTwist } from '@/utils/studio/tricks/kit'
+import { bannerOf, casesOf, CAST, expectPlaced, toyOf } from '../mocks/stageCast'
 
 /** Баннеры со сценой: расстановка игрушек, цвета, файлы и задания роботу. */
 
 const sets = STAGE_SETS as readonly StageSet[]
-
-/** Игрушка-пятно: эллипс с двумя ногами, чтобы было на чём стоять. */
-function toyOf(width: number, height: number, [r, g, b]: [number, number, number]) {
-  const data = new Uint8ClampedArray(width * height * 4)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const [u, v] = [(x + 0.5) / width * 2 - 1, (y + 0.5) / height * 2 - 1]
-      const leg = v > 0.4 && Math.abs(Math.abs(u) - 0.55) < 0.16
-      if (u * u + v * v < 1 || leg)
-        data.set([r, g, b, 255], (y * width + x) * 4)
-    }
-  }
-  const pixels: Pixels = { data, width, height }
-  return { size: [width, height] as [number, number], map: mapToy(pixels), rank: rankColors(pixels), duo: rankColors(pixels, ACCENTS) }
-}
-const RED: [number, number, number] = [214, 40, 34]
-const CAST = {
-  машины: [toyOf(240, 110, RED), toyOf(200, 150, [40, 40, 44]), toyOf(220, 120, [240, 180, 30]), toyOf(160, 120, [30, 90, 200])],
-  куклы: [toyOf(90, 240, [240, 180, 160]), toyOf(80, 230, RED), toyOf(100, 240, [60, 60, 70]), toyOf(150, 160, [250, 250, 250])],
-  всякие: [toyOf(180, 180, [30, 160, 120]), toyOf(240, 90, RED), toyOf(80, 240, [120, 60, 200]), toyOf(150, 130, [250, 210, 40])],
-}
-
-/** Ширина строки, как у Onest 800: в среднем 0,61 размера букв на знак. */
-const measure: Measure = text => text.length * 0.61
-const subject = { about: 'category', id: 'c', name: 'Машинки', href: '/catalog/x', logo: null, count: 8, minPrice: 1190, maxPrice: 9900, minDiscount: 0, maxDiscount: 25, toys: [] } as const
-
-function bannerOf(set: SetId, place: typeof STUDIO_PLACES[number]['id'], toys: ReturnType<typeof toyOf>[], phrase = 'Кто первый к бабушке?') {
-  const [toy, ...crew] = toys
-  return compose(place, { subject: { ...subject, toys: [] }, toyId: 't', image: 'x', toy: toy!, crew, crewIds: crew.map((_, i) => `t${i}`), look: { ...emptyLook(), phrase, set }, measure })!
-}
 
 describe('каталог сцен', () => {
   it('у каждой есть место для каждой игрушки и файлы снимков', () => {
@@ -76,37 +46,15 @@ describe('каталог сцен', () => {
 })
 
 describe('расстановка', () => {
-  const cases = sets.flatMap(set => Object.entries(CAST).flatMap(([who, toys]) =>
-    Array.from({ length: set.toys[1] - set.toys[0] + 1 }, (_, i) => ({ set, who, toys: toys.slice(0, set.toys[0] + i) }))))
+  it.each(casesOf(sets.filter(s => !trickOf(s.id))))('$set.name, $who, игрушек $toys.length: на местах, крупно и не под словами', expectPlaced)
 
-  it.each(cases)('$set.name, $who, игрушек $toys.length: на местах, крупно и не под словами', ({ set, toys }) => {
-    for (const { id: place, scenes } of STUDIO_PLACES) {
-      const done = bannerOf(set.id as SetId, place, toys)
-      expect(done.stage?.set).toBe(set.id)
-      for (const id of scenes) {
-        const scene = done.scenes[id]!
-        const spec = SPECS[id]
-        expect(scene.tight, `${place}/${id}: слова на игрушках`).toBe(false)
-        expect(scene.toys).toHaveLength(toys.length)
-        const main = scene.toys!.find(t => t.n === 0)!
-        // Главная видна вся; соседка у края может уйти за него, но не больше чем на четверть
-        for (const t of scene.toys!) {
-          const slack = t === main ? 0.06 : 0.27
-          expect(t.x - t.w / 2, `${id}: слева`).toBeGreaterThan(-t.w * slack)
-          expect(t.x + t.w / 2, `${id}: справа`).toBeLessThan(spec.w + t.w * slack + (spec.w > 700 && spec.w < 1400 ? 50 : 0))
-          expect(t.y - t.h / 2, `${id}: сверху`).toBeGreaterThan(-t.h * 0.06)
-          expect(t.y + t.h / 2, `${id}: снизу`).toBeLessThan(spec.h - (spec.band ?? 0) + 14)
-        }
-        // Буквы не мельче половины самых крупных
-        expect(scene.size, `${id}: мелкая фраза`).toBeGreaterThan(spec.head * 0.42)
-        // Лист достаёт до краёв: на картинке иначе вышла бы пустая полоса
-        if (['post', 'story', 'print'].includes(id)) {
-          expect(scene.toy.x - scene.toy.w / 2).toBeLessThanOrEqual(0.5)
-          expect(scene.toy.x + scene.toy.w / 2).toBeGreaterThanOrEqual(spec.w - 0.5)
-          expect(scene.toy.y - scene.toy.h / 2).toBeLessThanOrEqual(0.5)
-          expect(scene.toy.y + scene.toy.h / 2).toBeGreaterThanOrEqual(spec.h - (spec.band ?? 0) - 0.5)
-        }
-      }
+  it.each(sets.map(set => [set.name, set] as const))('«%s»: длинная подпись не ложится на игрушку', (_, set) => {
+    const toys = [toyOf(190, 200, [60, 60, 70]), ...CAST.всякие.slice(1, set.toys[0])]
+    const { scenes } = bannerOf(set.id as SetId, 'slide', toys, 'Сам привезу', { label: 'Робот-собака S-Cyber' })
+    for (const [id, { tight, lines }] of Object.entries(scenes)) {
+      expect(tight, id).toBe(false)
+      // Цена остаётся целой, на две строки не рвётся
+      expect(lines.at(-1)!.text.replaceAll('\u00A0', ' '), id).toMatch(/от 1 190 ₸$/)
     }
   })
 
@@ -235,18 +183,33 @@ describe('баннер со сценой на сайте', () => {
 })
 
 describe('чему научен робот', () => {
-  it('каждую сцену знает и постановщик, и тот, кто учится на чужих баннерах', () => {
-    for (const { id, name } of sets) {
-      expect(EDITOR).toContain(`- ${id} — «${name}»`)
+  it('кто учится на чужих баннерах, знает всю библиотеку', () => {
+    for (const { id, name } of IDEAS)
       expect(TEACHER).toContain(`- ${id} — «${name}»`)
-    }
+  })
+  it('идеи в заданиях названы так же, как в библиотеке', () => {
+    const part = WRITER.slice(WRITER.indexOf('Как это выходило на образцах'), WRITER.indexOf('Это ход мысли'))
+    const examples = [...part.matchAll(/^- «([^»]+)», /gm)].map(([, name]) => name)
+    expect(examples).toHaveLength(8)
+    expect(IDEAS.map(i => i.name)).toEqual(expect.arrayContaining(examples))
+    // Где лицо показывает сам приём, робот на проверке ищет его мимо лупы; на снимках лицо у каждого своё
+    for (const { id, name, focus } of sets)
+      expect(CHECKER.includes(`«${name}»`), name).toBe(!!focus && id !== 'photos')
   })
   it('приёмы и вкус владельца доходят до робота словами', () => {
-    const text = stageBlock(FIRST_LESSONS, { arc: [4, 1], snow: [0, 2], plain: [1, 0] })
-    expect(text).toContain(FIRST_LESSONS[0]!.idea)
-    expect(text).toContain('«Дуга» — 4, ровный цвет — 1')
+    const text = tasteBlock(FIRST_LESSONS, { arc: [4, 1], snow: [0, 2], plain: [1, 0] })
+    expect(text).toContain(`- ${FIRST_LESSONS[0]!.idea} («Кубы»)`)
+    expect(text).toContain('«Дуга» — 4, «Ровный цвет» — 1')
     expect(text).toContain('«Снежный городок» — 2, «Дуга» — 1')
-    expect(stageBlock([], {})).toBe('')
+    expect(tasteBlock([], {})).toBe('')
+  })
+  it('автору идею объясняем целиком, редактору — только картинку', () => {
+    const idea = ideaOf('chalk')!
+    expect(ideaBrief(idea)).toContain(idea.joke)
+    expect(ideaBrief(idea)).toMatch(/Что можно нарисовать: .*корона/)
+    expect(ideaPlan(idea)).toBe(`chalk — «${idea.name}»: ${idea.hint}. Игрушек: 1.`)
+    for (const each of IDEAS)
+      expect(ideaBrief(each)).toContain(`«${each.says[0]}»`)
   })
   it('в уроках нет чужих названий, в заданиях — чужих адресов', () => {
     for (const { idea } of FIRST_LESSONS)
@@ -254,4 +217,19 @@ describe('чему научен робот', () => {
     for (const text of [WRITER, EDITOR, CHECKER, TEACHER])
       expect(text).not.toMatch(/https?:|\.(?:kz|ru|com)\b/i)
   })
+})
+
+it('лицо, которое робот увидел в стекле лупы, находим на самой игрушке', () => {
+  const scene = bannerOf('lens', 'slide', [toyOf(240, 200, [214, 40, 34])]).scenes['hero-l']!
+  const [glass, main, cue] = [scene.glass!, scene.toys![0]!, { ...noTwist(), face: null }]
+  // Лупа встала наугад, а лицо чуть выше и левее: в стекле оно видно, но крупнее и у края
+  const [fx, fy] = focusOf(main, cue)
+  const face = [fx - 0.07, fy - 0.12] as const
+  const seen = [glass.x + (face[0] - fx) * main.w * glass.zoom, glass.y + (face[1] - fy) * main.h * glass.zoom] as const
+  expect(Math.hypot(seen[0] - glass.x, seen[1] - glass.y)).toBeLessThan(glass.r)
+  const found = pointOn(scene, cue, ...seen)
+  expect(found.x).toBeCloseTo(face[0], 3)
+  expect(found.y).toBeCloseTo(face[1], 3)
+  // Мимо стекла игрушка такая, как есть
+  expect(pointOn(scene, cue, main.x + main.w * 0.4, main.y).x).toBeCloseTo(0.9, 3)
 })

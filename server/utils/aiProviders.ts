@@ -29,7 +29,7 @@ export function isAiProvider(value: unknown): value is AiProvider {
   return typeof value === 'string' && Object.hasOwn(AI_PROVIDERS, value)
 }
 
-export type AiTaskKey = 'supplier_vision_model' | 'content_writer_model'
+export type AiTaskKey = 'supplier_vision_model' | 'content_writer_model' | 'banner_designer_model'
 
 export interface AiTask {
   label: string
@@ -61,7 +61,18 @@ export const AI_TASKS: Record<AiTaskKey, AiTask> = {
    */
   content_writer_model: {
     label: 'Тексты для сайта',
-    hint: '«На сайт» в «Товарах поставщиков»: пишет название, описание и SEO-описание товара по фото и подписи, подбирает раздел и бренд. Бренда, которого на сайте нет, ИИ не ищет — его создают вручную в форме товара. Ею же думает робот «Дизайнер» в «Студии баннеров». Только Claude.',
+    hint: '«На сайт» в «Товарах поставщиков»: пишет название, описание и SEO-описание товара по фото и подписи, подбирает раздел и бренд. Бренда, которого на сайте нет, ИИ не ищет — его создают вручную в форме товара. Только Claude.',
+    default: 'anthropic/claude-sonnet-5-5',
+    vision: true,
+    providers: ['anthropic'],
+  },
+  /*
+   * Робот «Дизайнер» в «Студии баннеров». До 2.01.2027 думал моделью «Текстов
+   * для сайта», но описаниям хватает модели попроще, а шуткам — не всегда.
+   */
+  banner_designer_model: {
+    label: 'Дизайнер баннеров',
+    hint: 'Робот в «Студии баннеров»: выбирает идею из библиотеки, пишет фразу, подбирает фото и проверяет готовое. Чем сильнее модель, тем тоньше шутки: Opus стоит вдвое дороже Sonnet. Только Claude.',
     default: 'anthropic/claude-sonnet-5-5',
     vision: true,
     providers: ['anthropic'],

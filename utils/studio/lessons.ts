@@ -8,11 +8,14 @@ import { setOf } from './sets'
  * выбрал владелец); новые приносит «Показать чужой баннер», лишние он убирает.
  */
 
+/** Такого приёма в библиотеке ещё нет: запомнили, но сам робот его не нарисует. */
+export const UNKNOWN = 'new'
+
 export interface SceneLesson {
   /** Приём одним предложением: что где стоит, что сзади, где пусто. */
   idea: string
-  /** Какая наша сцена ближе всего; `null` — ровный цвет. */
-  set: SetId | null
+  /** Какая идея библиотеки ближе всего; `null` — ровный цвет, `new` — ни одна. */
+  set: SetId | typeof UNKNOWN | null
   /** Сколько игрушек было на картинке. */
   toys: number
 }
@@ -35,5 +38,6 @@ export function toLesson(raw: unknown): SceneLesson | null {
   const r = (raw ?? {}) as Record<string, unknown>
   const idea = typeof r.idea === 'string' ? r.idea.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
   const toys = typeof r.toys === 'number' && Number.isFinite(r.toys) ? Math.min(9, Math.max(0, Math.round(r.toys))) : 1
-  return idea ? { idea, set: typeof r.set === 'string' ? (setOf(r.set)?.id ?? null) as SetId | null : null, toys } : null
+  const set = typeof r.set !== 'string' ? null : r.set === UNKNOWN ? UNKNOWN : (setOf(r.set)?.id ?? null) as SetId | null
+  return idea ? { idea, set, toys } : null
 }

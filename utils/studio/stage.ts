@@ -1,7 +1,10 @@
-import type { Measure, Nudge, Scene, SceneId, SceneWords, ToyMap, ToyPose } from './scene'
+import type { Glass, Measure, Nudge, Scene, SceneId, SceneWords, ToyMap, ToyPose } from './scene'
 import type { Shot, StageSet } from './sets'
+import type { Cue, Twist } from './tricks/kit'
 import { noNudge, placeWords, SPECS, spread, wordsIn } from './scene'
 import { ROOM, ROWS, SHOTS } from './sets'
+import { trickOf } from './tricks'
+import { areaOf, focusOf, noTwist } from './tricks/kit'
 
 /**
  * Постановка: где на сцене стоят игрушки и как лист со сценой ложится на каждое
@@ -25,6 +28,10 @@ export interface StagedToy {
   near: number
   /** Насколько поднята над полом: летит. */
   up: number
+  /** Не сама игрушка, а её тень: словам не мешает, мышью не берётся. */
+  ghost?: true
+  /** Отражена слева направо. */
+  flip?: true
 }
 
 /** Лист крупными клетками: как далеко до игрушек и как далеко до всего, куда словам нельзя. */
@@ -36,6 +43,13 @@ export interface Staged {
   map: StageMap
   /** Что слова оставили игрушкам. */
   room: Room
+  cue: Cue
+  /** Куда наклейку зовёт приём. */
+  marks: readonly (readonly [x: number, y: number])[]
+  /** Рисунок, который наклейка закрыть не должна. */
+  joke: readonly [x: number, y: number, r: number] | null
+  glass: Glass | null
+  maps: readonly ToyMap[]
 }
 
 /** Круг сцены «Дуга»: слева от него или над ним — слова. */
@@ -211,10 +225,15 @@ function ownPlaces(set: StageSet, shot: Shot, maps: readonly ToyMap[], room: Roo
 export type Moves = readonly (Nudge | null | undefined)[]
 
 /** Расставить игрушки. `room` — место, которое оставили слова. */
-export function stageToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], { room = ROOM[shot], tilt = 0, moves = [] }: { room?: Room, tilt?: number, moves?: Moves } = {}): Staged {
-  const toys = set.stand === 'own' ? ownPlaces(set, shot, maps, room) : groupToys(set, shot, maps, room)
+export function stageToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], { room = ROOM[shot], tilt = 0, moves = [], twist = noTwist(), face = null }: { room?: Room, tilt?: number, moves?: Moves, twist?: Twist, face?: ToyPose['face'] } = {}): Staged {
+  const trick = trickOf(set.id)
+  const cue: Cue = { ...twist, face }
+  const at = areaOf(shot, room)
+  const toys = trick?.place
+    ? trick.place(maps, at, cue)
+    : set.stand === 'own' ? ownPlaces(set, shot, maps, room) : groupToys(set, shot, maps, room)
   // Низкие игрушки у нижнего края оставляют дыру под словами: пол ровный — поднимем всех
-  if (set.stand !== 'own' && set.id !== 'road' && !set.front) {
+  if ((set.stand === 'group' || set.stand === 'row') && set.id !== 'road' && !set.front && !trick) {
     const free = Math.min(...toys.map(t => t.y - t.h)) - room.top
     const up = Math.max(0, Math.min(shot === 'l' ? 24 : 34, free * 0.25))
     for (const toy of toys)
@@ -233,15 +252,16 @@ export function stageToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], { 
     const { dx, dy, zoom } = moves[toy.n] ?? noNudge()
     Object.assign(toy, { x: toy.x + dx, y: toy.y + dy, w: toy.w * zoom, h: toy.h * zoom })
   }
-  return { shot, toys, map: mapStage(set, shot, toys, maps, room), room }
+  return { shot, toys, map: mapStage(set, shot, toys, maps, room, cue), room, cue, marks: trick?.marks?.(at, toys, cue) ?? [], joke: trick?.joke?.(at, toys, cue, maps) ?? null, glass: trick?.glass?.(at, toys, cue) ?? null, maps }
 }
 
-function mapStage(set: StageSet, shot: Shot, toys: readonly StagedToy[], maps: readonly ToyMap[], room: Room): StageMap {
+function mapStage(set: StageSet, shot: Shot, toys: readonly StagedToy[], maps: readonly ToyMap[], room: Room, cue: Cue): StageMap {
   const sheet = SHOTS[shot]
   const cell = CELL[shot]
   const [w, h] = [Math.ceil(sheet.w / cell), Math.ceil(sheet.h / cell)]
   const near = new Float32Array(w * h).fill(1e6)
-  for (const toy of toys) {
+  const real = toys.filter(t => !t.ghost)
+  for (const toy of real) {
     for (const [x, y] of dots(toy, maps[toy.n]!, 1)) {
       const [u, v] = [Math.floor((x - sheet.x) / cell), Math.floor((y - sheet.y) / cell)]
       if (u >= 0 && v >= 0 && u < w && v < h)
@@ -249,7 +269,8 @@ function mapStage(set: StageSet, shot: Shot, toys: readonly StagedToy[], maps: r
     }
   }
   const all = near.slice()
-  for (const [x, y, sw, sh] of set.solid?.[shot] ?? []) {
+  const own = trickOf(set.id)?.solid?.(areaOf(shot, room), real, cue).map(r => [r.x, r.y, r.w, r.h] as const)
+  for (const [x, y, sw, sh] of own ?? set.solid?.[shot] ?? []) {
     for (let v = Math.max(0, Math.floor((y - sheet.y) / cell)); v < Math.min(h, (y + sh - sheet.y) / cell); v++) {
       for (let u = Math.max(0, Math.floor((x - sheet.x) / cell)); u < Math.min(w, (x + sw - sheet.x) / cell); u++)
         all[v * w + u] = 0
@@ -352,6 +373,16 @@ export function breakForStage(phrase: string, ids: readonly SceneId[], measure: 
   return best?.lines ?? [phrase]
 }
 
+/** Дальше картинку от слов не отодвинуть: игрушки станут мелкими. */
+const FAR = 680
+
+/** То же место, но картинка дальше от слов: название раздела бывает длиннее самой фразы. */
+export function fartherRooms(shot: Shot, room: Room): Room[] {
+  const steps = [60, 120, 210].map(more => Math.min(FAR, room.x0 + more))
+  // На телефоне картинка под словами, а не сбоку
+  return shot === 's' ? [] : steps.filter((x0, i) => x0 > (steps[i - 1] ?? room.x0)).map(x0 => ({ ...room, x0 }))
+}
+
 /** Сколько места на листе остаётся игрушкам, когда слова уже стоят; `cap` — насколько слова ужаты. */
 export function roomFor(shot: Shot, id: SceneId, words: SceneWords, measure: Measure, cap = 1): Room {
   const room = ROOM[shot]
@@ -360,7 +391,7 @@ export function roomFor(shot: Shot, id: SceneId, words: SceneWords, measure: Mea
     // Место считаем по тому виду, ради которого лист рисуем, и переводим в точки листа
     const lay = layAt(id, LAY[id].k[1])
     const right = SPECS[id].text.x + widest(words.lines, measure) * size + SPECS[id].gap * 1.4
-    return { ...room, x0: Math.min(680, Math.max(470, (right - lay.x) / lay.k)) }
+    return { ...room, x0: Math.min(FAR, Math.max(470, (right - lay.x) / lay.k)) }
   }
   const lay = layAt(id, LAY[id].k[0])
   const { bottom } = placeWords(id, SPECS[id], words, size, measure)
@@ -403,17 +434,56 @@ function faceOf({ x, y, w, h, up }: StagedToy, face: ToyPose['face']): [x: numbe
   return [x, top + h * (slim ? 0.2 : 0.4), Math.min(w, h) * (slim ? 0.32 : 0.26)]
 }
 
+/** Какую часть наклейки занимают игрушки под ней. */
+function onToys({ map, shot }: Staged, lay: Lay, x: number, y: number, R: number): number {
+  let [on, all] = [0, 0]
+  for (let r = 0.2; r < 1.01; r += 0.2) {
+    for (let a = 0; a < 6.28; a += 0.524) {
+      all++
+      const at = cellAt(map, shot, lay, x + Math.cos(a) * R * r, y + Math.sin(a) * R * r)
+      if (at >= 0 && map.toys[at] === 0)
+        on++
+    }
+  }
+  return on / all
+}
+
+/** Места, которые наклейке назвал приём: берём то, где она меньше закроет игрушку и не тронет ни слов, ни лица. */
+function stickAt(id: SceneId, staged: Staged, lay: Lay, rects: readonly Rect[], face: ToyPose['face']): { x: number, y: number } | null {
+  const spec = SPECS[id]
+  const R = spec.mark / 2
+  const [x0, y0, x1, y1] = spec.keep
+  const dear = [faceOf(staged.toys.find(t => t.n === 0 && !t.ghost)!, face), ...(staged.joke ? [staged.joke] : [])]
+  let best: { x: number, y: number, score: number } | null = null
+  staged.marks.forEach(([sx, sy], i) => {
+    const x = Math.min(x1 - R, Math.max(x0 + R, sx * lay.k + lay.x))
+    const y = Math.min(y1 - R, Math.max(y0 + R, sy * lay.k + lay.y))
+    if (rects.some(r => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.h)) < R + spec.gap * 0.5))
+      return
+    const near = dear.reduce((sum, [fx, fy, fr]) => sum + Math.max(0, R + fr * lay.k - Math.hypot(x - fx * lay.k - lay.x, y - fy * lay.k - lay.y)) / R, 0)
+    const score = -onToys(staged, lay, x, y, R) * 2.2 - near * 1.4 - i * 0.07
+    if (!best || score > best.score)
+      best = { x, y, score }
+  })
+  return best
+}
+
 /** Наклейка: у кучки сбоку, чуть заходит на игрушку, но не на слова и не на лица. */
 function stick(id: SceneId, staged: Staged, lay: Lay, rects: readonly Rect[], face: ToyPose['face']): { x: number, y: number } | null {
   const spec = SPECS[id]
   const R = spec.mark / 2
   const [x0, y0, x1, y1] = spec.keep
-  const faces = staged.toys.map((t) => {
+  const shown = staged.toys.filter(t => !t.ghost)
+  const faces = shown.map((t) => {
     const [x, y, r] = faceOf(t, t.n === 0 ? face : null)
     return { x: x * lay.k + lay.x, y: y * lay.k + lay.y, r: r * lay.k, main: t.n === 0 }
   })
+  if (staged.joke) {
+    const [x, y, r] = staged.joke
+    faces.push({ x: x * lay.k + lay.x, y: y * lay.k + lay.y, r: r * lay.k, main: true })
+  }
   const hero = faces.find(f => f.main)!
-  const tall = Math.max(1, ...staged.toys.map(t => t.h)) * lay.k
+  const tall = Math.max(1, ...shown.map(t => t.h)) * lay.k
   const step = Math.max(3, R / 7)
   let best: { x: number, y: number, score: number } | null = null
   for (let y = y0 + R; y <= y1 - R; y += step) {
@@ -422,16 +492,7 @@ function stick(id: SceneId, staged: Staged, lay: Lay, rects: readonly Rect[], fa
         continue
       if (rects.some(r => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.h)) < R + spec.gap * 0.8))
         continue
-      let [on, all] = [0, 0]
-      for (let r = 0.2; r < 1.01; r += 0.2) {
-        for (let a = 0; a < 6.28; a += 0.524) {
-          all++
-          const at = cellAt(staged.map, staged.shot, lay, x + Math.cos(a) * R * r, y + Math.sin(a) * R * r)
-          if (at >= 0 && staged.map.toys[at] === 0)
-            on++
-        }
-      }
-      on /= all
+      const on = onToys(staged, lay, x, y, R)
       if (on > 0.42)
         continue
       const at = cellAt(staged.map, staged.shot, lay, x, y)
@@ -473,7 +534,8 @@ export function arrangeStage(id: SceneId, words: SceneWords, staged: Staged, fac
     }
   }
   const { size, put, lay, clear } = best!
-  const spot = nudge?.mark ?? stick(id, staged, lay, put.rects, face)
+  const { glass } = staged
+  const spot = nudge?.mark ?? stickAt(id, staged, lay, put.rects, face) ?? stick(id, staged, lay, put.rects, face)
   const sheet = SHOTS[shot]
   return {
     id,
@@ -485,9 +547,26 @@ export function arrangeStage(id: SceneId, words: SceneWords, staged: Staged, fac
     pill: put.pill,
     toy: { x: lay.x + (sheet.x + sheet.w / 2) * lay.k, y: lay.y + (sheet.y + sheet.h / 2) * lay.k, w: sheet.w * lay.k, h: sheet.h * lay.k, tilt: 0 },
     // Ближняя — первой: за неё и возьмутся мышью
-    toys: [...staged.toys].sort((a, b) => b.near - a.near).map(t => ({ n: t.n, x: lay.x + t.x * lay.k, y: lay.y + (t.y - t.up - t.h / 2) * lay.k, w: t.w * lay.k, h: t.h * lay.k })),
+    toys: staged.toys.filter(t => !t.ghost).sort((a, b) => b.near - a.near).map(t => ({ n: t.n, x: lay.x + t.x * lay.k, y: lay.y + (t.y - t.up - t.h / 2) * lay.k, w: t.w * lay.k, h: t.h * lay.k })),
+    ...(glass ? { glass: { ...glass, x: lay.x + glass.x * lay.k, y: lay.y + glass.y * lay.k, r: glass.r * lay.k } } : {}),
     sticker: words.sticker && spot ? { d: spec.mark, ...words.sticker } : null,
     spot: spot ?? { x: spec.w - spec.mark * 0.6, y: spec.mark * 0.6 },
     tight: !clear,
   }
+}
+
+/**
+ * Какое место главной игрушки видно в точке баннера — в долях игрушки. В стекле
+ * лупы всё крупнее: на самой игрушке это место ближе к тому, что в его середине.
+ * Если игрушка стоит несколько раз, берём ближнюю.
+ */
+export function pointOn({ toy, toys, glass }: Scene, cue: Cue, x: number, y: number): { at: { w: number, h: number }, x: number, y: number } {
+  const copies = toys?.filter(t => t.n === 0) ?? [toy]
+  const at = copies.reduce((a, b) => Math.hypot(x - b.x, y - b.y) < Math.hypot(x - a.x, y - a.y) ? b : a)
+  const [fx, fy] = focusOf(at, cue)
+  const [u, v] = glass && Math.hypot(x - glass.x, y - glass.y) < glass.r
+    ? [fx + (x - glass.x) / glass.zoom / at.w, fy + (y - glass.y) / glass.zoom / at.h]
+    : [(x - at.x) / at.w + 0.5, (y - at.y) / at.h + 0.5]
+  const inside = (share: number) => Math.min(0.95, Math.max(0.05, share))
+  return { at, x: inside(u), y: inside(v) }
 }

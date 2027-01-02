@@ -61,7 +61,7 @@ const spot = computed(() => {
     </p>
     <div class="sb-ask">
       <label for="studio-wish"><span v-if="layout.phone && mode !== 'start'" class="sb-head"><AdminCouncilRobot role="designer" head :mood="trouble ? 'think' : 'calm'" :failed="!!trouble" :blink="!calm" /></span>{{ made ? 'Что изменить' : 'Пожелание, если есть' }}</label>
-      <small>Около 40–80 ₸ за раз</small>
+      <small>Около 80–150 ₸ за раз</small>
       <input id="studio-wish" v-model="wish" class="sb-field" maxlength="300" placeholder="Например: сделай смешнее, для мальчика 5 лет">
       <button type="submit" class="sb-btn" :class="mode === 'toy' ? 'sb-main' : 'sb-quiet'" :disabled="!canRun">
         <Icon name="lucide:sparkles" class="size-[17px]" />

@@ -1,6 +1,6 @@
 import type { SceneLesson } from './lessons'
 import { FIRST_LESSONS, toLesson } from './lessons'
-import { setOf } from './sets'
+import { PLAIN, setOf } from './sets'
 
 /**
  * Фразы баннеров: полка робота «Дизайнер» и проверка того, что он придумал.
@@ -27,19 +27,20 @@ export interface PhraseShelf {
   rejected: string[]
   /** Приёмы постановки. */
   scenes: SceneLesson[]
-  /** Сцены в деле: сколько раз владелец взял такой баннер и сколько раз отказался. */
+  /** Идеи в деле: сколько раз владелец взял такой баннер и сколько раз отказался. */
   sets: Record<string, [taken: number, refused: number]>
+  /** Идеи, которые владелец просил не предлагать. */
+  off: string[]
 }
-
-/** Как в счёте сцен зовётся баннер без сцены. */
-export const PLAIN = 'plain'
 
 /** Больше не помним: старое уходит, новое — в начале. */
 const SHELF_SIZE = 80
 
-export const emptyShelf = (): PhraseShelf => ({ found: [], taken: [], liked: [], rejected: [], scenes: [...FIRST_LESSONS], sets: {} })
+export const emptyShelf = (): PhraseShelf => ({ found: [], taken: [], liked: [], rejected: [], scenes: [...FIRST_LESSONS], sets: {}, off: [] })
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : ''
+/** Код идеи из библиотеки: сцена, приём или ровный цвет. */
+export const isIdea = (v: unknown): v is string => typeof v === 'string' && (v === PLAIN || setOf(v) !== null)
 
 /** Чужая фраза из ответа модели или из базы; без самой фразы или приёма — не нужна. */
 export function toFoundPhrase(raw: unknown): FoundPhrase | null {
@@ -60,8 +61,9 @@ export function parseShelf(raw: unknown): PhraseShelf {
     scenes: Array.isArray(r.scenes) ? list(r.scenes).map(toLesson).filter(l => l !== null) : [...FIRST_LESSONS],
     sets: Object.fromEntries(Object.entries((r.sets ?? {}) as Record<string, unknown>).flatMap(([id, pair]) => {
       const [taken, refused] = (Array.isArray(pair) ? pair : []).map(n => typeof n === 'number' && n > 0 ? Math.round(n) : 0)
-      return setOf(id) || id === PLAIN ? [[id, [taken ?? 0, refused ?? 0]]] : []
+      return isIdea(id) ? [[id, [taken ?? 0, refused ?? 0]]] : []
     })),
+    off: [...new Set(list(r.off).filter(isIdea))],
   }
 }
 
@@ -77,12 +79,14 @@ export function samePhrase(a: string, b: string): boolean {
   return common > 0 && common / Math.max(x.size, y.size) >= 0.75
 }
 
-/** Взять приём, запомнить как образец, больше не предлагать, забыть. */
-export const SHELF_MOVES = ['take', 'like', 'reject', 'forget'] as const
+/** Фразу: взять приём, запомнить как образец, больше не предлагать, забыть. Идею: не предлагать и вернуть. */
+export const SHELF_MOVES = ['take', 'like', 'reject', 'forget', 'hide', 'show'] as const
 export type ShelfMove = typeof SHELF_MOVES[number]
 
-/** Новая полка после решения владельца. `phrase` — фраза или приём постановки, `set` — на какой сцене был баннер. */
+/** Новая полка после решения владельца. `phrase` — фраза или приём постановки, `set` — о какой идее речь. */
 export function moveOnShelf(shelf: PhraseShelf, move: ShelfMove, phrase: string, set = ''): PhraseShelf {
+  if (move === 'hide' || move === 'show')
+    return parseShelf({ ...shelf, off: [...shelf.off.filter(id => id !== set), ...(move === 'hide' ? [set] : [])] })
   const without = <T extends string | FoundPhrase>(list: T[]) => list.filter(p => (typeof p === 'string' ? p : p.phrase) !== phrase)
   const next: PhraseShelf = {
     found: without(shelf.found),
@@ -91,6 +95,7 @@ export function moveOnShelf(shelf: PhraseShelf, move: ShelfMove, phrase: string,
     rejected: without(shelf.rejected),
     scenes: move === 'forget' ? shelf.scenes.filter(l => l.idea !== phrase) : shelf.scenes,
     sets: { ...shelf.sets },
+    off: shelf.off,
   }
   if (set && (move === 'like' || move === 'reject')) {
     const [taken, refused] = shelf.sets[set] ?? [0, 0]

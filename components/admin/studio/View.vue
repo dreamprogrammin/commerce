@@ -66,7 +66,7 @@ function onDown(event: PointerEvent) {
     grab = { what: 'toy', x: dx - x, y: dy - y }
   }
   const onWords = lines.some(l => y > l.y - l.size && y < l.y + l.size * 0.2 && x > l.x - 8 && x < l.x + l.text.length * l.size * 0.62)
-  // Соседок главной меняют в «Сцене», саму главную — в «Игрушке»
+  // Соседок главной меняют в «Идее», саму главную — в «Игрушке»
   const group: TuneGroup | null = grab?.what === 'mark' ? 'look' : onWords ? 'words' : held?.n ? 'stage' : grab ? 'toy' : null
   tap = group && { x: event.clientX, y: event.clientY, group }
   // Палец может уйти за край баннера — движения всё равно приходят сюда

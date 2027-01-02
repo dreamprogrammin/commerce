@@ -2,7 +2,7 @@ import type { Cut, Pixels } from '@/utils/studio/cutout'
 import type { SceneId, SceneWords, ToyPose } from '@/utils/studio/scene'
 import { describe, expect, it } from 'vitest'
 import { losesToy, pickColor, rankColors } from '@/utils/studio/colors'
-import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onWhite, solidBox } from '@/utils/studio/cutout'
+import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onlyToy, onWhite, solidBox, trim } from '@/utils/studio/cutout'
 import { arrange, breakPhrase, mapToy, noNudge, SCENES, SPECS, toPlace, wordsOf } from '@/utils/studio/scene'
 import { readSubject } from '@/utils/studio/subject'
 
@@ -110,6 +110,68 @@ it('крошки вокруг игрушки убираем, рамку счит
   expect(solidBox(clean)).toEqual([50, 60, 80, 90])
   const empty: Cut['pixels'] = { data: new Uint8ClampedArray(400), width: 10, height: 10 }
   expect(solidBox(empty)).toBeNull()
+})
+
+describe('тень со снимка', () => {
+  // Корпус шире ноги, поэтому тень уходит за края игрушки. Темнеет она шагами, как настоящая
+  const shade = Array.from({ length: 6 }, (_, i): [Rect, Rgb] => [[10 + i * 4, 140 + i * 4, 180 - i * 8, 50 - i * 8], [249 - i * 6, 249 - i * 6, 249 - i * 6]])
+  const clean = trim(cutByGround(photo(200, 200, [...shade, [[40, 40, 120, 80], RED], [[90, 120, 20, 50], RED]])).pixels)!
+
+  it('остаётся под игрушкой', () => {
+    expect([clean.width, clean.height]).toEqual([120, 130])
+    expect(alpha(clean, 30, 120)).toBeGreaterThan(15)
+  })
+  it('у обрезанных краёв тает: прямоугольника на баннере не видно', () => {
+    for (const x of [0, 119])
+      expect(alpha(clean, x, 120)).toBe(0)
+    expect(alpha(clean, 4, 120)).toBeLessThan(alpha(clean, 30, 120) / 2)
+  })
+  it('и начинается с нуля, а не со ступеньки', () => {
+    const column = Array.from({ length: 130 - 80 }, (_, i) => alpha(clean, 30, 80 + i))
+    expect(column.find(a => a > 0)).toBeLessThan(8)
+  })
+})
+
+describe('одна игрушка для сцены', () => {
+  const BLACK: Rgb = [0, 0, 0]
+  const HOLE: Rgb = [1, 2, 3]
+
+  it('пульт в стороне уходит, а хвост и кнопка — части игрушки', () => {
+    const one = onlyToy(toy(300, 300, [
+      [[80, 80, 140, 140], RED],
+      [[120, 120, 60, 60], HOLE],
+      [[140, 140, 20, 20], [30, 90, 200]],
+      [[222, 150, 30, 10], RED],
+      [[10, 100, 40, 60], BLACK],
+    ]))!
+    expect(alpha(one, 100, 100)).toBe(255)
+    expect(alpha(one, 150, 150)).toBe(255)
+    expect(alpha(one, 235, 155)).toBe(255)
+    expect(alpha(one, 30, 130)).toBe(0)
+  })
+
+  it('коробка крупнее игрушки — главная всё равно игрушка', () => {
+    const one = onlyToy(toy(300, 240, [[[10, 20, 120, 200], [90, 60, 160]], [[170, 20, 60, 200], RED], [[230, 180, 60, 40], RED]]))!
+    expect(alpha(one, 60, 100)).toBe(0)
+    expect(alpha(one, 200, 100)).toBe(255)
+  })
+
+  it('тень со снимка уходит, мягкая кромка чёрной игрушки остаётся', () => {
+    const pixels = toy(200, 200, [[[50, 40, 100, 100], BLACK], [[50, 150, 100, 20], BLACK]])
+    const set = (x: number, y: number, a: number) => pixels.data[(y * 200 + x) * 4 + 3] = a
+    for (let x = 50; x < 150; x++) {
+      set(x, 39, 120)
+      for (let y = 150; y < 170; y++)
+        set(x, y, 70)
+    }
+    const one = onlyToy(pixels)!
+    expect(alpha(one, 100, 39)).toBe(120)
+    expect(alpha(one, 100, 160)).toBe(0)
+  })
+
+  it('лишнего не было — и отдельной вырезки нет', () => {
+    expect(onlyToy(toy(200, 200, [[[50, 40, 100, 120], RED]]))).toBeNull()
+  })
 })
 
 // ---------- раскладка ----------

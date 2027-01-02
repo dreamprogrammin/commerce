@@ -10,7 +10,8 @@
  *  4) модель выбирается из живого списка; модель без картинок и чужая — 400;
  *  5) «Тексты для сайта» (23.11.2026) — своя карточка: только Claude, даже
  *     когда есть ключ Gemini; модель без картинок и Gemini — 400;
- *  6) удаление ключа — по второму клику.
+ *  6) «Дизайнер баннеров» (2.01.2027) — тоже своя: его модель не меняет чужих;
+ *  7) удаление ключа — по второму клику.
  * Ключи и выбор модели после прогона удаляются.
  *
  *   node check-admin-ai.mjs --base=http://localhost:3141
@@ -103,7 +104,7 @@ const stub = http.createServer((req, res) => {
 async function cleanup() {
   for (const p of ['anthropic', 'openai', 'gemini'])
     await rpc('ai_key_delete', { p_provider: p })
-  await fetch(`${SUPA}/rest/v1/ai_settings?key=in.(supplier_vision_model,content_writer_model)`, { method: 'DELETE', headers: svc })
+  await fetch(`${SUPA}/rest/v1/ai_settings?key=in.(supplier_vision_model,content_writer_model,banner_designer_model)`, { method: 'DELETE', headers: svc })
 }
 
 console.log(`стенд ${BASE}`)
@@ -134,6 +135,8 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } })
     await ctx.addCookies([...admin.cookies, ...admin.cookies.map(c => ({ ...c, name: c.name.replace('supabase-auth-token', 'sb-127-auth-token') }))]
       .map(c => ({ name: c.name, value: c.value, domain: new URL(BASE).hostname, path: '/' })))
+    // Окно «Подключите Telegram» открывается через несколько секунд и закрывает собой страницу
+    await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
     const page = await ctx.newPage()
     const errors = []
     const responses = []
@@ -159,7 +162,7 @@ try {
     await page.getByRole('button', { name: 'Проверить и сохранить' }).nth(2).click()
     await page.getByText('задан ••••xxxx').waitFor({ timeout: 30000 })
 
-    // Модель: из живого списка, без моделей без картинок. Задач две (23.11.2026) — всё внутри своей карточки
+    // Модель: из живого списка, без моделей без картинок. Задач три — у каждой своя карточка
     const vision = page.locator('[data-testid=ai-task-supplier_vision_model]')
     const writer = page.locator('[data-testid=ai-task-content_writer_model]')
     const modelSelect = vision.getByLabel('Модель')
@@ -194,6 +197,16 @@ try {
     const viaGemini = await putWriter('gemini/gemini-2.5-flash')
     check(viaGemini.status === 400 && viaGemini.body?.message === '«Тексты для сайта» — только Anthropic (Claude)', `Gemini для текстов — 400: «${viaGemini.body?.message}»`)
     check((await putWriter('anthropic/claude-textonly-test')).status === 400, 'модель без картинок для текстов — 400: ей отдают фото поста')
+
+    console.log('\n== «Дизайнер баннеров»')
+    const designer = page.locator('[data-testid=ai-task-banner_designer_model]')
+    check(sp(await designer.textContent()).includes('Сейчас: anthropic/claude-sonnet-5-5 (по умолчанию)') && await designer.getByLabel('Провайдер').locator('option').count() === 1, 'своя карточка: по умолчанию Claude Sonnet 5.5, провайдер — только Claude')
+    await optionsOf('banner_designer_model')
+    await designer.getByLabel('Модель').selectOption('claude-haiku-5-5')
+    await designer.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await designer.getByText('Сейчас: anthropic/claude-haiku-5-5 · выбрана').waitFor({ timeout: 30000 })
+    const chosen = Object.fromEntries((await rest('ai_settings?select=key,value&key=in.(supplier_vision_model,content_writer_model,banner_designer_model)')).map(r => [r.key, r.value]))
+    check(chosen.banner_designer_model === 'anthropic/claude-haiku-5-5' && chosen.supplier_vision_model === 'anthropic/claude-sonnet-5-5' && chosen.content_writer_model === writerSetting?.value, 'выбор для баннеров не трогает ни чтение накладных, ни тексты')
     if (process.env.SHOT)
       await page.screenshot({ path: `${process.env.SHOT}-ai.png`, fullPage: true })
 

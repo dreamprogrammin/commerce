@@ -39,7 +39,7 @@ function putBack() {
 
 const GROUPS: { id: TuneGroup, name: string }[] = [
   { id: 'toy', name: 'Игрушка' },
-  { id: 'stage', name: 'Сцена' },
+  { id: 'stage', name: 'Идея' },
   { id: 'words', name: 'Слова' },
   { id: 'look', name: 'Вид' },
 ]

@@ -1,20 +1,28 @@
 import type { BannerStudio, CrewToy, StudioVariant } from '@/composables/admin/useBannerStudio'
-import type { BannerIdea, BannerLook, IdeaReply, LookReply } from '@/utils/studio/ideas'
+import type { BannerIdea, BannerLook, IdeaReply, LookPicture, LookReply } from '@/utils/studio/ideas'
+import type { IdeaId } from '@/utils/studio/library'
 import type { Scene } from '@/utils/studio/scene'
 import type { SetId } from '@/utils/studio/sets'
 import type { StudioToy } from '@/utils/studio/subject'
 import { FetchError } from 'ofetch'
+import { cutFor } from '@/composables/admin/useBannerStudio'
 import { adminFetch } from '@/utils/adminFetch'
 import { losesToy, pickColor, rankTogether } from '@/utils/studio/colors'
 import { emptyLook, stageColors } from '@/utils/studio/compose'
 import { contactSheet, readToy, toJpeg } from '@/utils/studio/hero'
-import { fitsSet, setOf } from '@/utils/studio/sets'
+import { DUOS, fitsSet, PLAIN, setOf } from '@/utils/studio/sets'
+import { pointOn } from '@/utils/studio/stage'
+import { trickOf } from '@/utils/studio/tricks'
+import { focusOf } from '@/utils/studio/tricks/kit'
 
 /**
- * Робот «Дизайнер» в студии: одно нажатие — три готовых баннера. Фразы, сцену и
- * фото выбирает модель на сервере; вырезает, расставляет и красит студия здесь,
- * в браузере; потом робот смотрит на картинки и исправляет, что вышло не так:
- * грязную вырезку, игрушку, которая слилась с фоном или повисла в воздухе.
+ * Робот «Дизайнер» в студии: одно нажатие — и на мольбертах три баннера. Идеи,
+ * фразы и фото выбирает модель на сервере; вырезает, расставляет и красит студия
+ * здесь, в браузере; потом робот смотрит на картинки и исправляет, что вышло не
+ * так: грязную вырезку, игрушку, которая слилась с фоном, лупу мимо лица.
+ *
+ * Собирает он до пяти: три лучших — на мольберты, остальные ждут в запасе и
+ * встают на место того, что не понравился.
  */
 
 export interface RobotVariant extends StudioVariant {
@@ -33,9 +41,9 @@ interface Role extends Cell { spare: Cell | null }
 
 export const ROBOT_STEPS = {
   photos: 'Рассматривает фото…',
-  think: 'Придумывает фразы и отбирает лучшие, это около минуты…',
-  cut: 'Вырезает игрушки и ставит сцены…',
-  look: 'Проверяет, что получилось…',
+  think: 'Ищет идею и пишет к ней фразы, это минута-две…',
+  cut: 'Вырезает игрушки и собирает баннеры…',
+  look: 'Проверяет и выбирает три лучших…',
 } as const
 
 /** Фото на листе: у одной игрушки — все, у раздела и бренда — по два от первых восьми. */
@@ -46,7 +54,7 @@ const TOYS = 8
 export const serverSays = (error: unknown) => error instanceof FetchError ? error.data?.message ?? 'Нет связи с сервером' : (error as Error).message
 
 export function useBannerRobot(studio: BannerStudio) {
-  const { subject, toy, photo, place, look } = studio
+  const { subject, toy, photo, place, look, crew } = studio
   const step = ref<keyof typeof ROBOT_STEPS | null>(null)
   const problem = ref('')
   const variants = shallowRef<RobotVariant[]>([])
@@ -64,30 +72,37 @@ export function useBannerRobot(studio: BannerStudio) {
     shown = []
   })
 
-  /** Что показать роботу: выбранное — первым. */
+  /** Что показать роботу: выбранное — первым; у одного товара — и те, кого владелец сам поставил рядом. */
   function cells(): Cell[] {
     const own = photo.value?.startsWith('blob:') ? [{ toy: toy.value, photo: photo.value }] : []
-    const toys = subject.value?.about === 'category' || subject.value?.about === 'brand'
-      ? [...(toy.value ? [toy.value] : []), ...subject.value.toys.filter(t => t.id !== toy.value?.id)].slice(0, TOYS)
-      : toy.value ? [toy.value] : []
+    const many = subject.value?.about === 'category' || subject.value?.about === 'brand'
+    const mates = many ? subject.value!.toys.filter(t => t.id !== toy.value?.id) : crew.value.flatMap(c => c.toy ?? [])
+    const toys = [...(toy.value ? [toy.value] : []), ...mates].slice(0, TOYS)
     return [...own, ...toys.flatMap(t => t.photos.slice(0, toys.length > 1 ? 2 : PHOTOS).map(path => ({ toy: t, photo: path })))]
   }
 
-  /** На какой сцене эта компания уместится; белой игрушке среди облаков не место. */
+  /** Годится ли идея такой компании: соседка могла не вырезаться, а белой игрушке среди облаков не место. */
   function settle(set: SetId | null, facts: readonly CrewToy['facts'][]): SetId | null {
     const stage = set && setOf(set)
     if (!stage)
       return null
     const lost = stage.pale && losesToy(rankTogether(facts.map(f => f.duo)), '#ffffff')
-    return fitsSet(stage, facts.length) && !lost ? set : 'arc'
+    if (fitsSet(stage, facts.length) && !lost)
+      return set
+    // Место можно сменить на «Дугу», а качели без второй игрушки — уже не шутка
+    if (trickOf(stage.id))
+      throw new Error('вторая игрушка не вырезалась, а без неё идея не работает')
+    return 'arc'
   }
 
   /** Вырезать игрушки, поставить на сцену и подобрать цвет, которого ещё нет ни рядом на сайте, ни у других вариантов. */
   async function build(idea: BannerIdea, cast: Role[], others: readonly RobotVariant[]): Promise<RobotVariant> {
     const [main, ...rest] = cast
     // Нейросеть не скачалась — баннер с быстрой вырезкой лучше, чем никакого
-    const { cuts, best } = await studio.cutPhoto(main!.photo, true).catch(() => studio.cutPhoto(main!.photo, false))
-    const facts = readToy(cuts.find(c => c.kind === best)!.canvas)
+    const { cuts } = await studio.cutPhoto(main!.photo, true).catch(() => studio.cutPhoto(main!.photo, false))
+    // Пульт и коробка рядом нужны, только когда показываем набор целиком
+    const { kind, canvas } = cutFor(cuts, !!idea.set || idea.show !== 'whole')!
+    const facts = readToy(canvas)
     const crew: CrewToy[] = []
     const roles = [main!]
     for (const role of idea.set ? rest : []) {
@@ -103,9 +118,8 @@ export function useBannerRobot(studio: BannerStudio) {
     const set = settle(idea.set, all)
     const taken = [...studio.takenAt(place.value), ...others.map(v => v.look.bg!)]
     const rank = rankTogether(all.map(f => f.rank))
-    // На «Дуге» и среди облаков за игрушкой не стена, там её цвет ни при чём
-    const behind = !set || !['arc', 'clouds', 'snow'].includes(set)
-    const wish = idea.bg && !(behind && losesToy(rank, idea.bg)) ? idea.bg : null
+    const apart = !!set && !!setOf(set)!.apart
+    const wish = idea.bg && (apart || !losesToy(rank, idea.bg)) ? idea.bg : null
     const accent = idea.accent && !losesToy(rankTogether(all.map(f => f.duo)), idea.accent) ? idea.accent : null
     const { wall, accent: second } = set
       ? stageColors(set, place.value, all, { bg: wish, accent }, taken)
@@ -114,89 +128,115 @@ export function useBannerRobot(studio: BannerStudio) {
       toy: main!.toy,
       photo: main!.photo,
       cuts,
-      kind: best,
+      kind,
       facts,
       crew,
       why: idea.why,
       dirty: false,
       idea,
       cast: roles,
-      look: { ...emptyLook(), phrase: idea.phrase, label: idea.label, bg: wall, set, accent: second, sticker: idea.sticker, show: idea.show, tilt: idea.tilt },
+      look: { ...emptyLook(), phrase: idea.phrase, label: idea.label, bg: wall, set, accent: second, twist: idea.twist, sticker: idea.sticker, show: idea.show, tilt: idea.tilt },
     }
     await studio.prepare(variant)
     return variant
   }
 
-  /** Игрушки варианта слева направо — номерами: робот на проверке считает так же. */
-  const leftToRight = ({ toys }: Scene) => toys ? [...toys].sort((a, b) => a.x - b.x).map(t => t.n) : [0]
+  /** Игрушки варианта слева направо — номерами: робот на проверке считает так же. Одна и та же несколько раз — один номер. */
+  const leftToRight = ({ toys }: Scene) => toys ? [...new Set([...toys].sort((a, b) => a.x - b.x).map(t => t.n))] : [0]
 
   /** Замечания к варианту → что поменять. `null` — менять нечего. */
   function remake({ idea, cast, look: { bg, set, accent } }: RobotVariant, { dirty, fault }: Pick<BannerLook, 'dirty' | 'fault'>): { idea: BannerIdea, cast: Role[] } | null {
+    const stage = set && setOf(set)
+    const least = stage ? stage.toys[0] : 1
     let next = { ...idea, set, bg, accent }
-    // Грязную вырезку меняем на запасное фото; запасного нет — соседка уходит, а главной деваться некуда
-    let roles = cast.flatMap((role, n) => !dirty.includes(n) ? [role] : role.spare ? [{ ...role.spare, spare: null }] : n ? [] : [role])
-    if (fault === 'crowd' && roles.length > 1)
-      roles = roles.slice(0, -1)
-    if (fault === 'air' && set && set !== 'arc')
+    const roles = [...cast]
+    for (let n = cast.length - 1; n >= 0; n--) {
+      const { spare } = cast[n]!
+      if (dirty.includes(n) && spare)
+        roles[n] = { ...spare, spare: null }
+      // Запасного фото нет — соседка уходит, если идее хватит остальных; главной деваться некуда
+      else if (dirty.includes(n) && n && roles.length > least)
+        roles.splice(n, 1)
+    }
+    if (fault === 'crowd' && roles.length > Math.max(1, least))
+      roles.pop()
+    if (fault === 'air' && stage && !trickOf(stage.id) && set !== 'arc')
       next = { ...next, set: 'arc', accent: null }
     if (fault === 'lost')
-      next = { ...next, bg: null, accent: null }
+      next = stage?.apart ? { ...next, accent: DUOS[bg!]?.find(hex => hex !== accent) ?? null } : { ...next, bg: null, accent: null }
     const same = roles.length === cast.length && roles.every((role, n) => role.photo === cast[n]!.photo)
-    return same && next.set === set && next.bg === bg ? null : { idea: next, cast: roles }
+    return same && next.set === set && next.bg === bg && next.accent === accent ? null : { idea: next, cast: roles }
   }
 
-  /** Робот смотрит на картинки и правит, что не так; исправленное показываем ему ещё раз. */
+  /** Робот сказал, что наклейка закрыла главное или лупа мимо лица. `null` — вид прежний. */
+  function refocus({ look }: RobotVariant, scene: Scene, { hides, face }: BannerLook, k: number): RobotVariant['look'] | null {
+    const onToy = (x: number, y: number) => pointOn(scene, { ...look.twist, face: look.face }, x, y)
+    const focus = !!look.set && !!setOf(look.set)!.focus
+    let next = look
+    if (focus && face) {
+      const { at, x, y } = onToy(face[0] / k, face[1] / k)
+      next = { ...next, face: [x, y, focusOf(at, { ...look.twist, face: null })[2]] }
+    }
+    if (hides && scene.sticker) {
+      // Место под наклейкой — главное: туда больше не клеим. Лупе и лучу такую точку не подсунешь
+      const { at, x, y } = onToy(scene.spot.x, scene.spot.y)
+      next = focus ? { ...next, sticker: 'none' } : { ...next, face: [x, y, scene.sticker.d / 2 / Math.min(at.w, at.h)] }
+    }
+    return next === look ? null : next
+  }
+
+  /** Робот смотрит на картинки и правит, что не так; исправленное показываем ему ещё раз. Лучшие — вперёд. */
   async function inspect(still: () => boolean) {
     let suspects = [...variants.value]
+    /** Место варианта по мнению робота; переделанный наследует место прежнего. */
+    const rank = new Map(suspects.map((variant, i) => [variant, i]))
     for (let round = 0; round < 2 && suspects.length; round++) {
       const drawn = suspects.flatMap((variant) => {
         const canvas = document.createElement('canvas')
         const scene = studio.sketch(variant, canvas, 900)
-        return scene ? [{ variant, scene, data: toJpeg(canvas) }] : []
+        return scene ? [{ variant, scene, canvas }] : []
       })
       if (!drawn.length)
-        return
-      const { looks, tenge: cost } = await adminFetch<LookReply>('/api/admin/banner-studio/look', {
-        method: 'POST',
-        body: { pictures: drawn.map(({ variant, scene, data }) => ({ data, toys: leftToRight(scene).map(n => variant.cast[n]?.toy?.name ?? 'своя картинка') })) },
-      })
+        break
+      const pictures = drawn.map(({ variant: { look: { set, phrase }, cast }, scene, canvas }): LookPicture => ({
+        data: toJpeg(canvas),
+        size: [canvas.width, canvas.height],
+        idea: set ?? PLAIN,
+        phrase,
+        toys: leftToRight(scene).map(n => cast[n]?.toy?.name ?? 'своя картинка'),
+      }))
+      const { looks, best, tenge: cost } = await adminFetch<LookReply>('/api/admin/banner-studio/look', { method: 'POST', body: { pictures } })
       tenge.value += cost ?? 0
       if (!still())
         return
+      if (!round)
+        best.forEach((n, i) => rank.set(drawn[n]!.variant, i - drawn.length))
       suspects = []
-      for (const { n, dirty: marks, hides, fault } of looks) {
-        const { variant, scene } = drawn[n]!
+      for (const seen of looks) {
+        const { variant, scene, canvas } = drawn[seen.n]!
         const order = leftToRight(scene)
-        const dirty = marks.flatMap(i => order[i] ?? [])
-        let next: RobotVariant = { ...variant, dirty: dirty.includes(0) }
-        if (hides && scene.sticker) {
-          // Место под наклейкой — главное: туда больше не клеим
-          const { spot, sticker } = scene
-          const at = scene.toys?.find(t => t.n === 0) ?? scene.toy
-          next.look = { ...next.look, face: [(spot.x - at.x) / at.w + 0.5, (spot.y - at.y) / at.h + 0.5, sticker.d / 2 / Math.min(at.w, at.h)] }
-        }
-        const change = remake(variant, { dirty, fault })
-        if (change) {
-          const others = variants.value.filter(v => v !== variant)
-          // «Слилась с фоном» — прежний цвет больше не берём
-          const again = await build(change.idea, change.cast, fault === 'lost' ? [...others, variant, variant] : others).catch(() => null)
-          if (!still())
-            return
-          if (again) {
-            next = again
-            suspects.push(again)
-          }
-        }
-        else {
+        const dirty = seen.dirty.flatMap(i => order[i] ?? [])
+        const change = remake(variant, { dirty, fault: seen.fault })
+        const others = variants.value.filter(v => v !== variant)
+        // «Слилась с фоном» — прежний цвет больше не берём
+        const again = change && await build(change.idea, change.cast, seen.fault === 'lost' ? [...others, variant, variant] : others).catch(() => null)
+        const look = again ? null : refocus(variant, scene, seen, canvas.width / scene.w)
+        const next: RobotVariant = again ?? { ...variant, dirty: dirty.length > 0, look: look ?? variant.look }
+        if (!again)
           await studio.prepare(next)
-        }
+        if (!still())
+          return
+        if (again || look)
+          suspects.push(next)
+        rank.set(next, rank.get(variant)!)
         variants.value = variants.value.map(v => v === variant ? next : v)
       }
     }
+    variants.value = [...variants.value].sort((a, b) => Number(a.dirty) - Number(b.dirty) || rank.get(a)! - rank.get(b)!)
   }
 
-  /** Придумать три баннера. `wish` — просьба владельца своими словами. */
-  async function run(wish: string) {
+  /** Придумать баннеры. `wish` — просьба владельца своими словами, `only` — идея, которую он выбрал сам. */
+  async function run(wish: string, only: IdeaId | null = null) {
     const about = subject.value
     const photos = cells()
     if (!about || !photos.length || step.value)
@@ -210,7 +250,7 @@ export function useBannerRobot(studio: BannerStudio) {
       step.value = 'think'
       const { ideas, tenge: cost } = await adminFetch<IdeaReply>('/api/admin/banner-studio/idea', {
         method: 'POST',
-        body: { about: about.about, id: about.id, name: about.name, href: about.href, place: place.value, cells: photos.map(c => c.toy?.id ?? ''), sheet, wish: wish.trim(), now: look.phrase.trim(), shown },
+        body: { about: about.about, id: about.id, name: about.name, href: about.href, place: place.value, cells: photos.map(c => c.toy?.id ?? ''), sheet, wish: wish.trim(), now: look.phrase.trim(), shown, only },
       })
       if (!still())
         return

@@ -3,6 +3,7 @@ import type { LayerMark } from '@/utils/studio/layers'
 import { useStudio } from '@/composables/admin/useBannerStudio'
 import { useRoom, VIEW_RATIO } from '@/composables/admin/useStudioRoom'
 import { paintLayers } from '@/utils/studio/layers'
+import { ideaName } from '@/utils/studio/library'
 import { fitBox, place as put } from '@/utils/studio/room'
 
 /**
@@ -94,7 +95,7 @@ const box = computed(() => {
         «{{ variant.look.phrase }}»
       </p>
       <p class="sb-why">
-        {{ variant.why }}
+        <b>{{ ideaName(variant.look.set) }}.</b> {{ variant.why }}
       </p>
       <p v-if="variant.dirty" class="sb-warn">
         Вырезано неровно — подчистите или возьмите другое фото.

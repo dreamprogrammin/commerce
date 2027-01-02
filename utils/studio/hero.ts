@@ -28,21 +28,29 @@ export async function loadBitmap(url: string): Promise<ImageBitmap> {
   return small
 }
 
-/** Вырезанная игрушка, готовая встать на баннер. */
-export interface Hero extends ToyFacts {
-  canvas: HTMLCanvasElement
+/** Вырезанная игрушка и всё, что о ней надо знать раскладке. */
+export interface CutToy extends ToyFacts { canvas: HTMLCanvasElement }
+
+/** Она же на баннере. */
+export interface Hero extends CutToy {
   /** Картинка для предпросмотра. Не нужна — отпустить через `URL.revokeObjectURL`. */
   url: string
 }
 
-/** Что раскладке надо знать об игрушке. */
-export function readToy(canvas: HTMLCanvasElement): ToyFacts {
+const known = new WeakMap<HTMLCanvasElement, CutToy>()
+/** Рассмотреть вырезку. Её холст больше не меняется, поэтому считаем один раз. */
+export function readToy(canvas: HTMLCanvasElement): CutToy {
+  const ready = known.get(canvas)
+  if (ready)
+    return ready
   const pixels = fromCanvas(canvas)
-  return { size: [canvas.width, canvas.height], map: mapToy(pixels), rank: rankColors(pixels), duo: rankColors(pixels, ACCENTS) }
+  const toy = { canvas, size: [canvas.width, canvas.height] as [number, number], map: mapToy(pixels), rank: rankColors(pixels), duo: rankColors(pixels, ACCENTS) }
+  known.set(canvas, toy)
+  return toy
 }
 
 export async function makeHero(canvas: HTMLCanvasElement): Promise<Hero> {
-  return { canvas, url: URL.createObjectURL(await toBlob(canvas, 'image/webp', 0.9)), ...readToy(canvas) }
+  return { ...readToy(canvas), url: URL.createObjectURL(await toBlob(canvas, 'image/webp', 0.9)) }
 }
 
 /** Кусок картинки, при желании в другом размере. */

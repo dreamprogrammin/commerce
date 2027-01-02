@@ -12,7 +12,7 @@ import { ROOM_TIGHT } from '@/utils/studio/room'
  * робот работает, три варианта, доводка. Что где стоит — utils/studio/room.ts.
  */
 const { subject, toy, photo, photoUrl, hero, cutting, place } = useStudio()
-const { space, width, mode, layout, calm, needToy, asking, trouble, made, changing, byHand } = useRoom()
+const { space, width, mode, layout, calm, needToy, asking, trouble, made, spares, changing, byHand } = useRoom()
 
 const box = useTemplateRef<HTMLElement>('box')
 const { width: free } = useElementSize(box)
@@ -36,7 +36,7 @@ const pill = computed<{ tone: 'wait' | 'run' | 'ready' | 'fail', text: string } 
   if (trouble.value)
     return { tone: 'fail', text: 'Не получилось' }
   if (mode.value === 'pick')
-    return { tone: 'ready', text: LEFT[made.value]! }
+    return { tone: 'ready', text: `${LEFT[made.value]}${spares.value ? `, в запасе ещё ${spares.value}` : ''}` }
   if (needToy.value)
     return { tone: 'wait', text: 'Нужна игрушка' }
   return hero.value ? { tone: 'ready', text: 'Игрушка вырезана' } : cutting.value ? { tone: 'run', text: 'Вырезаем игрушку…' } : { tone: 'wait', text: 'Нужно фото' }

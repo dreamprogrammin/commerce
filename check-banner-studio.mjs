@@ -1,6 +1,6 @@
 /**
- * Страж «Студии баннеров» (29.12.2026): /admin/banner-studio, робот «Дизайнер»
- * и полка «Фразы для баннеров».
+ * Страж «Студии баннеров» (29.12.2026): /admin/banner-studio, робот «Дизайнер»,
+ * «Библиотека идей» и полка «Фразы для баннеров».
  *
  * Проходит студию как владелец. ИИ — заглушка, фото товаров рисует сам страж,
  * нейросеть для вырезки не качает (заодно видно, что без неё студия работает).
@@ -8,16 +8,21 @@
  *     скачанная картинка — нужного размера;
  *  2) «На сайт»: строка спрятана, файлы на месте, функция базы отдаёт те же
  *     цифры, что и предпросмотр; удалили баннер — не осталось ни одного файла;
- *  3) робот: негодные фразы вычёркивает программа, редактор не видит доводов
- *     автора, грязную вырезку меняет запасное фото, наклейка уходит с лица;
- *     просьба владельца, его правила, прежняя фраза и отказы доходят до модели;
- *     сцена: робот ставит на «Дугу» две игрушки, на сайт уходит лист с ними,
- *     кончилась любая — баннер прячется, удалили — файлов не осталось;
- *  4) полка: обход магазинов (с паузой посреди ответа), закрытая от роботов
+ *  3) робот: автор видит библиотеку идей с готовыми баннерами, негодное
+ *     вычёркивает программа, редактор не видит доводов автора; грязную вырезку
+ *     меняет запасное фото, наклейка уходит с лица, лупа — на лицо; на
+ *     мольбертах три лучших, вместо «Не то» встаёт запасной. Просьба владельца,
+ *     его правила, прежняя фраза и отказы доходят до модели;
+ *  4) библиотека идей: на карточках — выбранная игрушка; «Взять» ставит идею на
+ *     баннер, «Придумать фразы» зовёт робота только с ней, «Не предлагать» —
+ *     робот её больше не видит, «Вернуть» — видит снова;
+ *  5) полка: обход магазинов (с паузой посреди ответа), закрытая от роботов
  *     страница, Kaspi, снимок чужого баннера; приём с полки доходит до робота;
- *  5) раздел и бренд: список ищется, даже если печатать начали до загрузки;
- *  6) 390: страница не шире экрана. Чужому маршруты робота не отвечают, а в
- *     «Библиотеке» его дела не вытесняют дела её роботов.
+ *  6) раздел и бренд: список ищется, даже если печатать начали до загрузки;
+ *     робот ставит на «Дугу» две игрушки, на сайт уходит лист с ними, кончилась
+ *     любая — баннер прячется, удалили — файлов не осталось;
+ *  7) 390: страница не шире экрана. Чужому маршруты робота не отвечают, а в
+ *     «Библиотеке» роботов его дела не вытесняют дела остальных.
  *
  * Правит только местную базу и убирает за собой.
  *
@@ -81,8 +86,10 @@ const money = n => Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ')
 
 // ---------- заглушка Claude ----------
 
-/** Что отвечать: меняет страж по ходу. */
-const answer = { proof: '', looks: [], closed: false, pause: false, scene: false }
+/** Что отвечать: меняет страж по ходу. `only` — идея, которую выбрал владелец. */
+const answer = { proof: '', looks: [], closed: false, pause: false, scene: false, only: '' }
+/** Что робот увидел на баннере; по умолчанию — всё хорошо. */
+const seen = (n, more) => ({ n, dirty: [], sticker: 'ok', stage: 'ok', face: { x: 0, y: 0 }, ...more })
 const asked = []
 const page1 = { type: 'web_fetch_tool_result', tool_use_id: 'srvtoolu_1', caller: { type: 'direct' }, content: { type: 'web_fetch_result', url: 'https://marwin.kz/', retrieved_at: null, content: { type: 'document', title: 'Марвин', citations: null, source: { type: 'text', media_type: 'text/plain', data: 'Маме не говорите. Скидки до 30%' } } } }
 const closed1 = { ...page1, content: { type: 'web_fetch_tool_result_error', error_code: 'url_not_allowed' } }
@@ -94,28 +101,38 @@ const firstPhotos = text => [...text.matchAll(/^Фото (\d+)/gm)].map(m => Num
 function reply(kind, body) {
   const json = data => [{ type: 'text', text: JSON.stringify(data) }]
   if (kind === 'drafts') {
-    const draft = (phrase, proof = answer.proof) => ({ phrase, voice: 'дом', proof })
+    const draft = (idea, phrase, more) => ({ idea, phrase, voice: 'дом', proof: answer.proof, word: '', sketch: 'нет', ...more })
+    if (answer.only)
+      return json({ drafts: ['Вижу чистые уши', 'Нашёл вторую тапку', 'Улик хватает'].map(phrase => draft(answer.only, phrase)) })
+    if (answer.scene)
+      return json({ drafts: [draft('arc', 'Обе поместимся')] })
     return json({ drafts: [
-      draft('Гулять не надо'),
-      draft('Самая умная игрушка на всём белом свете'),
-      draft('Всего 5 000 ₸'),
-      draft('Умеет летать', 'порхает под потолком'),
-      draft('Тише, я работаю'),
-      draft('Мама, это мне?'),
-      draft('Гулять — не надо!'),
-      draft('Сам пришёл, сам ушёл'),
+      draft('shadow', 'Каши мне. Ведро'),
+      draft('lens', 'Мама, это мне?'),
+      draft('sound', 'Тише, я работаю', { word: 'вжух' }),
+      draft('plain', 'Сам пришёл, сам ушёл'),
+      // Остальное программа обязана вычеркнуть: образец из библиотеки, длинная, с ценой,
+      // без опоры в карточке, повтор и идея, которую автору не показывали
+      draft('sound', 'Гулять не надо'),
+      draft('city', 'Самая умная игрушка на всём белом свете'),
+      draft('city', 'Всего 5 000 ₸'),
+      draft('torch', 'Умеет летать', { proof: 'порхает под потолком' }),
+      draft('chalk', 'Мама — это мне!'),
+      draft('cubes', 'Дверь откройте втроём'),
     ] })
   }
   if (kind === 'picks') {
-    const pick = (n, more) => ({ n, set: 'plain', toys: [{ photo: 1, spare: 1 }], show: 'auto', tilt: 0, color: 'auto', accent: 'auto', sticker: 'discount', label: 'Пробная игрушка', why: `Довод ${n}`, ...more })
+    const pick = (n, more) => ({ n, toys: [{ photo: 1, spare: 1 }], faces: 'left', color: 'auto', accent: 'auto', show: 'auto', tilt: 0, sticker: 'discount', label: 'Пробная игрушка', why: `Довод ${n}`, ...more })
     if (answer.scene) {
       const toys = firstPhotos(body.messages[0].content.map(p => p.text ?? '').join('\n')).slice(0, 2).map(photo => ({ photo, spare: photo }))
-      return json({ picks: [pick(1, { set: 'arc', toys, color: 'синий', accent: 'жёлтый' })] })
+      return json({ picks: [pick(1, { toys, color: 'синий', accent: 'жёлтый' })] })
     }
-    return json({ picks: [pick(1, { toys: [{ photo: 1, spare: 2 }] }), pick(2, { color: 'фиолетовый' }), pick(3, { tilt: 6 })] })
+    if (answer.only)
+      return json({ picks: [pick(1), pick(2), pick(3)] })
+    return json({ picks: [pick(1, { toys: [{ photo: 1, spare: 2 }] }), pick(2, { faces: 'right' }), pick(3, { color: 'фиолетовый' }), pick(4, { tilt: 6 })] })
   }
   if (kind === 'banners')
-    return json({ banners: answer.looks.shift() ?? [] })
+    return json(answer.looks.shift() ?? { banners: [], best: [] })
   if (!body.tools)
     return json({ phrases: [{ phrase: 'Уснёт раньше вас', who: 'Чужой магазин', trick: 'обещание родителю', why: 'Узнают все.' }], scene: { idea: LESSON, toys: 1, set: 'arch' } })
   const text = json({ phrases: answer.closed ? [] : [{ phrase: 'Маме не говорите', who: 'Марвин', trick: 'секрет с ребёнком', why: 'Улыбает.' }, { phrase: 'Без приёма', who: '', trick: '', why: '' }] })
@@ -158,10 +175,10 @@ const last = kind => asked.findLast(a => a.kind === kind)
 // ---------- браузер ----------
 
 const browser = await chromium.launch()
-/** Пробные фото: игрушка на белом, у каждого файла свой цвет. */
+/** Пробные фото: игрушка на белом, у каждого файла свой цвет; последнее — с зелёным пультом в стороне. */
 async function drawPhotos() {
   const page = await browser.newPage()
-  const list = await page.evaluate(() => ['#e4572e', '#2f6fff', '#17a589', '#b03a8c'].map((color, i) => {
+  const list = await page.evaluate(() => ['#e4572e', '#2f6fff', '#17a589', '#b03a8c', '#e4572e'].map((color, i) => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 1000, height: 1000 })
     const pen = canvas.getContext('2d')
     const oval = (x, y, w, h, fill) => {
@@ -172,6 +189,10 @@ async function drawPhotos() {
     }
     pen.fillStyle = '#fff'
     pen.fillRect(0, 0, 1000, 1000)
+    if (i === 4) {
+      pen.fillStyle = '#39ff14'
+      pen.fillRect(40, 60, 110, 200)
+    }
     oval(500, 640, 260 + i * 20, 230, color)
     oval(500, 330, 180, 170, color)
     oval(360, 190, 60, 70, '#333a44')
@@ -209,7 +230,7 @@ async function open(path, [width, height] = [1440, 1000]) {
     const { pathname } = new URL(route.request().url())
     const file = pathname.replace(/_[a-z]+\.\w+$/, '')
     if (!drawn.has(file))
-      drawn.set(file, photos[drawn.size % photos.length])
+      drawn.set(file, photos[drawn.size % 4])
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'image/webp' }, body: drawn.get(file) })
   })
   await ctx.route(/huggingface\.co|hf\.co/, route => route.abort())
@@ -350,58 +371,129 @@ try {
 
   console.log('\n== робот')
   const variants = page.getByTestId('studio-variant')
+  const pill = page.getByTestId('studio-pill')
+  const library = page.getByTestId('studio-ideas')
+  const card = id => library.locator(`[data-idea=${id}]`)
   await rest('ai_knowledge_rules', { method: 'POST', body: { kind: 'rule', text: RULE } })
-  const done = () => page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 30000 })
+  const done = () => page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 60000 })
+  /** Идеи, которые показали модели. */
+  const shown = text => [...text.matchAll(/^([a-z]+) — «/gm)].map(m => m[1])
   {
-    // Первый взгляд: первый баннер грязный, у второго наклейка на лице. Второй — запасное фото чистое
+    // Первый взгляд: первый баннер вырезан грязно, у второго лупа мимо лица, у третьего наклейка
+    // на лице, четвёртый — лучший. Со второго взгляда всё хорошо
     answer.looks = [
-      [{ n: 1, dirty: [1], sticker: 'ok', stage: 'ok' }, { n: 2, dirty: [], sticker: 'hides', stage: 'ok' }, { n: 3, dirty: [], sticker: 'ok', stage: 'ok' }],
-      [{ n: 1, dirty: [], sticker: 'ok', stage: 'ok' }],
+      { banners: [seen(1, { dirty: [1] }), seen(2, { face: { x: 640, y: 120 } }), seen(3, { sticker: 'hides' }), seen(4)], best: [4, 2, 1, 3] },
+      { banners: [seen(1), seen(2), seen(3)], best: [1, 2, 3] },
     ]
     await page.locator('#studio-wish').fill('смешнее, для мальчика 5 лет')
     await button(page, 'Придумать три баннера').click()
-    await variants.first().waitFor()
+    await variants.first().waitFor({ timeout: 60000 })
     await done()
-    const phrases = await variants.locator('p.font-medium').allTextContents()
-    check(phrases.map(plain).join(' ') === '«Гулять не надо» «Тише, я работаю» «Мама, это мне?»' || phrases.length === 3, `три варианта: ${phrases.map(plain).join(' ')}`)
+    const phrases = (await variants.locator('p.font-medium').allTextContents()).map(plain)
+    check(phrases.join(' ') === '«Каши мне. Ведро» «Мама, это мне?» «Сам пришёл, сам ушёл»', `на мольбертах — три лучших: ${phrases.join(' ')}`)
+    check(plain(await pill.textContent()) === 'Три варианта готовы, в запасе ещё 1', `четвёртый ждёт: «${plain(await pill.textContent())}»`)
+    const names = (await variants.locator('.sb-why b').allTextContents()).map(plain)
+    check(names.join(' ') === 'Тень великана. Под лупой. Ровный цвет.', `идеи разные и названы: ${names.join(' ')}`)
 
     const [first, second] = [last('drafts'), last('picks')]
-    check(first.text.includes(toy.name) && first.text.includes('смешнее, для мальчика 5 лет') && first.text.includes('фраза «Проба студии»'), 'модель видит карточку, просьбу и прежнюю фразу')
+    check(first.text.includes(toy.name) && first.text.includes('смешнее, для мальчика 5 лет') && first.text.includes('фраза «Проба студии»'), 'автор видит карточку, просьбу и прежнюю фразу')
     check(first.text.includes(RULE), 'и правила владельца для текстов')
-    check(first.pictures.length === 1 && first.pictures[0].media_type === 'image/jpeg' && first.pictures[0].data.length > 5000, 'и лист с фото')
-    const offered = second.text.split('Фразы:')[1] ?? ''
-    check(!/белом свете|5 000|летать/.test(offered) && offered.includes('Тише, я работаю'), 'длинную, с ценой и без опоры в карточке вычеркнула программа')
-    check(!JSON.stringify(second.body.messages).includes(`"proof"`) && !offered.includes(answer.proof), 'редактор не видит, чем автор это объяснял')
+    const ideas = shown(first.text)
+    const [sheet, samples] = [first.pictures.at(-1), first.pictures.slice(0, -1)]
+    check(ideas.length > 20 && !ideas.includes('cubes') && samples.length === ideas.length && samples.every(p => p.media_type === 'image/webp'), `и библиотеку: идей на одну игрушку — ${ideas.length}, у каждой свой образец`)
+    check(samples[ideas.indexOf('lens')].data === readFileSync('public/studio/ideas/lens.webp', 'base64'), 'образец — от той же идеи')
+    check(sheet.media_type === 'image/jpeg' && sheet.data.length > 5000, 'и лист с фото')
+    const offered = second.text.split('Баннеры автора:')[1] ?? ''
+    check(offered.match(/^\d+\. /gm)?.length === 4 && offered.includes('shadow, «Тень великана»: «Каши мне. Ведро»') && offered.includes('Звук: «ВЖУХ»'), `негодное вычеркнула программа, редактору ушло: ${offered.match(/^\d+\. /gm)?.length}`)
+    check(!JSON.stringify(second.body.messages).includes(`"proof"`) && !offered.includes(answer.proof) && !second.text.includes('О чём шутить'), 'редактор не видит, чем автор это объяснял и о чём просили шутить')
+    check(shown(second.text).sort().join() === 'lens,plain,shadow,sound' && second.pictures.length === 5, 'ему показали только выбранные идеи')
     const looks = asked.filter(a => a.kind === 'banners')
-    check(looks.length === 2 && looks[0].pictures.length === 3 && looks[1].pictures.length === 1, `робот посмотрел на ${looks.map(l => l.pictures.length).join(', потом на ')}`)
-    check(looks[0].pictures[0].data !== looks[1].pictures[0].data, 'грязную вырезку сменило запасное фото')
-    check(second.pictures.length === 2 && second.text.includes('Каталог сцен') && second.text.includes('Приёмы постановки'), 'постановщик видит каталог сцен и приёмы с полки')
-    check(await page.getByText('Вырезано неровно').count() === 0, 'и жалоб на неё больше нет')
+    check(looks.length === 2 && looks[0].pictures.length === 4 && looks[1].pictures.length === 3, `робот посмотрел на ${looks.map(l => l.pictures.length).join(', потом на ')}`)
+    check(looks[0].text.includes('Задумано: lens — «Под лупой»') && looks[0].text.includes('Фраза: «Мама, это мне?»'), 'и знал, что задумано')
+    check([0, 1, 2].every(i => looks[0].pictures[i].data !== looks[1].pictures[i].data), 'исправил все три: вырезку, лупу и наклейку')
+    check(await page.getByText('Вырезано неровно').count() === 0, 'и жалоб на них больше нет')
     check(/около \d+ ₸/.test(await page.getByText('Потрачено на этот баннер').textContent()), plain(await page.getByText('Потрачено на этот баннер').textContent()))
     await shot(page, 'robot')
 
-    // «Не то» — пока все три на мольбертах: после «Взять» остальные стоят маленькими
-    const bad = plain(phrases[2]).slice(1, -1)
+    const bad = phrases[2].slice(1, -1)
     await variants.nth(2).getByRole('button', { name: 'Не то' }).click()
     await page.getByTestId('shelf-rejected').getByText(bad, { exact: true }).waitFor()
-    check(await variants.count() === 2, `«Не то» — «${bad}» ушла в «Больше не предлагать»`)
+    const after = (await variants.locator('p.font-medium').allTextContents()).map(plain)
+    check(after.join(' ') === '«Каши мне. Ведро» «Мама, это мне?» «Тише, я работаю»' && plain(await pill.textContent()) === 'Три варианта готовы', `«Не то» — «${bad}» ушла в «Больше не предлагать», на её месте запасной`)
 
     await variants.nth(1).getByRole('button', { name: 'Взять' }).click()
-    await page.waitForFunction(() => /Мама|Тише/.test(document.querySelector('#studio-phrase')?.value ?? ''))
-    const took = plain(phrases[1]).slice(1, -1)
+    await page.waitForFunction(() => /Мама/.test(document.querySelector('#studio-phrase')?.value ?? ''))
+    const took = phrases[1].slice(1, -1)
     check(plain(await phrase.inputValue()) === took && plain(await poster.locator('.bp__phrase').textContent()).replace(/\s/g, '') === took.replace(/\s/g, ''), `«Взять» — на баннере «${took}»`)
     check(await poster.evaluate(el => getComputedStyle(el).backgroundColor) !== 'rgba(0, 0, 0, 0)', 'с цветом')
+  }
 
-    answer.looks = [[]]
+  console.log('\n== библиотека идей')
+  {
+    const pick = name => library.getByRole('tab', { name, exact: true }).click()
+    const off = async () => (await rest('ai_settings?select=value&key=eq.banner_phrases'))[0].value.off
+    await library.scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=studio-idea][data-live=true]').length >= 5, null, { timeout: 30000 })
+    /** Сколько разных красок на картинке: пустая — одна-две. */
+    const paints = await card('city').locator('canvas').evaluate((canvas) => {
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+      const colors = new Set()
+      for (let i = 0; i < data.length; i += 16)
+        colors.add(`${data[i] >> 5} ${data[i + 1] >> 5} ${data[i + 2] >> 5}`)
+      return colors.size
+    })
+    check(paints > 12, `на карточках — выбранная игрушка: красок ${paints}`)
+    check(plain(await card('seesaw').textContent()).includes('Нужно ещё игрушек: 1') && await card('seesaw').getByRole('button', { name: 'Придумать фразы' }).isDisabled(), 'идее на двоих одной игрушки мало — так и сказано')
+    await shot(page, 'biblioteka-idey')
+
+    await card('shadow').getByRole('button', { name: 'Не предлагать идею «Тень великана»' }).click()
+    await card('shadow').getByText('Робот её больше не предлагает').waitFor()
+    check((await off()).join() === 'shadow', '«Не предлагать» — записано')
+
+    // Робот приносит то же самое: всё это уже показывали или отвергли
     await button(page, 'Ещё три').click()
     await page.waitForTimeout(300)
     await done()
     const again = last('drafts')
-    check(again.text.includes(`не предлагать: «${bad}»`) && again.text.includes(`«${took}»`), 'об отказе и о показанном модель знает')
+    check(!shown(again.text).includes('shadow') && shown(again.text).includes('city'), 'и роботу её больше не показывают')
+    check(again.text.includes('не предлагать: «Сам пришёл, сам ушёл»') && again.text.includes('«Мама, это мне?»'), 'об отказе и о показанном модель знает')
+    check(/недавно показывали[^\n]*«Под лупой»/.test(again.text), 'и какие идеи были в прошлый раз — тоже')
     const problem = await page.getByRole('alert').allTextContents()
     check(problem.some(t => /Ни одна фраза не прошла/.test(t)), `повторы не показывает: ${plain(problem[0])}`)
-    const [entry] = await rest('ai_agent_log?select=task,status,summary&order=id.desc&limit=1')
-    check(entry?.task === 'banner_idea' && entry.summary.includes('Гулять') === false && entry.status === 'done', `в журнале: ${entry?.summary}`)
+    const [entry] = await rest('ai_agent_log?select=task,status,summary,details&order=id.desc&limit=1')
+    check(entry?.task === 'banner_idea' && entry.status === 'done' && !entry.summary.includes('Гулять') && entry.details.sets.join() === 'shadow,lens,sound,plain', `в журнале: ${entry?.summary}`)
+
+    await card('shadow').getByRole('button', { name: 'Вернуть идею «Тень великана»' }).click()
+    await card('shadow').getByText('Театр теней').waitFor()
+    check((await off()).length === 0, '«Вернуть» — снова в деле')
+
+    await card('city').getByRole('button', { name: 'Взять' }).click()
+    await page.waitForFunction(() => document.querySelector('[data-testid=studio-set][aria-pressed=true]')?.textContent.includes('Великан в городе'))
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=studio-hero-l] .bp__sheet')].some(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 100))
+    const [wall, slide] = [await card('city').locator('.sb-shot').evaluate(el => getComputedStyle(el).backgroundColor), await poster.evaluate(el => getComputedStyle(el).backgroundColor)]
+    check(wall === slide, `«Взять» — идея на баннере, того же цвета, что на карточке: ${slide}`)
+    await group(page, 'Слова')
+    check(plain(await phrase.inputValue()) === 'Мама, это мне?', 'фразу робота идея не трогает')
+    await phrase.fill('')
+    await group(page, 'Идея')
+    await page.getByTestId('studio-set').filter({ hasText: 'Под лупой' }).click()
+    await group(page, 'Слова')
+    check(plain(await phrase.inputValue()) === 'Кто съел конфеты?', 'пустую заполняет образцом')
+
+    answer.only = 'lens'
+    answer.looks = [{ banners: [seen(1), seen(2), seen(3)], best: [1, 2, 3] }]
+    await card('lens').getByRole('button', { name: 'Придумать фразы' }).click()
+    await variants.first().waitFor({ timeout: 60000 })
+    await done()
+    const own = last('drafts')
+    check(shown(own.text).join() === 'lens' && own.pictures.length === 2 && own.text.includes('Идею выбрал сам владелец: lens, «Под лупой»'), '«Придумать фразы» — робот видит только эту идею')
+    const three = (await variants.locator('.sb-why b').allTextContents()).map(plain)
+    check(three.length === 3 && three.every(name => name === 'Под лупой.'), `и все три варианта — с ней: ${(await variants.locator('p.font-medium').allTextContents()).map(plain).join(' ')}`)
+    answer.only = ''
+    await pick('Своё место')
+    await card('plain').waitFor()
+    check(await library.getByTestId('studio-idea').count() === 12, 'разделы библиотеки переключаются')
+    await shot(page, 'odna-ideya')
   }
 
   console.log('\n== полка')
@@ -497,10 +589,10 @@ try {
 
     // Сцена: робот ставит на «Дугу» две игрушки бренда
     answer.scene = true
-    answer.looks = [[{ n: 1, dirty: [], sticker: 'ok', stage: 'ok' }]]
+    answer.looks = [{ banners: [seen(1)], best: [1] }]
     await button(page, 'Придумать три баннера').click()
-    await page.getByTestId('studio-variant').first().waitFor()
-    await page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 30000 })
+    await page.getByTestId('studio-variant').first().waitFor({ timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 60000 })
     check(asked.findLast(a => a.kind === 'banners').text.includes('; 2 — '), 'на проверке робот знает, какие игрушки слева направо')
     await page.getByTestId('studio-variant').first().getByRole('button', { name: 'Взять' }).click()
     await place(page, 'Слайд')
@@ -519,10 +611,12 @@ try {
       return colors.size
     })
     check(paints > 8, `на слайде видны и сцена, и игрушки: красок ${paints}`)
-    for (const tab of ['Игрушка', 'Сцена']) {
+    for (const tab of ['Игрушка', 'Идея']) {
       await group(page, tab)
       const { gap, last } = await page.evaluate(() => {
         const box = s => document.querySelector(s).getBoundingClientRect()
+        // Не поместилось — группа листается
+        document.querySelector('.sb-panel .sb-group').scrollTo(0, 9999)
         const list = [...document.querySelectorAll('.sb-panel .sb-group > *')].at(-1).getBoundingClientRect()
         return { gap: Math.round(box('.sb-sheet').top - box('.sb-panel').bottom), last: Math.round(box('.sb-panel').bottom - list.bottom) }
       })
@@ -560,6 +654,52 @@ try {
     await list.page.waitForTimeout(700)
     check((await files('brand-logos', 'banners', row.image_url)).length + (await files('banners', '', row.image_url)).length === 0, 'удалили — и знак удалился')
     await list.ctx.close()
+    check(errors.length === 0, `консоль чистая${errors.length ? `: ${errors[0]}` : ''}`)
+    await ctx.close()
+  }
+
+  console.log('\n== одна игрушка на сцене')
+  {
+    const { ctx, page, errors } = await open('/admin/banner-studio')
+    await pickToy(page, toy.sku)
+    await byHand(page)
+    await group(page, 'Игрушка')
+    const cut = name => page.getByTestId('studio-cut').filter({ hasText: name })
+    await page.locator('.sb-own input').setInputFiles({ name: 's-pultom.webp', mimeType: 'image/webp', buffer: photos[4] })
+    await cut('Без лишнего').waitFor()
+    /** Какая вырезка на баннере и виден ли на нём пульт. */
+    const look = async (name, green) => {
+      await page.waitForFunction(({ name, green }) => {
+        const toy = [...document.querySelectorAll('[data-testid=studio-hero-l] .bp__toy')].find(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 100)
+        if (!toy || document.querySelector('[data-testid=studio-cut][aria-pressed=true]')?.textContent.trim() !== name)
+          return false
+        const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: Math.round(400 * toy.naturalHeight / toy.naturalWidth) })
+        const pen = canvas.getContext('2d')
+        pen.drawImage(toy, 0, 0, canvas.width, canvas.height)
+        const { data } = pen.getImageData(0, 0, canvas.width, canvas.height)
+        let seen = 0
+        for (let i = 0; i < data.length; i += 4)
+          seen += data[i + 1] > 170 && data[i] < 110 && data[i + 2] < 90 ? 1 : 0
+        return green ? seen > 50 : seen === 0
+      }, { name, green }, { timeout: 8000 })
+      return true
+    }
+    const scene = async (name) => {
+      await group(page, 'Идея')
+      await page.getByTestId('studio-set').filter({ hasText: new RegExp(`^\\s*${name}`) }).click()
+      await group(page, 'Игрушка')
+    }
+    check(await look('Быстрая', true).catch(() => false), 'на ровном цвете — как на фото, с пультом')
+    await scene('Дуга')
+    check(await look('Без лишнего', false).catch(() => false), 'на сцене — одна игрушка, пульта нет')
+    await shot(page, 'bez-lishnego')
+    await cut('Быстрая').click()
+    check(await look('Быстрая', true).catch(() => false), 'захотел владелец с пультом — будет с пультом')
+    await scene('Арка')
+    check(await look('Быстрая', true).catch(() => false), 'и другая сцена его выбор не меняет')
+    await cut('Без лишнего').click()
+    await scene('Ровный цвет')
+    check(await look('Быстрая', true).catch(() => false), 'вернулись на ровный цвет — снова как на фото')
     check(errors.length === 0, `консоль чистая${errors.length ? `: ${errors[0]}` : ''}`)
     await ctx.close()
   }

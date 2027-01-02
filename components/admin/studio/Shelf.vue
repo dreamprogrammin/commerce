@@ -6,9 +6,10 @@ import { useStudio } from '@/composables/admin/useBannerStudio'
 import { useRoom } from '@/composables/admin/useStudioRoom'
 import { groupWriterPhoto } from '@/composables/admin/useVariantGroupText'
 import { adminFetch } from '@/utils/adminFetch'
-import { setOf } from '@/utils/studio/sets'
+import { UNKNOWN } from '@/utils/studio/lessons'
+import { ideaName } from '@/utils/studio/library'
 
-/** Полка «Фразы для баннеров»: чему научился робот — фразы и сцены — и чего ему больше не предлагать. */
+/** Полка «Фразы для баннеров»: чему научился робот — фразы и идеи — и чего ему больше не предлагать. */
 const { shelf, onShelf } = useStudio()
 const { layout, away } = useRoom()
 const problem = ref('')
@@ -63,8 +64,8 @@ async function learn(event: Event) {
     shelf.value = done.shelf
     note.value = [
       done.found && `«${done.found.phrase}». ${done.found.why}`,
-      done.lesson && `Как поставлено: ${done.lesson.idea}.`,
-      done.found || done.lesson ? 'Записано на полку.' : 'Учиться здесь нечему: ни фразы, ни сцены не видно.',
+      done.lesson && `Идея: ${done.lesson.idea}.`,
+      done.found || done.lesson ? 'Записано на полку.' : 'Учиться здесь нечему: ни фразы, ни идеи не видно.',
     ].filter(Boolean).join(' ') + spent(done.tenge)
   })
   busy.value = null
@@ -155,14 +156,14 @@ const lists = computed(() => [
     </div>
 
     <div class="sb-plank">
-      <h3>Как ставить сцену</h3>
+      <h3>Идеи с чужих баннеров</h3>
       <p v-if="!shelf.scenes.length" class="sb-tip">
-        Пусто. Покажите баннер, который вам нравится, — робот запишет, как он поставлен.
+        Пусто. Покажите баннер, который вам нравится, — робот запишет, что в нём придумано.
       </p>
       <ul v-else data-testid="shelf-scenes">
         <li v-for="item in shelf.scenes" :key="item.idea" class="sb-lay">
           <div>
-            <small>{{ item.set ? `Сцена «${setOf(item.set)?.name}»` : 'Ровный цвет' }}</small>
+            <small>{{ item.set === UNKNOWN ? 'Такой идеи у студии ещё нет' : `Похоже на идею «${ideaName(item.set)}»` }}</small>
             <p>{{ item.idea }}</p>
           </div>
           <button type="button" class="sb-drop" :aria-label="`Убрать с полки: ${item.idea}`" @click="move('forget', item.idea)">

@@ -1,6 +1,6 @@
 import { toIdeaRequest } from '~/utils/studio/ideas'
 
-/** «Придумать три баннера» в студии: фразы, фото и вид — server/utils/bannerDesigner.ts. */
+/** «Придумать три баннера» в студии: идеи, фразы, фото и вид — server/utils/bannerDesigner.ts. */
 export default defineEventHandler(async (event) => {
   const db = await requireAdmin(event)
   const request = toIdeaRequest(await readBody(event))

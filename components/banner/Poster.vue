@@ -129,7 +129,7 @@ function onClick() {
     :to="link ? card.href : undefined"
     :prefetch-on="link ? 'interaction' : undefined"
     class="bp"
-    :class="`bp--${look}`"
+    :class="[`bp--${look}`, { 'bp--staged': card.design.stage }]"
     :style="vars"
     @click="onClick"
   >
@@ -372,6 +372,7 @@ function onClick() {
     --sh: 13;
     --plate: 42;
     --label: 20;
+    --wrap: 352;
   }
 
   @supports (width: 1cqw) {
@@ -397,6 +398,12 @@ function onClick() {
     line-height: 1.2;
   }
 
+  /* Рядом со словами — игрушки: длинная подпись идёт в две строки, цена не
+     рвётся. Ширины — те же, что `wrap` в utils/studio/scene.ts */
+  .bp--staged .bp__label {
+    max-width: calc(var(--wrap) * var(--u));
+  }
+
   /* Планшет: игрушка справа от слов */
   @container bp (min-aspect-ratio: 21/20) {
     .bp--hero .bp__in {
@@ -413,6 +420,7 @@ function onClick() {
       --sh: 18;
       --plate: 54;
       --label: 26;
+      --wrap: 380;
     }
 
     .bp--hero .bp__text {
@@ -444,6 +452,7 @@ function onClick() {
       --sh: 24;
       --plate: 80;
       --label: 38;
+      --wrap: 560;
     }
 
     /* Лист со сценой уже экрана — бока тают в цвет баннера; шире — виден целиком.

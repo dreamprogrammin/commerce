@@ -28,6 +28,8 @@ interface SceneSpec {
   head: number
   /** Строка под фразой. */
   label?: number
+  /** На баннере со сценой подпись шире этого идёт в две строки: рядом игрушки. Poster.vue держит ту же ширину. */
+  wrap?: number
   plate: number
   /** Где может стоять игрушка. */
   toy: Box
@@ -45,9 +47,9 @@ interface SceneSpec {
 }
 
 export const SPECS: Record<SceneId, SceneSpec> = {
-  'hero-s': { w: 358, h: 505, text: { x: 0, y: 30, w: 352 }, head: 57, label: 20, plate: 42, toy: [4, 0, 354, 505], lift: 0.12, mark: 106, keep: [6, 96, 352, 498], gap: 9 },
-  'hero-m': { w: 704, h: 522, text: { x: 0, y: 0, w: 470, mid: true }, head: 84, label: 26, plate: 54, toy: [318, 0, 722, 522], lift: 0.2, mark: 128, keep: [250, 10, 710, 505], gap: 14 },
-  'hero-l': { w: 1320, h: 548, text: { x: 0, y: 0, w: 820, mid: true }, head: 134, label: 38, plate: 80, toy: [600, 8, 1284, 548], lift: 0.12, mark: 192, keep: [560, -6, 1320, 520], gap: 22 },
+  'hero-s': { w: 358, h: 505, text: { x: 0, y: 30, w: 352 }, head: 57, label: 20, wrap: 352, plate: 42, toy: [4, 0, 354, 505], lift: 0.12, mark: 106, keep: [6, 96, 352, 498], gap: 9 },
+  'hero-m': { w: 704, h: 522, text: { x: 0, y: 0, w: 470, mid: true }, head: 84, label: 26, wrap: 380, plate: 54, toy: [318, 0, 722, 522], lift: 0.2, mark: 128, keep: [250, 10, 710, 505], gap: 14 },
+  'hero-l': { w: 1320, h: 548, text: { x: 0, y: 0, w: 820, mid: true }, head: 134, label: 38, wrap: 560, plate: 80, toy: [600, 8, 1284, 548], lift: 0.12, mark: 192, keep: [560, -6, 1320, 520], gap: 22 },
   'card-s': { w: 316, h: 196, text: { x: 18, y: 16, w: 286 }, head: 28, plate: 34, toy: [126, 6, 324, 196], lift: 0.06, mark: 72, keep: [96, 4, 312, 190], gap: 5 },
   'card-m': { w: 712, h: 296, text: { x: 40, y: 34, w: 480 }, head: 48, plate: 48, toy: [326, 8, 728, 296], lift: 0.4, mark: 112, keep: [250, 6, 704, 290], gap: 9 },
   'post': { w: 1080, h: 1080, text: { x: 76, y: 142, w: 928 }, head: 126, label: 49, plate: 78, toy: [40, 0, 1040, 1080], lift: 0.25, mark: 236, keep: [40, 60, 1040, 1040], gap: 22, brand: [46, 76, 100] },
@@ -134,6 +136,8 @@ export interface SceneWords {
   lines: string[]
   /** Под фразой: «Робот-собака, 17 990 ₸». */
   label: string
+  /** Баннер со сценой: длинная подпись переносится, см. `wrap` места. */
+  wrap?: true
   /** Табличка: знак бренда (ширина к высоте) или название буквами. */
   plate: { ratio: number } | { name: string } | null
   /** Ценник на карточке: полный и короткий, для телефона. */
@@ -158,6 +162,9 @@ export interface Nudge { dx: number, dy: number, zoom: number, mark: { x: number
 
 export const noNudge = (): Nudge => ({ dx: 0, dy: 0, zoom: 1, mark: null })
 
+/** Стекло лупы: в нём игрушка крупнее в `zoom` раз. */
+export interface Glass { x: number, y: number, r: number, zoom: number }
+
 export interface SceneLine { text: string, x: number, y: number, size: number, track: number }
 export interface Scene {
   id: SceneId
@@ -171,6 +178,7 @@ export interface Scene {
   toy: { x: number, y: number, w: number, h: number, tilt: number }
   /** Баннер со сценой: `toy` — весь лист, а игрушки на нём — здесь, см. `stage.ts`. */
   toys?: { n: number, x: number, y: number, w: number, h: number }[]
+  glass?: Glass
   /** Место наклейки: считаем и когда клеить нечего — скидка может появиться завтра. */
   spot: { x: number, y: number }
   sticker: { d: number, top: string, big: string } | null
@@ -185,6 +193,19 @@ const TRACK = { phrase: -0.028, label: -0.012, plate: -0.01 }
 const widthOf = (measure: Measure, text: string, size: number, track: number) => (measure(text) + track * text.length) * size
 
 interface Rect { x: number, y: number, w: number, h: number }
+
+/** Поделить подпись на строки, как это сделает браузер: по пробелам, а цена не рвётся. */
+function labelRows(label: string, fits: (row: string) => boolean): string[] {
+  const rows: string[] = []
+  for (const word of label.split(' ')) {
+    const longer = `${rows.at(-1)} ${word}`
+    if (rows.length && fits(longer))
+      rows[rows.length - 1] = longer
+    else
+      rows.push(word)
+  }
+  return rows
+}
 
 /** Слова на своих местах — как в Poster.vue. */
 export function placeWords(id: SceneId, spec: SceneSpec, words: SceneWords, size: number, measure: Measure) {
@@ -207,8 +228,10 @@ export function placeWords(id: SceneId, spec: SceneSpec, words: SceneWords, size
     up += id === 'card-m' ? 12 : 8
 
   const leading = size * 1.03
-  const under = words.label && spec.label ? { size: spec.label, gap: size * 0.3, h: spec.label * 1.2 } : null
-  const height = up + words.lines.length * leading + (under ? under.gap + under.h : 0)
+  const wide = (text: string) => widthOf(measure, text, spec.label!, TRACK.label)
+  const rows = !words.label || !spec.label ? [] : words.wrap && spec.wrap ? labelRows(words.label, text => wide(text) <= spec.wrap!) : [words.label]
+  const under = rows.length ? { size: spec.label!, gap: size * 0.3, h: spec.label! * 1.2 } : null
+  const height = up + words.lines.length * leading + (under ? under.gap + under.h * rows.length : 0)
   let y = spec.text.mid ? (spec.h - height) / 2 : spec.text.y
   if (plate) {
     plate.y = y
@@ -222,12 +245,14 @@ export function placeWords(id: SceneId, spec: SceneSpec, words: SceneWords, size
   }
   if (under) {
     y += under.gap
-    const w = widthOf(measure, words.label, under.size, TRACK.label)
-    // На сайте строка не мельчает, на картинке длинная — мельчает, но не вылезает
-    const fit = spec.brand || spec.band ? Math.min(1, spec.text.w / w) : 1
-    lines.push({ text: words.label, x: spec.text.x, y: y + under.size * 0.92, size: under.size * fit, track: TRACK.label })
-    rects.push({ x: spec.text.x, y, w: w * fit, h: under.h })
-    y += under.h
+    for (const text of rows) {
+      const w = wide(text)
+      // На сайте строка не мельчает, на картинке длинная — мельчает, но не вылезает
+      const fit = spec.brand || spec.band ? Math.min(1, spec.text.w / w) : 1
+      lines.push({ text, x: spec.text.x, y: y + under.size * 0.92, size: under.size * fit, track: TRACK.label })
+      rects.push({ x: spec.text.x, y, w: w * fit, h: under.h })
+      y += under.h
+    }
   }
 
   let pill: Scene['pill'] = null

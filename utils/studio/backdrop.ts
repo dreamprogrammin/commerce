@@ -2,9 +2,12 @@ import type { Shot, StageSet } from './sets'
 import type { Staged, StagedToy } from './stage'
 import type { Hush, Ramp, Rgb } from './tint'
 import { posterInk } from '@/utils/bannerPoster'
+import { blurred, chance, css, litToy, loadPicture, sheetCanvas, silhouette, stamp } from './brush'
 import { CLAY, setFiles, SHOTS } from './sets'
 import { arcCircle } from './stage'
 import { clayRamp, ladder, mix, parseHex, recolor, recolorWall, shade, shadeHex } from './tint'
+import { trickOf } from './tricks'
+import { areaOf, footShadow } from './tricks/kit'
 
 /**
  * Лист сцены: стена, декорации, игрушки с тенями — всё, кроме слов и наклейки.
@@ -17,44 +20,9 @@ export interface StageColors { wall: string, accent: string }
 
 export interface StageArt { set: StageSet, colors: StageColors, toys: readonly CanvasImageSource[] }
 
-/** Снимки сцены: одни и те же для всех вариантов, грузим один раз. */
-const loaded = new Map<string, Promise<ImageBitmap>>()
-export function loadPicture(url: string): Promise<ImageBitmap> {
-  const work = loaded.get(url) ?? fetch(url).then(async (res) => {
-    if (!res.ok)
-      throw new Error(`сцена не скачалась (${res.status})`)
-    return createImageBitmap(await res.blob())
-  })
-  loaded.set(url, work)
-  work.catch(() => loaded.delete(url))
-  return work
-}
-
-function sheetCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(width))
-  canvas.height = Math.max(1, Math.round(height))
-  const pen = canvas.getContext('2d', { willReadFrequently: true })!
-  pen.imageSmoothingQuality = 'high'
-  return [canvas, pen]
-}
-
-/** Повторимая случайность: звёзды на том же месте и сегодня, и завтра. */
-function chance(seed: number): () => number {
-  let a = seed
-  return () => {
-    a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ a >>> 15, 1 | a)
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-    return ((t ^ t >>> 14) >>> 0) / 4294967296
-  }
-}
-
-const css = (rgb: Rgb, alpha = 1) => `rgb(${rgb.map(Math.round).join(' ')} / ${alpha})`
-
 /** Каким станет край листа: дальше него сайт продолжает баннер этим цветом. */
 export function edgeColor(set: StageSet, wall: string): string {
-  return set.wall === 'night' ? shadeHex(wall, 0.5, 0.9) : wall
+  return set.edge ? shadeHex(wall, set.edge, 0.95) : set.wall === 'night' ? shadeHex(wall, 0.5, 0.9) : wall
 }
 
 // ---------- стена ----------
@@ -182,40 +150,6 @@ function paintSnowfall(pen: CanvasRenderingContext2D, shot: Shot) {
 
 // ---------- игрушка ----------
 
-/** Нарисовать игрушку, наклонив вокруг середины. */
-function stamp(pen: CanvasRenderingContext2D, image: CanvasImageSource, { x, y, w, h, tilt, up }: StagedToy) {
-  pen.save()
-  pen.translate(x, y - up - h / 2)
-  pen.rotate(tilt * Math.PI / 180)
-  pen.drawImage(image, -w / 2, -h / 2, w, h)
-  pen.restore()
-}
-
-/** Силуэт одним цветом: для теней. */
-function silhouette(image: CanvasImageSource, w: number, h: number, color: string): HTMLCanvasElement {
-  const [canvas, pen] = sheetCanvas(Math.min(900, w), Math.min(900, w) * h / w)
-  pen.drawImage(image, 0, 0, canvas.width, canvas.height)
-  pen.globalCompositeOperation = 'source-in'
-  pen.fillStyle = color
-  pen.fillRect(0, 0, canvas.width, canvas.height)
-  return canvas
-}
-
-/**
- * Размытая тень. Сама фигура рисуется далеко за краем листа, на лист попадает
- * только её тень: `filter` на холсте понимают не все браузеры.
- */
-function blurred(pen: CanvasRenderingContext2D, blur: number, color: string, scale: number, draw: () => void) {
-  const far = 20000
-  pen.save()
-  pen.shadowColor = color
-  pen.shadowBlur = blur * 2 * scale
-  pen.shadowOffsetX = far * scale
-  pen.translate(-far, 0)
-  draw()
-  pen.restore()
-}
-
 interface Dark { ink: Rgb, floor: number, wall: number }
 
 /** Тень на полу и на стене: лампа слева сверху, как на снимках сцен. */
@@ -267,19 +201,6 @@ function paintMirror(pen: CanvasRenderingContext2D, image: CanvasImageSource, { 
   own.fillStyle = fade
   own.fillRect(0, 0, w, deep)
   pen.drawImage(canvas, x - w / 2, y - 3, w, deep)
-}
-
-/** Игрушка в свете сцены: правый бок уходит в тень того же цвета, что и стена. */
-function litToy(image: CanvasImageSource, toy: StagedToy, ink: Rgb, deep: number, scale: number): HTMLCanvasElement {
-  const [canvas, pen] = sheetCanvas(toy.w * scale, toy.h * scale)
-  pen.drawImage(image, 0, 0, canvas.width, canvas.height)
-  const side = pen.createLinearGradient(0, 0, canvas.width, canvas.height * 0.22)
-  side.addColorStop(0.42, css(ink, 0))
-  side.addColorStop(1, css(ink, deep))
-  pen.globalCompositeOperation = 'source-atop'
-  pen.fillStyle = side
-  pen.fillRect(0, 0, canvas.width, canvas.height)
-  return canvas
 }
 
 // ---------- лист ----------
@@ -357,6 +278,18 @@ function fadeTop(pen: CanvasRenderingContext2D, shot: Shot, edge: string) {
   pen.fillRect(x, y, w, 90)
 }
 
+/** И слева тоже: у приёма пол и дома тянутся под слова, а край листа на мелком слайде виден. */
+function fadeLeft(pen: CanvasRenderingContext2D, shot: Shot, edge: string) {
+  if (shot === 's')
+    return
+  const { x, y, h } = SHOTS[shot]
+  const fade = pen.createLinearGradient(x, 0, x + 190, 0)
+  fade.addColorStop(0, css(parseHex(edge)))
+  fade.addColorStop(1, css(parseHex(edge), 0))
+  pen.fillStyle = fade
+  pen.fillRect(x, y, 190, h)
+}
+
 /** Нарисовать лист. `scale` — пикселей в точке. */
 export async function paintStage(staged: Staged, { set, colors, toys }: StageArt, scale: number): Promise<HTMLCanvasElement> {
   const { shot } = staged
@@ -369,6 +302,28 @@ export async function paintStage(staged: Staged, { set, colors, toys }: StageArt
   const [canvas, pen] = sheetCanvas(w * scale, h * scale)
   pen.scale(scale, scale)
   pen.translate(-x, -y)
+  const trick = trickOf(set.id)
+  if (trick) {
+    const near = [...staged.toys].filter(t => !t.ghost).sort((a, b) => a.near - b.near)
+    const edge = edgeColor(set, colors.wall)
+    const tools = { pen, at: areaOf(shot, staged.room), scale, ...colors, edge, toys: staged.toys, images: toys, maps: staged.maps, cue: staged.cue }
+    trick.back(tools)
+    if (trick.cast) {
+      trick.cast(tools)
+    }
+    else {
+      const ink = shade(colors.wall, 0.34, 0.85)
+      for (const toy of near) {
+        const image = litToy(toys[toy.n]!, toy, ink, 0.2, scale)
+        footShadow(tools, image, toy, ink)
+        stamp(pen, image, toy)
+      }
+    }
+    trick.front?.(tools)
+    fadeTop(pen, shot, edge)
+    fadeLeft(pen, shot, edge)
+    return canvas
+  }
   if (set.art !== 'whole')
     paintWall(pen, set, shot, colors)
   if (set.id === 'arc')

@@ -1224,11 +1224,16 @@ textarea.sb-field {
   flex-direction: column;
 }
 /* не помещается — сперва сжимаются списки игрушек и фото, потом прокручивается всё */
+.sb-room:not(.sb-phone) .sb-panel > .sb-group {
+  min-height: 0;
+  margin-bottom: -4px;
+  /* ободок выбранного цвета шире самого кружка */
+  padding-bottom: 4px;
+  overflow-y: auto;
+}
 .sb-room:not(.sb-phone) .sb-panel > .sb-group:has(> .sb-tiles) {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
 }
 .sb-room:not(.sb-phone) .sb-panel > .sb-group > * {
   flex-shrink: 0;
@@ -1608,6 +1613,87 @@ textarea.sb-field {
 }
 .sb-color.sb-on {
   box-shadow: 0 0 0 2.5px var(--sb-ink);
+}
+.sb-group > .sb-field + .sb-sets,
+.sb-group > .sb-sets + .sb-face {
+  margin-top: 6px;
+}
+select.sb-field {
+  height: 40px;
+  padding: 0 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* мелочи одной идеи: какой звук, что нарисовано мелом, куда игрушка смотрит */
+.sb-twist {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sb-twist > label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.sb-twist b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sb-twist > label > .sb-field {
+  height: 40px;
+}
+/* где у игрушки лицо: кружок стоит на том месте, куда смотрит лупа */
+.sb-face {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sb-face > button {
+  position: relative;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #f1f3f7;
+  cursor: crosshair;
+  touch-action: none;
+}
+.sb-face img {
+  display: block;
+  max-width: 116px;
+  max-height: 84px;
+}
+.sb-face i {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  box-sizing: border-box;
+  border: 3px solid var(--sb-blue);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px #fff,
+    inset 0 0 0 2px #fff;
+  pointer-events: none;
+}
+.sb-face .sb-tip {
+  margin: 0;
+}
+/* образцы фраз: длинная переносится */
+.sb-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sb-samples .sb-pick {
+  height: auto;
+  min-height: 40px;
+  padding: 8px 13px;
+  text-align: left;
+  white-space: normal;
 }
 /* второй цвет — в одной строке с заголовком */
 .sb-second {
@@ -1993,6 +2079,89 @@ textarea.sb-field {
   background: #fff;
   box-shadow: inset 0 0 0 1.5px #dfe5ee;
   color: #4e5c74;
+}
+
+/* ── «Библиотека идей»: каждая идея — готовый баннер ── */
+.sb-kinds-row {
+  margin-top: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sb-ideas > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 24px 16px;
+  margin-top: 16px;
+}
+.sb-idea {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sb-shot {
+  aspect-ratio: 712 / 296;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f1f3f7;
+}
+.sb-shot > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sb-idea-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+}
+.sb-idea-top > h3 {
+  font-size: 16px;
+  line-height: 22px;
+}
+.sb-idea-top > button {
+  height: 32px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--sb-mute);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sb-idea-top > button:hover {
+  background: rgba(28, 39, 64, 0.07);
+  color: var(--sb-ink);
+}
+.sb-idea > p {
+  font-size: 14px;
+  line-height: 19px;
+  color: #475569;
+  text-wrap: pretty;
+}
+.sb-idea > p > small {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--sb-mute);
+}
+.sb-idea > .sb-line {
+  margin-top: auto;
+  padding-top: 10px;
+}
+.sb-idea > .sb-line .sb-btn {
+  flex: 0 0 auto;
+  padding: 0 14px;
+}
+/* просили не предлагать */
+.sb-skip > .sb-shot {
+  opacity: 0.35;
 }
 
 /* ── телефон: всё в столбик, баннер прилипает к верху, пока его правят ── */
@@ -2410,6 +2579,32 @@ textarea.sb-field {
 .sb-shelf-phone .sb-rope > ul,
 .sb-shelf-phone .sb-plank > ul {
   grid-template-columns: 1fr;
+}
+/* идеи листаются вбок: край следующей виден */
+.sb-shelf-phone .sb-kinds-row {
+  margin-inline: -14px;
+  border-radius: 0;
+}
+.sb-shelf-phone.sb-ideas > ul {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 86%;
+  gap: 12px;
+  margin-inline: -14px;
+  padding: 0 14px 2px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.sb-shelf-phone .sb-idea {
+  scroll-snap-align: center;
+}
+.sb-shelf-phone .sb-idea-top > button {
+  height: 40px;
+}
+.sb-shelf-phone .sb-idea > .sb-line .sb-btn {
+  flex: 1 1 auto;
+  height: 44px;
 }
 /* на узком каждая бумажка висит на своей прищепке */
 .sb-shelf-phone .sb-rope > ul::before {
