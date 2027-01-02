@@ -172,7 +172,7 @@ function composeStage(place: StudioPlace, { subject, toyId, image, toy, crew = [
   if (!card)
     return null
 
-  const words = wordsOf(card, spot.look, card.logo && logo ? logo.ratio : null)
+  const words = { ...wordsOf(card, spot.look, card.logo && logo ? logo.ratio : null), wrap: true as const }
   const maps = toys.map(t => t.map)
   const sheets: Partial<Record<Shot, Staged>> = {}
   const scenes: Composed['scenes'] = {}

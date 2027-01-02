@@ -1,3 +1,4 @@
+import type { StudioLook } from '@/utils/studio/compose'
 import type { Pixels } from '@/utils/studio/cutout'
 import type { Measure } from '@/utils/studio/scene'
 import type { SetId, StageSet } from '@/utils/studio/sets'
@@ -35,9 +36,9 @@ export const CAST = {
 const measure: Measure = text => text.length * 0.61
 const subject = { about: 'category', id: 'c', name: 'Машинки', href: '/catalog/x', logo: null, count: 8, minPrice: 1190, maxPrice: 9900, minDiscount: 0, maxDiscount: 25, toys: [] } as const
 
-export function bannerOf(set: SetId, place: typeof STUDIO_PLACES[number]['id'], toys: ReturnType<typeof toyOf>[], phrase = 'Кто первый к бабушке?') {
+export function bannerOf(set: SetId, place: typeof STUDIO_PLACES[number]['id'], toys: ReturnType<typeof toyOf>[], phrase = 'Кто первый к бабушке?', more: Partial<StudioLook> = {}) {
   const [toy, ...crew] = toys
-  return compose(place, { subject: { ...subject, toys: [] }, toyId: 't', image: 'x', toy: toy!, crew, crewIds: crew.map((_, i) => `t${i}`), look: { ...emptyLook(), phrase, set }, measure })!
+  return compose(place, { subject: { ...subject, toys: [] }, toyId: 't', image: 'x', toy: toy!, crew, crewIds: crew.map((_, i) => `t${i}`), look: { ...emptyLook(), phrase, set, ...more }, measure })!
 }
 
 /** Приёмы, у которых игрушка нарочно уходит за край: крупный план не помещается в кадр, а низ прячется за холмом, в коробке, за бортом автомата. */

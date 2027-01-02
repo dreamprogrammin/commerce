@@ -10,7 +10,7 @@ import { ideaOf, IDEAS } from '@/utils/studio/library'
 import { DUOS, setFiles, setOf, SHOTS, STAGE_SETS } from '@/utils/studio/sets'
 import { clayRamp, parseHex, recolorWall, shadeHex } from '@/utils/studio/tint'
 import { trickOf } from '@/utils/studio/tricks'
-import { bannerOf, casesOf, CAST, expectPlaced } from '../mocks/stageCast'
+import { bannerOf, casesOf, CAST, expectPlaced, toyOf } from '../mocks/stageCast'
 
 /** Баннеры со сценой: расстановка игрушек, цвета, файлы и задания роботу. */
 
@@ -45,6 +45,16 @@ describe('каталог сцен', () => {
 
 describe('расстановка', () => {
   it.each(casesOf(sets.filter(s => !trickOf(s.id))))('$set.name, $who, игрушек $toys.length: на местах, крупно и не под словами', expectPlaced)
+
+  it.each(sets.map(set => [set.name, set] as const))('«%s»: длинная подпись не ложится на игрушку', (_, set) => {
+    const toys = [toyOf(190, 200, [60, 60, 70]), ...CAST.всякие.slice(1, set.toys[0])]
+    const { scenes } = bannerOf(set.id as SetId, 'slide', toys, 'Сам привезу', { label: 'Робот-собака S-Cyber' })
+    for (const [id, { tight, lines }] of Object.entries(scenes)) {
+      expect(tight, id).toBe(false)
+      // Цена остаётся целой, на две строки не рвётся
+      expect(lines.at(-1)!.text.replaceAll('\u00A0', ' '), id).toMatch(/от 1 190 ₸$/)
+    }
+  })
 
   it('главная крупнее соседок', () => {
     const { l } = bannerOf('arc', 'slide', CAST.всякие.slice(0, 3)).stage!.sheets
