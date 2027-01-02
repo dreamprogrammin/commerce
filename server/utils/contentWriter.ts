@@ -555,11 +555,11 @@ export interface Claude {
   effort: boolean
 }
 
-export async function claudeFor(db: SupabaseClient, timeout: number): Promise<Claude> {
-  const [spec, core, AnthropicSdk] = await Promise.all([aiTaskModel(db, 'content_writer_model'), loadCore(), loadAnthropic()])
+export async function claudeFor(db: SupabaseClient, timeout: number, task: AiTaskKey = 'content_writer_model'): Promise<Claude> {
+  const [spec, core, AnthropicSdk] = await Promise.all([aiTaskModel(db, task), loadCore(), loadAnthropic()])
   const { provider, model } = core.parseModelSpec(spec)
   if (provider !== 'anthropic')
-    throw createError({ statusCode: 409, message: '«Тексты для сайта» пишет только Claude — выберите модель Claude на странице «Модели ИИ»' })
+    throw createError({ statusCode: 409, message: `«${AI_TASKS[task].label}» — только Claude: выберите модель Claude на странице «Модели ИИ»` })
   const { data: key, error } = await db.rpc('ai_key_get', { p_provider: provider })
   if (error)
     throw createError({ statusCode: 500, message: `Не прочитать ключ ${provider}: ${error.message}` })

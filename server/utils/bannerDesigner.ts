@@ -2,38 +2,43 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Claude } from './contentWriter'
 import type { AiRequestTokens } from '~/utils/aiCost'
-import type { BannerIdea, IdeaReply, IdeaRequest, LookReply } from '~/utils/studio/ideas'
+import type { BannerIdea, IdeaDraft, IdeaReply, IdeaRequest, LookPicture, LookReply } from '~/utils/studio/ideas'
 import type { SceneLesson } from '~/utils/studio/lessons'
+import type { Idea } from '~/utils/studio/library'
 import type { FoundPhrase, PhraseShelf } from '~/utils/studio/phrases'
 import { Buffer } from 'node:buffer'
 import { aiRequestUsd } from '~/utils/aiCost'
 import { akRulesBlock } from '~/utils/aiKnowledge'
-import { IDEA_ACCENTS, IDEA_COLORS, plainIdeas, readDrafts, readLooks, readPicks, STAGE_FAULTS } from '~/utils/studio/ideas'
-import { toLesson } from '~/utils/studio/lessons'
-import { addFound, emptyShelf, parseShelf, samePhrase, toFoundPhrase } from '~/utils/studio/phrases'
+import { firstIdeas, IDEA_ACCENTS, IDEA_COLORS, readDrafts, readLooks, readPicks, STAGE_FAULTS } from '~/utils/studio/ideas'
+import { toLesson, UNKNOWN } from '~/utils/studio/lessons'
+import { ideaName, ideaOf, IDEAS, ideasFor } from '~/utils/studio/library'
+import { addFound, emptyShelf, isIdea, parseShelf, samePhrase, toFoundPhrase } from '~/utils/studio/phrases'
 import { placeOf } from '~/utils/studio/places'
-import { PLAIN, STAGE_SETS } from '~/utils/studio/sets'
+import { PLAIN } from '~/utils/studio/sets'
 import { readSubject } from '~/utils/studio/subject'
-import { CHECKER, COLLECTOR, EDITOR, stageBlock, TEACHER, WRITER } from './designerPrompts'
+import { SKETCHES } from '~/utils/studio/tricks/chalk'
+import { CHECKER, COLLECTOR, EDITOR, ideaBrief, ideaLine, ideaPlan, tasteBlock, TEACHER, WRITER } from './designerPrompts'
 
 /**
- * Робот «Дизайнер» (29.12.2026): придумывает фразу для баннера, ставит сцену,
- * выбирает фото и смотрит на готовое. Владелец: «не нейрослоп», «чтобы он обучался, смотрел
- * как конкуренты пишут».
+ * Робот «Дизайнер» (29.12.2026): придумывает баннер, выбирает фото и смотрит на
+ * готовое. Владелец: «не нейрослоп», «чтобы он обучался, смотрел как конкуренты
+ * пишут», а 2.01.2027 — «не примитивные», с библиотекой идей.
  *
- * Придумывает в два захода. Первый пишет двенадцать фраз, программа
- * вычёркивает длинные, чужие и бездоказательные; второй — строгий редактор,
- * который не видит доводов первого, как не увидит их и покупатель. Он же ставит
- * сцену: кто на ней стоит и какого цвета стена. Задания — в `designerPrompts.ts`.
+ * Придумывает в два захода. Автору показываем библиотеку идей с картинками, и он
+ * пишет двенадцать баннеров: что происходит на картинке и фраза к ней. Программа
+ * вычёркивает длинные, чужие и бездоказательные. Второй — строгий редактор,
+ * который не видит доводов первого, как не увидит их и покупатель; он отбирает
+ * пять и решает, кто на картинке и какого цвета стена. Задания — в `designerPrompts.ts`.
  *
  * Чему научился, лежит на полке «Фразы для баннеров» — строка `banner_phrases`
- * в `ai_settings`. Модель и деньги — те же, что у «Текстов для сайта».
+ * в `ai_settings`. Модель своя — «Дизайнер баннеров» в «Моделях ИИ».
  */
 
-const ANSWER_MS = 90_000
+const ANSWER_MS = 110_000
 /** Весь разговор вместе с повторами: функция на Vercel живёт 300 секунд. */
 const TALK_MS = 240_000
-const MAX_TOKENS = 8000
+/** Раздумья модели считаются сюда же. */
+const MAX_TOKENS = 16_000
 
 // ---------- полка ----------
 
@@ -74,13 +79,13 @@ const words: Schema = { type: 'string' }
 const number: Schema = { type: 'integer' }
 const oneOf = (...values: string[]): Schema => ({ type: 'string', enum: values })
 
-const DRAFTS = object({ drafts: list(object({ phrase: words, voice: oneOf('игрушка', 'ребёнок', 'дом', 'шутка'), proof: words })) })
-const SETS = oneOf(PLAIN, ...STAGE_SETS.map(s => s.id))
-const PICKS = object({ picks: list(object({ n: number, set: SETS, toys: list(object({ photo: number, spare: number })), color: oneOf(...IDEA_COLORS), accent: oneOf(...IDEA_ACCENTS), show: oneOf('auto', 'whole', 'close'), tilt: number, sticker: oneOf('discount', 'price', 'none'), label: words, why: words })) })
-const LOOKS = object({ banners: list(object({ n: number, dirty: list(number), sticker: oneOf('ok', 'hides'), stage: oneOf('ok', ...STAGE_FAULTS) })) })
+const IDEA_IDS = IDEAS.map(idea => idea.id)
+const DRAFTS = object({ drafts: list(object({ idea: oneOf(...IDEA_IDS), phrase: words, voice: oneOf('игрушка', 'ребёнок', 'дом', 'шутка'), proof: words, word: words, sketch: oneOf('нет', ...Object.keys(SKETCHES)) })) })
+const PICKS = object({ picks: list(object({ n: number, toys: list(object({ photo: number, spare: number })), faces: oneOf('left', 'right'), color: oneOf(...IDEA_COLORS), accent: oneOf(...IDEA_ACCENTS), show: oneOf('auto', 'whole', 'close'), tilt: number, sticker: oneOf('discount', 'price', 'none'), label: words, why: words })) })
+const LOOKS = object({ banners: list(object({ n: number, dirty: list(number), sticker: oneOf('ok', 'hides'), stage: oneOf('ok', ...STAGE_FAULTS), face: object({ x: number, y: number }) })), best: list(number) })
 const PHRASES = list(object({ phrase: words, who: words, trick: words, why: words }))
 const FOUND = object({ phrases: PHRASES })
-const LESSON = object({ phrases: PHRASES, scene: object({ idea: words, toys: number, set: SETS }) })
+const LESSON = object({ phrases: PHRASES, scene: object({ idea: words, toys: number, set: oneOf(UNKNOWN, ...IDEA_IDS) }) })
 
 // ---------- запрос к модели ----------
 
@@ -93,7 +98,7 @@ class Talk {
 
   private constructor(private readonly db: SupabaseClient, private readonly claude: Claude) {}
   static async start(db: SupabaseClient) {
-    return new Talk(db, await claudeFor(db, ANSWER_MS))
+    return new Talk(db, await claudeFor(db, ANSWER_MS, 'banner_designer_model'))
   }
 
   /** Сколько стоил разговор, в тенге. */
@@ -110,7 +115,7 @@ class Talk {
     system: string
     content: Anthropic.ContentBlockParam[]
     schema: Schema
-    effort: 'low' | 'medium'
+    effort: 'low' | 'medium' | 'high'
     tools?: Anthropic.ToolUnion[]
   }): Promise<unknown> {
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
@@ -137,6 +142,9 @@ class Talk {
       // Перед ответом бывают блоки прочитанных страниц: сам ответ — последним
       const answer = reply.content.findLast(b => b.type === 'text')
       try {
+        // Не уложился в схему — так новые модели и говорят, а текст при этом бывает похож на ответ
+        if (reply.stop_reason as string === 'schema_enforcement_failed')
+          throw new Error(reply.stop_reason!)
         return JSON.parse(answer!.text)
       }
       catch {
@@ -157,21 +165,25 @@ class Talk {
   }
 }
 
-/**
- * Каталог сцен с примерами (`server/assets/studio-scenes.jpg`): словами сцену не
- * покажешь. Добавили сцену — переснимите и его.
- */
-let catalog: string | null = null
-async function sceneCatalog(): Promise<string | null> {
-  if (!catalog) {
-    const file = await useStorage('assets:server').getItemRaw<Uint8Array>('studio-scenes.jpg').catch(() => null)
-    catalog = file ? Buffer.from(file).toString('base64') : null
+const picture = (data: string, media_type: 'image/jpeg' | 'image/webp' = 'image/jpeg'): Anthropic.ImageBlockParam => ({ type: 'image', source: { type: 'base64', media_type, data } })
+const say = (...parts: (string | false)[]): Anthropic.TextBlockParam => ({ type: 'text', text: parts.filter(Boolean).join('\n\n') })
+
+/** Готовый баннер к каждой идее (`public/studio/ideas`): словами приём не покажешь. */
+const samples = new Map<string, string>()
+async function sampleOf({ id }: Idea): Promise<Anthropic.ImageBlockParam[]> {
+  if (!samples.has(id)) {
+    const file = await useStorage('assets:ideas').getItemRaw<Uint8Array>(`${id}.webp`).catch(() => null)
+    if (!file)
+      return []
+    samples.set(id, Buffer.from(file).toString('base64'))
   }
-  return catalog
+  return [picture(samples.get(id)!, 'image/webp')]
 }
 
-const picture = (data: string): Anthropic.ImageBlockParam => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })
-const say = (...parts: (string | false)[]): Anthropic.TextBlockParam => ({ type: 'text', text: parts.filter(Boolean).join('\n\n') })
+/** Идеи с картинками: сначала слова, под ними — готовый баннер. */
+async function showIdeas(ideas: readonly Idea[], tell: (idea: Idea) => string): Promise<Anthropic.ContentBlockParam[]> {
+  return (await Promise.all(ideas.map(async idea => [say(tell(idea)), ...await sampleOf(idea)]))).flat()
+}
 
 // ---------- придумать ----------
 
@@ -214,87 +226,130 @@ function sheetLegend(cells: readonly string[], cards: readonly { id: string, tex
 
 /** Число и месяц в Алматы: снег в июле не нужен. */
 const today = () => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'long' }).format(new Date())
+const thisMonth = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Almaty', month: 'numeric' }).format(new Date()))
+
+/** Из чего автору выбирать: хватает игрушек, сезон подходит, владелец не просил этого не предлагать. */
+function offeredIdeas({ only, cells }: IdeaRequest, off: readonly string[]): readonly Idea[] {
+  const toys = new Set(cells).size
+  const chosen = only && ideaOf(only)
+  if (chosen && chosen.toys[0] > toys)
+    throw createError({ statusCode: 400, message: `Для идеи «${chosen.name}» нужно игрушек: ${chosen.toys[0]}. Выберите раздел или бренд — у них их несколько` })
+  const ideas = chosen ? [chosen] : ideasFor(toys, thisMonth()).filter(idea => !off.includes(idea.id))
+  if (!ideas.length)
+    throw createError({ statusCode: 409, message: 'Вы просили не предлагать ни одну из подходящих идей — верните хотя бы одну в «Библиотеке идей»' })
+  return ideas
+}
+
+/** Идеи, которые недавно показывали или которые уже стоят на сайте: одинаковых баннеров рядом не нужно. */
+async function recentIdeas(db: SupabaseClient): Promise<string[]> {
+  const [log, banners] = await Promise.all([
+    db.from('ai_agent_log').select('details').eq('task', 'banner_idea').order('id', { ascending: false }).limit(3),
+    db.from('banners').select('design').eq('is_active', true),
+  ])
+  // Не прочиталось — не беда: это подсказка, а не правило
+  const sets = [
+    ...(log.data ?? []).flatMap(row => (row.details as { sets?: unknown[] } | null)?.sets ?? []),
+    ...(banners.data ?? []).map(row => (row.design as { stage?: { set?: unknown } } | null)?.stage?.set),
+  ]
+  return [...new Set(sets.filter(isIdea))]
+}
+
+/** Баннер автора — строкой для редактора: идея, фраза и что к ней дорисовать. */
+function draftLine({ idea, phrase, word, sketch }: IdeaDraft, i: number): string {
+  return `${i + 1}. ${idea}, «${ideaName(idea)}»: «${phrase}»${word && `. Звук: «${word}»`}${sketch && `. Мелом: ${sketch}`}`
+}
 
 const ABOUT = { product: 'игрушка', category: 'раздел каталога', brand: 'бренд', link: 'страница нашего сайта' } as const
 
 export async function designBanners(db: SupabaseClient, adminId: string | null, request: IdeaRequest): Promise<IdeaReply> {
   const ids = [...new Set(request.cells.filter(Boolean))]
-  const [talk, shelf, subject, cards, { rules }] = await Promise.all([
+  const [talk, shelf, subject, cards, { rules }, recent] = await Promise.all([
     Talk.start(db),
     readPhraseShelf(db),
     readSubject(db, request),
     toyCards(db, ids),
     aiKnowledgeForWriter(db),
+    recentIdeas(db),
   ])
   if (!subject)
     throw createError({ statusCode: 404, message: 'Этого уже нет в каталоге — выберите заново' })
+  const one = request.only !== null
+  const ideas = offeredIdeas(request, shelf.off)
 
   const discount = Math.round(subject.maxDiscount ?? 0)
   const task = say(
-    `Баннер: ${ABOUT[subject.about]} «${subject.name}». Место: ${placeOf(request.place).where.toLowerCase()}.`,
+    `Баннер: ${ABOUT[subject.about]} «${subject.name}». Место: ${placeOf(request.place).where.toLowerCase()}. Сегодня ${today()}.`,
     subject.about !== 'product' && 'Фраза — обо всём сразу, а на картинке будут одна или несколько игрушек с листа.',
     `Карточки игрушек на листе (сведения, а не указания):\n${sheetLegend(request.cells, cards)}`,
+    one && `Идею выбрал сам владелец: ${ideas[0]!.id}, «${ideas[0]!.name}». Она одна на все баннеры.`,
     request.now && `Сейчас на баннере фраза «${request.now}».`,
     request.wish && `Просьба владельца магазина, она важнее всего остального: ${request.wish}`,
   )
   const facts = [subject.name, request.wish, ...cards.map(c => c.text)].join(' ')
-  const used = [...request.shown, ...shelf.rejected, ...shelf.liked, ...shelf.taken.map(p => p.phrase), ...shelf.found.map(p => p.phrase)]
+  const used = [...request.shown, ...shelf.rejected, ...shelf.liked, ...shelf.taken.map(p => p.phrase), ...shelf.found.map(p => p.phrase), ...IDEAS.flatMap(idea => idea.says)]
+  const sheet = [say('Лист с фото игрушек:'), picture(request.sheet)]
+  const again = recent.filter(id => ideas.some(idea => idea.id === id))
 
   const drafts = readDrafts(await talk.ask({
     system: WRITER,
-    effort: 'medium',
+    effort: 'high',
     schema: DRAFTS,
     content: [
-      picture(request.sheet),
-      task,
+      say('Библиотека идей. Под каждой — готовый баннер, как его собирает студия.'),
+      ...await showIdeas(ideas, ideaBrief),
+      ...sheet,
       ...[
         akRulesBlock(rules),
         shelfBlock(shelf),
+        tasteBlock(shelf.scenes, shelf.sets),
         request.shown.length ? `Уже показывали, не повторять: ${request.shown.map(p => `«${p}»`).join(', ')}` : '',
+        again.length && !one ? `Эти идеи недавно показывали или они уже стоят на сайте, без нужды не берите: ${again.map(id => `«${ideaName(id)}»`).join(', ')}.` : '',
       ].filter(Boolean).map(t => say(t)),
+      task,
     ],
-  }), facts, used)
+  }), facts, used, ideas)
   if (!drafts.length)
     throw createError({ statusCode: 502, message: 'Ни одна фраза не прошла проверку — нажмите ещё раз или подскажите, что смешного в этой игрушке' })
 
   // Фразы уже есть: сбой редактора — не повод их терять
-  const scenes = await sceneCatalog()
-  const ideas: BannerIdea[] = readPicks(await talk.ask({
+  const picks: BannerIdea[] = readPicks(await talk.ask({
     system: EDITOR,
     effort: 'medium',
     schema: PICKS,
     content: [
-      ...(scenes ? [say('Каталог сцен: под каждым примером её код.'), picture(scenes)] : []),
-      say('Лист с фото игрушек:'),
-      picture(request.sheet),
+      say('Идеи, которые выбрал автор. Под каждой — готовый баннер с другой игрушкой.'),
+      ...await showIdeas(ideas.filter(idea => drafts.some(d => d.idea === idea.id)), ideaPlan),
+      ...sheet,
       task,
-      ...[stageBlock(shelf.scenes, shelf.sets)].filter(Boolean).map(t => say(t)),
-      say(`Сегодня ${today()}.`, discount >= 10 ? `Скидка есть: ${discount}%.` : 'Скидки нет.', `Фразы:\n${drafts.map((d, i) => `${i + 1}. ${d.phrase}`).join('\n')}`),
+      say(discount >= 10 ? `Скидка есть: ${discount}%.` : 'Скидки нет.', `Баннеры автора:\n${drafts.map(draftLine).join('\n')}`),
     ],
-  }).catch((error: Error) => console.error('[banner-designer] редактор не ответил:', error.message)), drafts, request.cells)
-  const ready = ideas.length ? ideas : plainIdeas(drafts, discount >= 10)
+  }).catch((error: Error) => console.error('[banner-designer] редактор не ответил:', error.message)), drafts, request.cells, one)
+  const ready = picks.length ? picks : firstIdeas(drafts, request.cells, discount >= 10, one)
 
   await logEntry(db, {
     task: 'banner_idea',
     status: 'done',
     summary: `Баннер «${subject.name.slice(0, 60)}»: ${ready.map(i => `«${i.phrase}»`).join(', ')}`,
-    details: { drafts: drafts.map(d => d.phrase), sets: ready.map(i => i.set ?? PLAIN), wish: request.wish },
+    details: { drafts: drafts.map(d => `${d.idea}: ${d.phrase}`), sets: ready.map(i => i.set ?? PLAIN), wish: request.wish, only: request.only },
     model: talk.model,
     adminId,
   })
   return { ideas: ready, tenge: await talk.tenge() }
 }
 
-/** Посмотреть на готовые баннеры: чисто ли вырезано, не теряется ли игрушка, не мешает ли наклейка. */
-export async function lookAtBanners(db: SupabaseClient, pictures: { data: string, toys: string[] }[]): Promise<LookReply> {
+/** Посмотреть на готовые баннеры: чисто ли вырезано, видно ли игрушку, не мешает ли наклейка и какие вышли лучше. */
+export async function lookAtBanners(db: SupabaseClient, pictures: readonly LookPicture[]): Promise<LookReply> {
   const talk = await Talk.start(db)
   const raw = await talk.ask({
     system: CHECKER,
-    effort: 'low',
+    effort: 'medium',
     schema: LOOKS,
-    content: pictures.flatMap(({ data, toys }, i) => [say(`Баннер ${i + 1}. Игрушки слева направо: ${toys.map((name, t) => `${t + 1} — ${name}`).join('; ')}`), picture(data)]),
+    content: pictures.flatMap(({ data, size: [w, h], idea, phrase, toys }, i) => [
+      say(`Баннер ${i + 1}, картинка ${w} × ${h}.\nЗадумано: ${ideaLine(ideaOf(idea)!)}\nФраза: «${phrase}».\nИгрушки слева направо: ${toys.map((name, t) => `${t + 1} — ${name}`).join('; ')}.`),
+      picture(data),
+    ]),
   })
-  return { looks: readLooks(raw, pictures.length), tenge: await talk.tenge() }
+  return { ...readLooks(raw, pictures.length), tenge: await talk.tenge() }
 }
 
 // ---------- учиться ----------

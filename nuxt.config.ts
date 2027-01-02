@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 
 /** Коллекции иконок, которыми пользуется сайт. Подробности — у `icon` ниже. */
@@ -601,6 +602,8 @@ export default defineNuxtConfig({
   },
 
   nitro: {
+    // Готовые баннеры библиотеки идей: студия берёт их с сайта, а робот «Дизайнер» — с сервера
+    serverAssets: [{ baseName: 'ideas', dir: fileURLToPath(new URL('./public/studio/ideas', import.meta.url)) }],
     routeRules: {
       // 🔒 Базовые security-заголовки для всех страниц.
       // CSP пока в Report-Only режиме — собираем нарушения перед принудительным включением,

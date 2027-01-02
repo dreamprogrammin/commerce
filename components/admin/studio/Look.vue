@@ -15,10 +15,10 @@ const colors = computed(() => {
 })
 /** У сцены ночью цвет баннера темнее стены, поэтому отмечаем саму стену. */
 const wall = computed(() => composed.value?.stage?.wall ?? composed.value?.bg)
-/** За игрушками не всегда стена: на «Дуге» второй цвет, среди облаков — белое. */
+/** За игрушками не всегда стена: на «Дуге» второй цвет, среди облаков — белое, у марки — бумага. */
 const fades = computed(() => {
   const set = composed.value?.stage?.set
-  if (!hero.value || !wall.value || (set && ['arc', 'clouds', 'snow'].includes(set)))
+  if (!hero.value || !wall.value || (set && setOf(set)?.apart))
     return false
   return losesToy(rankTogether([hero.value.rank, ...crew.value.map(c => c.facts.rank)]), wall.value)
 })

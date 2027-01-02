@@ -71,25 +71,19 @@ export function useStudioRoom(studio: BannerStudio) {
   // ---------- три мольберта ----------
 
   /** Вариант остаётся на своём мольберте, когда соседа убрали. */
-  const slots = shallowRef<(RobotVariant | null)[]>([null, null, null])
+  const slots = shallowRef<(RobotVariant | null)[]>(EASELS.map(() => null))
   /** В этом заходе уже есть новый вариант: до него холсты чистые. */
   const fresh = ref(true)
 
-  watch(variants, (now, before) => {
-    if (now.length < before.length && now.every(v => before.includes(v))) {
-      // «Не то» или выбрали другую игрушку
-      slots.value = slots.value.map(v => v && now.includes(v) ? v : null)
-    }
-    else if (step.value === 'look') {
-      // Робот проверил и поправил — порядок тот же
-      const next = [...now]
-      slots.value = slots.value.map(v => v && (next.shift() ?? null))
-    }
-    else {
-      slots.value = EASELS.map(i => now[i] ?? null)
-      fresh.value = true
-    }
+  // На мольбертах — три первых, остальные в запасе. Кто из них уже стоит, стоит где стоял,
+  // а на пустое место встаёт следующий: переделанный роботом или запасной вместо «Не то»
+  watch(variants, (now) => {
+    const best = now.slice(0, EASELS.length)
+    const waiting = best.filter(v => !slots.value.includes(v))
+    fresh.value ||= waiting.length > 0
+    slots.value = slots.value.map(v => v && best.includes(v) ? v : waiting.shift() ?? null)
   }, { flush: 'sync' })
+  const spares = computed(() => Math.max(0, variants.value.length - EASELS.length))
 
   // Робот взялся за дело — холсты чистые; ничего не вышло — всё как было до него
   watch(step, (now, before) => {
@@ -187,6 +181,7 @@ export function useStudioRoom(studio: BannerStudio) {
     trouble,
     easels,
     made,
+    spares,
     take,
     byHand,
     layout,

@@ -6,7 +6,8 @@ import { useStudio } from '@/composables/admin/useBannerStudio'
 import { useRoom } from '@/composables/admin/useStudioRoom'
 import { groupWriterPhoto } from '@/composables/admin/useVariantGroupText'
 import { adminFetch } from '@/utils/adminFetch'
-import { setOf } from '@/utils/studio/sets'
+import { UNKNOWN } from '@/utils/studio/lessons'
+import { ideaName } from '@/utils/studio/library'
 
 /** Полка «Фразы для баннеров»: чему научился робот — фразы и сцены — и чего ему больше не предлагать. */
 const { shelf, onShelf } = useStudio()
@@ -162,7 +163,7 @@ const lists = computed(() => [
       <ul v-else data-testid="shelf-scenes">
         <li v-for="item in shelf.scenes" :key="item.idea" class="sb-lay">
           <div>
-            <small>{{ item.set ? `Сцена «${setOf(item.set)?.name}»` : 'Ровный цвет' }}</small>
+            <small>{{ item.set === UNKNOWN ? 'Такой идеи у студии ещё нет' : `Похоже на идею «${ideaName(item.set)}»` }}</small>
             <p>{{ item.idea }}</p>
           </div>
           <button type="button" class="sb-drop" :aria-label="`Убрать с полки: ${item.idea}`" @click="move('forget', item.idea)">

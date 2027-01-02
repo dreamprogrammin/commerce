@@ -114,11 +114,13 @@ export function modelLabel(spec: string): string {
   return `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`
 }
 
-/** $ за миллион токенов — вход и выход; официальные цены Anthropic на 5.11.2026 */
+/** $ за миллион токенов — вход и выход; официальные цены Anthropic на 10.12.2026 */
 export const VISION_PRICES: Record<string, readonly [number, number]> = {
   'anthropic/claude-haiku-5-5': [0.10, 0.50],
   'anthropic/claude-sonnet-5-5': [2, 10],
+  'anthropic/claude-sonnet-5-6': [2, 10],
   'anthropic/claude-opus-5-5': [4, 20],
+  'anthropic/claude-opus-5-6': [4, 20],
 }
 
 /** Удачные чтения модели за 30 дней — из supplier_offers_read_summary() */

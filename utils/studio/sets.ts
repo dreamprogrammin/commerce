@@ -50,6 +50,10 @@ export interface StageSet {
   duo?: boolean
   /** За игрушками белое: белая здесь пропадёт. */
   pale?: boolean
+  /** За игрушкой не стена, а круг, дыра, снимок: потеряться на цвете стены она не может. */
+  apart?: boolean
+  /** Приём сам показывает лицо игрушки: под лупой, в луче, на настоящей половине. */
+  focus?: boolean
   /** Светлое и мелкое заходит под слова: на слайде его там приглушаем. */
   busy?: boolean
   /** Стена темнее выбранного цвета: во столько раз. Край баннера — такой же. */
@@ -169,6 +173,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'group',
     duo: true,
+    apart: true,
     mid: NO_MID,
     deep: { l: 210, s: 96 },
   },
@@ -248,6 +253,7 @@ export const STAGE_SETS = [
     stand: 'group',
     fly: true,
     pale: true,
+    apart: true,
     mid: NO_MID,
     rows: { l: [540, 500], s: [496, 474] },
     deep: { l: 60, s: 30 },
@@ -287,6 +293,7 @@ export const STAGE_SETS = [
     art: 'color',
     wall: 'night',
     stand: 'group',
+    apart: true,
     mid: NO_MID,
     deep: { l: 40, s: 20 },
     walls: ['#2f6fff', '#6b4eff', '#0f9d8a', '#0094b8'],
@@ -311,6 +318,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -322,6 +330,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -376,6 +385,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -387,6 +397,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    focus: true,
     mid: NO_MID,
   },
   {
@@ -398,6 +409,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     edge: 0.92,
+    focus: true,
     mid: NO_MID,
     walls: ['#2f6fff', '#6b4eff', '#0094b8', '#0f9d8a'],
   },
@@ -409,6 +421,7 @@ export const STAGE_SETS = [
     art: 'code',
     wall: 'flat',
     stand: 'trick',
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -419,6 +432,7 @@ export const STAGE_SETS = [
     art: 'code',
     wall: 'flat',
     stand: 'trick',
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -462,6 +476,8 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    apart: true,
+    focus: true,
     mid: NO_MID,
   },
   {
@@ -494,6 +510,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    apart: true,
     mid: NO_MID,
   },
   {
@@ -506,6 +523,8 @@ export const STAGE_SETS = [
     stand: 'trick',
     duo: true,
     edge: 0.3,
+    apart: true,
+    focus: true,
     mid: NO_MID,
   },
   {
@@ -517,6 +536,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    focus: true,
     mid: NO_MID,
   },
   {
@@ -539,6 +559,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'group',
     duo: true,
+    apart: true,
     mid: NO_MID,
   },
   {

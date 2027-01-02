@@ -7,8 +7,8 @@ import { modelLabel, VISION_PRICES } from './supplierOfferList'
  * состояние сколько было использовано токенов и конвертация в тенге».
  *
  * Вход и выход — по VISION_PRICES. Кеш промпта — по своим ценам Anthropic
- * на 24.11.2026: запись в 5-минутный кеш — 1,25 цены входа, чтение — 0,05
- * у Sonnet 5.5 и Opus 5.5, 0,1 у остальных. Журнал расхода (ai_usage_daily)
+ * на 10.12.2026: запись в 5-минутный кеш — 1,25 цены входа, чтение — 0,05
+ * у Sonnet и Opus 5.5 и 5.6, 0,1 у остальных. Журнал расхода (ai_usage_daily)
  * так не умеет: там весь вход одной ценой, поэтому здесь цена точнее.
  */
 
@@ -63,7 +63,9 @@ export interface WriterBudget {
 const CACHE_WRITE_SHARE = 1.25
 const CACHE_READ_SHARE: Record<string, number> = {
   'anthropic/claude-sonnet-5-5': 0.05,
+  'anthropic/claude-sonnet-5-6': 0.05,
   'anthropic/claude-opus-5-5': 0.05,
+  'anthropic/claude-opus-5-6': 0.05,
 }
 
 /** $ за запрос; null — цен модели в таблице нет */

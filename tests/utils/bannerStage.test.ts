@@ -1,11 +1,12 @@
 import type { SetId, StageSet } from '@/utils/studio/sets'
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { CHECKER, EDITOR, stageBlock, TEACHER, WRITER } from '@/server/utils/designerPrompts'
+import { CHECKER, EDITOR, ideaBrief, ideaPlan, tasteBlock, TEACHER, WRITER } from '@/server/utils/designerPrompts'
 import { parsePosterDesign, POSTER_COLORS, posterInk, stageFiles, toPosterCard } from '@/utils/bannerPoster'
 import { hushOf } from '@/utils/studio/backdrop'
 import { stageColors } from '@/utils/studio/compose'
 import { FIRST_LESSONS } from '@/utils/studio/lessons'
+import { ideaOf, IDEAS } from '@/utils/studio/library'
 import { DUOS, setFiles, setOf, SHOTS, STAGE_SETS } from '@/utils/studio/sets'
 import { clayRamp, parseHex, recolorWall, shadeHex } from '@/utils/studio/tint'
 import { trickOf } from '@/utils/studio/tricks'
@@ -170,18 +171,33 @@ describe('баннер со сценой на сайте', () => {
 })
 
 describe('чему научен робот', () => {
-  it('каждую сцену знает и постановщик, и тот, кто учится на чужих баннерах', () => {
-    for (const { id, name } of sets) {
-      expect(EDITOR).toContain(`- ${id} — «${name}»`)
+  it('кто учится на чужих баннерах, знает всю библиотеку', () => {
+    for (const { id, name } of IDEAS)
       expect(TEACHER).toContain(`- ${id} — «${name}»`)
-    }
+  })
+  it('идеи в заданиях названы так же, как в библиотеке', () => {
+    const part = WRITER.slice(WRITER.indexOf('Как это выходило на образцах'), WRITER.indexOf('Это ход мысли'))
+    const examples = [...part.matchAll(/^- «([^»]+)», /gm)].map(([, name]) => name)
+    expect(examples).toHaveLength(8)
+    expect(IDEAS.map(i => i.name)).toEqual(expect.arrayContaining(examples))
+    // Где лицо показывает сам приём, робот на проверке ищет его мимо лупы; на снимках лицо у каждого своё
+    for (const { id, name, focus } of sets)
+      expect(CHECKER.includes(`«${name}»`), name).toBe(!!focus && id !== 'photos')
   })
   it('приёмы и вкус владельца доходят до робота словами', () => {
-    const text = stageBlock(FIRST_LESSONS, { arc: [4, 1], snow: [0, 2], plain: [1, 0] })
-    expect(text).toContain(FIRST_LESSONS[0]!.idea)
-    expect(text).toContain('«Дуга» — 4, ровный цвет — 1')
+    const text = tasteBlock(FIRST_LESSONS, { arc: [4, 1], snow: [0, 2], plain: [1, 0] })
+    expect(text).toContain(`- ${FIRST_LESSONS[0]!.idea} («Кубы»)`)
+    expect(text).toContain('«Дуга» — 4, «Ровный цвет» — 1')
     expect(text).toContain('«Снежный городок» — 2, «Дуга» — 1')
-    expect(stageBlock([], {})).toBe('')
+    expect(tasteBlock([], {})).toBe('')
+  })
+  it('автору идею объясняем целиком, редактору — только картинку', () => {
+    const idea = ideaOf('chalk')!
+    expect(ideaBrief(idea)).toContain(idea.joke)
+    expect(ideaBrief(idea)).toMatch(/Что можно нарисовать: .*корона/)
+    expect(ideaPlan(idea)).toBe(`chalk — «${idea.name}»: ${idea.hint}. Игрушек: 1.`)
+    for (const each of IDEAS)
+      expect(ideaBrief(each)).toContain(`«${each.says[0]}»`)
   })
   it('в уроках нет чужих названий, в заданиях — чужих адресов', () => {
     for (const { idea } of FIRST_LESSONS)

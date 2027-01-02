@@ -27,6 +27,7 @@ import { noNudge } from '@/utils/studio/scene'
 import { fitsSet, PLAIN, setOf, SHOTS } from '@/utils/studio/sets'
 import { shotOf } from '@/utils/studio/stage'
 import { readSubject, shortName } from '@/utils/studio/subject'
+import { noTwist } from '@/utils/studio/tricks/kit'
 
 /**
  * «Студия баннеров» (/admin/banner-studio): всё состояние страницы. Выбрали, о
@@ -196,7 +197,7 @@ export function useBannerStudio() {
     photo.value = path
     nudges.value = {}
     moves.value = {}
-    Object.assign(look, { face: null, tilt: 0, show: 'auto' })
+    Object.assign(look, { face: null, tilt: 0, show: 'auto', twist: { ...look.twist, faces: 'left' } })
     dropHero()
     // Быстрая вырезка — сразу на баннер, чистая придёт следом
     if (await cut(false) && smartWorks.value)
@@ -222,7 +223,8 @@ export function useBannerStudio() {
     nudges.value = {}
     moves.value = {}
     crew.value = others
-    Object.assign(look, ready)
+    // Правят его здесь — вариант на мольберте остаётся каким был
+    Object.assign(look, ready, { twist: { ...ready.twist } })
     cuts.value = pieces
     even.value = true
     await chooseCut(best)
@@ -269,7 +271,7 @@ export function useBannerStudio() {
 
   /** Выбрать сцену руками. Мало игрушек — добавим соседей из того же раздела или бренда. */
   async function setStage(id: SetId | null) {
-    Object.assign(look, { set: id, accent: null, tilt: 0 })
+    Object.assign(look, { set: id, accent: null, tilt: 0, twist: { ...noTwist(), faces: look.twist.faces } })
     nudges.value = {}
     moves.value = {}
     const set = id && setOf(id)
