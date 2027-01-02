@@ -175,10 +175,10 @@ const last = kind => asked.findLast(a => a.kind === kind)
 // ---------- браузер ----------
 
 const browser = await chromium.launch()
-/** Пробные фото: игрушка на белом, у каждого файла свой цвет. */
+/** Пробные фото: игрушка на белом, у каждого файла свой цвет; последнее — с зелёным пультом в стороне. */
 async function drawPhotos() {
   const page = await browser.newPage()
-  const list = await page.evaluate(() => ['#e4572e', '#2f6fff', '#17a589', '#b03a8c'].map((color, i) => {
+  const list = await page.evaluate(() => ['#e4572e', '#2f6fff', '#17a589', '#b03a8c', '#e4572e'].map((color, i) => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 1000, height: 1000 })
     const pen = canvas.getContext('2d')
     const oval = (x, y, w, h, fill) => {
@@ -189,6 +189,10 @@ async function drawPhotos() {
     }
     pen.fillStyle = '#fff'
     pen.fillRect(0, 0, 1000, 1000)
+    if (i === 4) {
+      pen.fillStyle = '#39ff14'
+      pen.fillRect(40, 60, 110, 200)
+    }
     oval(500, 640, 260 + i * 20, 230, color)
     oval(500, 330, 180, 170, color)
     oval(360, 190, 60, 70, '#333a44')
@@ -226,7 +230,7 @@ async function open(path, [width, height] = [1440, 1000]) {
     const { pathname } = new URL(route.request().url())
     const file = pathname.replace(/_[a-z]+\.\w+$/, '')
     if (!drawn.has(file))
-      drawn.set(file, photos[drawn.size % photos.length])
+      drawn.set(file, photos[drawn.size % 4])
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'image/webp' }, body: drawn.get(file) })
   })
   await ctx.route(/huggingface\.co|hf\.co/, route => route.abort())
@@ -650,6 +654,52 @@ try {
     await list.page.waitForTimeout(700)
     check((await files('brand-logos', 'banners', row.image_url)).length + (await files('banners', '', row.image_url)).length === 0, 'удалили — и знак удалился')
     await list.ctx.close()
+    check(errors.length === 0, `консоль чистая${errors.length ? `: ${errors[0]}` : ''}`)
+    await ctx.close()
+  }
+
+  console.log('\n== одна игрушка на сцене')
+  {
+    const { ctx, page, errors } = await open('/admin/banner-studio')
+    await pickToy(page, toy.sku)
+    await byHand(page)
+    await group(page, 'Игрушка')
+    const cut = name => page.getByTestId('studio-cut').filter({ hasText: name })
+    await page.locator('.sb-own input').setInputFiles({ name: 's-pultom.webp', mimeType: 'image/webp', buffer: photos[4] })
+    await cut('Без лишнего').waitFor()
+    /** Какая вырезка на баннере и виден ли на нём пульт. */
+    const look = async (name, green) => {
+      await page.waitForFunction(({ name, green }) => {
+        const toy = [...document.querySelectorAll('[data-testid=studio-hero-l] .bp__toy')].find(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 100)
+        if (!toy || document.querySelector('[data-testid=studio-cut][aria-pressed=true]')?.textContent.trim() !== name)
+          return false
+        const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: Math.round(400 * toy.naturalHeight / toy.naturalWidth) })
+        const pen = canvas.getContext('2d')
+        pen.drawImage(toy, 0, 0, canvas.width, canvas.height)
+        const { data } = pen.getImageData(0, 0, canvas.width, canvas.height)
+        let seen = 0
+        for (let i = 0; i < data.length; i += 4)
+          seen += data[i + 1] > 170 && data[i] < 110 && data[i + 2] < 90 ? 1 : 0
+        return green ? seen > 50 : seen === 0
+      }, { name, green }, { timeout: 8000 })
+      return true
+    }
+    const scene = async (name) => {
+      await group(page, 'Идея')
+      await page.getByTestId('studio-set').filter({ hasText: new RegExp(`^\\s*${name}`) }).click()
+      await group(page, 'Игрушка')
+    }
+    check(await look('Быстрая', true).catch(() => false), 'на ровном цвете — как на фото, с пультом')
+    await scene('Дуга')
+    check(await look('Без лишнего', false).catch(() => false), 'на сцене — одна игрушка, пульта нет')
+    await shot(page, 'bez-lishnego')
+    await cut('Быстрая').click()
+    check(await look('Быстрая', true).catch(() => false), 'захотел владелец с пультом — будет с пультом')
+    await scene('Арка')
+    check(await look('Быстрая', true).catch(() => false), 'и другая сцена его выбор не меняет')
+    await cut('Без лишнего').click()
+    await scene('Ровный цвет')
+    check(await look('Быстрая', true).catch(() => false), 'вернулись на ровный цвет — снова как на фото')
     check(errors.length === 0, `консоль чистая${errors.length ? `: ${errors[0]}` : ''}`)
     await ctx.close()
   }
