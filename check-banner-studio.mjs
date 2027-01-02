@@ -203,6 +203,8 @@ const drawn = new Map()
 async function open(path, [width, height] = [1440, 1000]) {
   const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true, reducedMotion: 'reduce' })
   await ctx.addCookies(cookies)
+  // Окно «Подключите Telegram» открывается через несколько секунд и закрывает собой студию
+  await ctx.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
   await ctx.route(/\/object\/public\/(product-images|brand-logos)\/(?!banners)/, (route) => {
     const { pathname } = new URL(route.request().url())
     const file = pathname.replace(/_[a-z]+\.\w+$/, '')
@@ -496,13 +498,36 @@ try {
     // Сцена: робот ставит на «Дугу» две игрушки бренда
     answer.scene = true
     answer.looks = [[{ n: 1, dirty: [], sticker: 'ok', stage: 'ok' }]]
-    await button(page, 'Ещё три').click()
+    await button(page, 'Придумать три баннера').click()
     await page.getByTestId('studio-variant').first().waitFor()
     await page.waitForFunction(() => document.querySelector('#studio-wish')?.form.querySelector('[type=submit]').disabled === false, null, { timeout: 30000 })
     check(asked.findLast(a => a.kind === 'banners').text.includes('; 2 — '), 'на проверке робот знает, какие игрушки слева направо')
     await page.getByTestId('studio-variant').first().getByRole('button', { name: 'Взять' }).click()
     await place(page, 'Слайд')
-    await page.locator('[data-testid=studio-hero-l] .bp__sheet').first().waitFor()
+    // Лист рисуется следом за раскладкой: до него на его месте пусто
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=studio-hero-l] .bp__shot--l .bp__sheet, [data-testid=studio-hero-s] .bp__shot--s .bp__sheet')].filter(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 100).length === 2)
+    const paints = await page.locator('[data-testid=studio-hero-l] .bp__shot--l .bp__sheet').evaluate((img) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 300, height: Math.round(300 * img.naturalHeight / img.naturalWidth) })
+      const pen = canvas.getContext('2d')
+      pen.drawImage(img, 0, 0, canvas.width, canvas.height)
+      const { data } = pen.getImageData(0, 0, canvas.width, canvas.height)
+      const colors = new Set()
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 200)
+          colors.add(`${data[i] >> 6}${data[i + 1] >> 6}${data[i + 2] >> 6}`)
+      }
+      return colors.size
+    })
+    check(paints > 8, `на слайде видны и сцена, и игрушки: красок ${paints}`)
+    for (const tab of ['Игрушка', 'Сцена']) {
+      await group(page, tab)
+      const { gap, last } = await page.evaluate(() => {
+        const box = s => document.querySelector(s).getBoundingClientRect()
+        const list = [...document.querySelectorAll('.sb-panel .sb-group > *')].at(-1).getBoundingClientRect()
+        return { gap: Math.round(box('.sb-sheet').top - box('.sb-panel').bottom), last: Math.round(box('.sb-panel').bottom - list.bottom) }
+      })
+      check(gap >= 0 && last >= 0, `«${tab}»: панель настроек не заезжает под листок с пожеланием (просвет ${gap}), последняя строка видна`)
+    }
     await shot(page, 'scena')
     await button(page, 'На сайт').click()
     await page.getByText('спрятанным — включите там').waitFor()
