@@ -1669,7 +1669,6 @@ const props = withDefaults(defineProps<Props>(), {
 Skeleton компоненты для каждого major view:
 
 - ProductGridSkeleton
-- ProductCarouselSkeleton
 - ProductDetailSkeleton
 
 **Использование:**

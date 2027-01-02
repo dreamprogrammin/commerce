@@ -1,6 +1,7 @@
 import type { MosaicProduct } from '@/utils/discountMosaic'
 import { describe, expect, it } from 'vitest'
 import {
+  afterDeal,
   maxDiscountOf,
   MOSAIC_SMALL_LIMIT,
   mosaicSequence,
@@ -85,6 +86,27 @@ describe('mosaicSequence', () => {
       const runs = tiles.map(t => (t.big ? '|' : 's')).join('').split('|')
       expect(runs.every(run => run.length % 2 === 0)).toBe(true)
     }
+  })
+})
+
+describe('afterDeal', () => {
+  const order = (line: string) => afterDeal([...line].map(c => ({ big: c === 'К' }))).map(t => (t.big ? 'К' : 'м')).join('')
+
+  it('после «Товара дня» каждая крупная встаёт за своими мелкими', () => {
+    expect(order('КммммКммммммммКмммм')).toBe('ммммКммммммммКммммК')
+  })
+
+  it('ничего не теряет и не добавляет', () => {
+    const tiles = mosaicSequence(...(({ big, small }) => [big, small] as const)(pickMosaic(POOL)))
+    const after = afterDeal(tiles)
+    expect(after).toHaveLength(tiles.length)
+    expect(new Set(after)).toEqual(new Set(tiles))
+    expect(after[0]?.big).toBe(false)
+  })
+
+  it('без крупных и без плиток', () => {
+    expect(order('мммм')).toBe('мммм')
+    expect(order('')).toBe('')
   })
 })
 

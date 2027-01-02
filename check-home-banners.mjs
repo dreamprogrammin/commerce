@@ -1,24 +1,23 @@
 /**
- * Страж баннеров главной (29.12.2026): большой слайдер, ряд разделов под
- * товарами, ряд брендов под логотипами и раздел «Баннеры» в админке.
+ * Страж баннеров главной (29.12.2026, под листающиеся слайдеры — 02.01.2027):
+ * верхний слайдер, разделы внутри «Популярных категорий», бренды внутри
+ * «Популярных брендов» и раздел «Баннеры» в админке. Как слайдеры листаются,
+ * проверяет `check-home-slider.mjs`.
  *
  * Баннер рисует сам сайт, картинкой остаётся только игрушка — поэтому главное
  * здесь: цена, скидка и число товаров на баннере те же, что в базе, и баннер
  * без товара прячется сам.
- *  1) цены, наклейки и ссылки баннеров против базы. С сервера приходят первый
- *     слайд и оба ряда, а игрушка — только у первого слайда: остальное отняло
- *     бы сеть у скриптов и у товаров;
+ *  1) цены, наклейки и ссылки баннеров против базы. С сервера приходят все
+ *     баннеры, а игрушка — только у первого слайда: остальное отняло бы сеть у
+ *     скриптов и у товаров;
  *  2) 390, 768, 1024 и 1440: шрифт свой, строки не вылезли, наклейка и игрушка
  *     не лежат на словах, цена не под игрушкой, страница не шире экрана, консоль
  *     чистая, точки слайдера видны (до 29.12 на компьютере их закрывал белый
- *     лист) и не мельче 24px;
- *  3) слайдер: листает сам и пальцем, после выбора рукой стоит; следующий слайд
- *     рисуется незадолго до показа и к показу готов; спрятанный недоступен
- *     клавиатуре; посреди смены не просвечивает фон;
- *  4) кончилась игрушка с картинки — баннера нет; вернулась — есть;
- *  5) админка: включить, переставить, поправить слова (длинная фраза — мельче
+ *     лист), а на компьютере ещё и нажимаются;
+ *  3) кончилась игрушка с картинки — баннера нет; вернулась — есть;
+ *  4) админка: включить, переставить, поправить слова (длинная фраза — мельче
  *     буквы), удалить — только после вопроса; так же удаляются и слайды;
- *  6) миграции в базе нет — главная жива, баннеров нет, ошибок нет.
+ *  5) миграции в базе нет — главная жива, баннеров нет, ошибок нет.
  *
  * Правит только местную базу и возвращает всё как было.
  *
@@ -78,6 +77,8 @@ async function open(size, { path = '/', cookies, ...options } = {}) {
   if (cookies)
     await ctx.addCookies(cookies)
   const page = await ctx.newPage()
+  // Вошедшему без Telegram через пару секунд предлагают бота — окно легло бы поверх кнопок
+  await page.addInitScript(() => localStorage.setItem('tg_modal_dismissed_at', String(Date.now())))
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => /error/.test(m.type()) && !/Failed to load resource/.test(m.text()) && errors.push(m.text()))
@@ -85,13 +86,19 @@ async function open(size, { path = '/', cookies, ...options } = {}) {
   const res = await page.goto(`${BASE}${path}`, { waitUntil: 'load' })
   return { ctx, page, errors, status: res.status() }
 }
-/** Слайды рисуются по очереди, незадолго до показа; нажатие на точку рисует все. */
-function drawAll(page) {
-  return page.waitForFunction(() => {
-    const dots = document.querySelectorAll('.home-hero__dot')
-    dots[dots.length - 1].click()
-    dots[0].click()
-    return document.querySelectorAll('.bp--hero .bp__toy').length === dots.length
+/** Игрушки вставляются незадолго до показа: пролистать каждый слайдер до конца — и он снова на первом. */
+async function drawAll(page) {
+  for (const slider of await page.locator('.bs').all()) {
+    await slider.scrollIntoViewIfNeeded()
+    const count = await slider.locator('.bs__slide').count()
+    for (let i = 1; i <= count; i++) {
+      await slider.locator('.bs__rail').press('ArrowRight')
+      await slider.locator(`.bs__dot--on[data-dot="${i % count}"]`).waitFor()
+    }
+  }
+  await page.waitForFunction(() => {
+    const toys = [...document.querySelectorAll('.bp__toy')]
+    return toys.length === document.querySelectorAll('.bp').length && toys.every(i => i.complete && i.naturalWidth)
   })
 }
 async function shot(page, name, locator) {
@@ -128,25 +135,17 @@ try {
   {
     const { ctx, page, status } = await open([1440, 900], { javaScriptEnabled: false })
     const posters = await readPosters(page)
-    const others = rows.filter(row => row.placement === 'homepage_hero').slice(1)
-    check(status === 200 && posters.length === rows.length - others.length, `с сервера — первый слайд и оба ряда: ${posters.length}`)
-    const live = await open([1440, 900])
-    await drawAll(live.page)
-    const drawn = await readPosters(live.page)
-    await live.ctx.close()
+    check(status === 200 && posters.length === rows.length, `с сервера — все баннеры: ${posters.length}`)
     for (const row of rows) {
-      const p = (others.includes(row) ? drawn : posters).find(x => x.phrase === row.phrase)
+      const p = posters.find(x => x.phrase === row.phrase)
       const from = row.min_price === row.max_price ? '' : 'от '
       const price = `${from}${money(row.min_price)} ₸`
       const off = Math.round(row.max_discount)
       const sticker = off < 10 ? '' : `ух ты!${row.min_discount === row.max_discount ? '' : ' до'}−${off}%`
       check(p?.href === (row.cta_link || row.target_href) && plain(p?.text).includes(price) && plain(p?.sticker) === sticker, `«${plain(row.phrase)}»: ${price}, «${sticker}», ведёт на ${p?.href?.slice(0, 40)}`)
     }
-    const y = text => page.locator('.home-content h2', { hasText: text }).first().evaluate(el => el.getBoundingClientRect().top)
-    const rowY = await page.$$eval('.promo-row', list => list.map(el => el.getBoundingClientRect().top))
-    const [feed, categories, brands, promo] = await Promise.all(['Подобрали для вас', 'Популярные категории', 'Популярные бренды', 'Акции и бонусы'].map(y))
-    check(rowY.length === 2 && feed < rowY[0] && rowY[0] < categories, 'разделы — под товарами, над «Популярными категориями»')
-    check(brands < rowY[1] && rowY[1] < promo, 'бренды — под логотипами, над «Акциями и бонусами»')
+    const homes = await page.$$eval('.bs--card', list => list.map(el => el.closest('.hs')?.querySelector('h2')?.textContent.trim()))
+    check(homes.join() === 'Популярные категории,Популярные бренды', `слайдеры стоят в своих блоках: ${homes}`)
     check(posters[0]?.hero && posters[0].toy && posters[0].loading === 'eager' && posters.slice(1).every(p => !p.toy), 'игрушка с сервера — только у первого слайда, без отсрочки')
     const logos = posters.filter(p => !p.hero).slice(2).map(p => p.logo)
     check(logos.length === 2 && logos.every(Boolean), `имя бренда есть в тексте ссылки: ${logos}`)
@@ -159,11 +158,6 @@ try {
     const say = []
     const verdict = (ok, text) => say.push([ok, `${w}: ${text}`])
     await drawAll(page)
-    for (const row of await page.locator('.promo-row').all()) {
-      await row.scrollIntoViewIfNeeded()
-      await row.locator('.bp__toy').nth(1).waitFor()
-    }
-    await page.waitForFunction(() => [...document.querySelectorAll('.bp__toy')].every(i => i.complete && i.naturalWidth))
 
     const looks = await page.$$eval('.bp', list => list.map((a) => {
       const box = a.querySelector('.bp__stage').getBoundingClientRect()
@@ -215,7 +209,7 @@ try {
         covered: words.some(onSticker) || onSticker(pill) || onSticker(rect('.bp__plate')),
         priceUnderToy: !!pill && pill.right > image.left && pill.left < image.right,
         underToy: a.classList.contains('bp--hero') && words.some(onToy),
-        stickerOut: !!mark && (mark.right > innerWidth + 1 && a.classList.contains('bp--hero')),
+        stickerOut: !!mark && (mark.right > a.getBoundingClientRect().right + 1 && a.classList.contains('bp--hero')),
         wordOut: !!small && small.scrollWidth > mark.width * 0.9,
       }
     }))
@@ -228,74 +222,33 @@ try {
     verdict(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'страница не шире экрана')
 
     await page.evaluate(() => scrollTo(0, 0))
-    const dots = page.locator('.home-hero__dot')
-    const seen = await dots.evaluateAll(list => list.map((el) => {
+    // Точка — это 8px внизу своего поля; ниже начинается белый лист
+    const dots = await page.$$eval('.bs--hero .bs__dot', list => list.map((el) => {
       const r = el.getBoundingClientRect()
-      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) ? Math.min(r.width, r.height) : 0
-    }))
-    verdict(seen.length === 3 && seen.every(side => side >= 24), `точки слайдера видны, нажимаются и не мельче 24px: ${seen}`)
-    if (SHOTS) {
-      for (let i = 0; i < 3; i++) {
-        await dots.nth(i).click()
-        await page.waitForTimeout(100)
-        await shot(page, `hero-${w}-${i + 1}`)
+      const bottom = r.bottom - Number.parseFloat(getComputedStyle(el).paddingBottom)
+      return {
+        seen: r.width > 0 && bottom - 8 >= 0 && bottom <= document.querySelector('.home-content').getBoundingClientRect().top,
+        pressed: el.contains(document.elementFromPoint(r.left + r.width / 2, bottom - 4)),
       }
-      for (const [i, row] of (await page.locator('.promo-row').all()).entries())
-        await shot(page, `row-${w}-${i + 1}`, row)
+    }))
+    verdict(dots.length === 3 && dots.every(d => d.seen), 'точки верхнего слайдера видны над белым листом')
+    if (w >= 1024)
+      verdict(dots.every(d => d.pressed), 'и нажимаются')
+    if (SHOTS) {
+      const hero = page.locator('.bs--hero .bs__rail')
+      for (let i = 0; i < 3; i++) {
+        await shot(page, `hero-${w}-${i + 1}`)
+        await hero.press('ArrowRight')
+        await page.waitForTimeout(150)
+      }
+      for (const [i, card] of (await page.locator('.bs--card').all()).entries())
+        await shot(page, `cards-${w}-${i + 1}`, card)
     }
     verdict(!errors.length, `консоль чистая${errors.length ? `: ${errors[0].slice(0, 160)}` : ''}`)
     await ctx.close()
     console.log(`\n== ${size.join('×')}`)
     say.forEach(([ok, text]) => check(ok, text))
   }))
-
-  console.log('\n== слайдер')
-  {
-    const { ctx, page } = await open([390, 844], { hasTouch: true, isMobile: true, reducedMotion: 'no-preference' })
-    const active = () => page.$$eval('.home-hero__slide', l => l.findIndex(s => s.classList.contains('home-hero__slide--active')))
-    check(await page.locator('.bp--hero').count() === 1, 'сразу нарисован только первый слайд')
-    // Посреди смены старый слайд ещё непрозрачный: иначе просвечивает фон
-    await page.evaluate(() => {
-      window.__low = 1
-      let frames = 0
-      new MutationObserver(() => {
-        const tick = () => {
-          const top = Math.max(...[...document.querySelectorAll('.home-hero__slide')].map(s => Number(getComputedStyle(s).opacity)))
-          window.__low = Math.min(window.__low, top)
-          frames++
-          if (frames < 50)
-            requestAnimationFrame(tick)
-        }
-        tick()
-      }).observe(document.querySelector('.home-hero__slide'), { attributes: true, attributeFilter: ['class'] })
-    })
-    await page.waitForFunction(() => document.querySelectorAll('.home-hero__slide')[1].classList.contains('home-hero__slide--active'), null, { timeout: 9000 })
-    check(true, 'через 6 секунд листает сам')
-    const toys = await page.$$eval('.bp--hero .bp__toy', l => l.map(i => i.complete && i.naturalWidth > 0))
-    check(toys.length === 2 && toys[1], 'второй к показу готов, третий ещё не нарисован')
-    await page.waitForTimeout(900)
-    check(await page.evaluate(() => window.__low) > 0.99, 'посреди смены фон не просвечивает')
-
-    const cdp = await ctx.newCDPSession(page)
-    const swipe = async (from, to) => {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from, y: 260 }] })
-      for (let i = 1; i <= 6; i++)
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from + (to - from) * i / 6, y: 262 }] })
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-      await page.waitForTimeout(150)
-    }
-    const before = await active()
-    await swipe(320, 90)
-    check(await active() === (before + 1) % 3, 'палец влево — следующий')
-    await swipe(90, 320)
-    check(await active() === before, 'палец вправо — предыдущий')
-    check(new URL(page.url()).pathname === '/', 'листание не открывает баннер')
-    const inert = await page.$$eval('.home-hero__slide', l => l.map(s => s.inert))
-    check(inert.filter(Boolean).length === 2 && !inert[before], 'спрятанные слайды недоступны клавиатуре и озвучке')
-    await page.waitForTimeout(6600)
-    check(await active() === before, 'выбрали рукой — сам больше не листает')
-    await ctx.close()
-  }
 
   console.log('\n== игрушка кончилась')
   {
@@ -307,7 +260,7 @@ try {
     }
     await rest(`products?id=eq.${toy.id}`, { method: 'PATCH', body: { stock_quantity: 0 } })
     const without = await phrases()
-    check(without[0] === 'Накорми меня!' && without.length === 5, 'нет товара — нет баннера, первым встал следующий')
+    check(without[0] === 'Накорми меня!' && without.length === rows.length - 1, 'нет товара — нет баннера, первым встал следующий')
     await rest(`products?id=eq.${toy.id}`, { method: 'PATCH', body: { stock_quantity: toy.stock_quantity } })
     check((await phrases())[0] === 'Гулять не надо', 'товар вернулся — баннер снова первый')
   }
@@ -402,8 +355,8 @@ try {
     for (let i = 0; i < 20 && await cards(SERVICE).then(() => true, () => false); i++)
       await new Promise(r => setTimeout(r, 250))
     const { ctx, page, errors, status } = await open([390, 844], { path: `/?proba=${Date.now()}` })
-    check(status === 200 && await page.locator('.bp').count() === 0 && await page.locator('.promo-row').count() === 0, 'главная открывается, баннеров нет')
-    check(await page.getByRole('heading', { name: 'Подобрали для вас' }).count() > 0 && !errors.length, `остальное на месте, консоль чистая${errors.length ? `: ${errors[0].slice(0, 160)}` : ''}`)
+    check(status === 200 && await page.locator('.bp').count() === 0 && await page.locator('.bs--card').count() === 0, 'главная открывается, баннеров нет')
+    check(await page.getByRole('heading', { name: 'Популярные категории' }).count() > 0 && !errors.length, `остальное на месте, консоль чистая${errors.length ? `: ${errors[0].slice(0, 160)}` : ''}`)
     await ctx.close()
     const admin = await open([1366, 900], { path: '/admin/banners', cookies })
     await admin.page.getByText('В базе ещё нет обновления').waitFor({ timeout: 15000 }).then(() => check(true, 'админка говорит, чего не хватает'), () => check(false, 'админка говорит, чего не хватает'))

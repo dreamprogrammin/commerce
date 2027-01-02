@@ -1,18 +1,9 @@
 <script setup lang="ts">
-import type { Database } from '@/types'
-import type { MosaicProduct, MosaicSeason } from '@/utils/discountMosaic'
+import type { HomeDiscounts } from '@/composables/home/useHomeDiscounts'
 import { useEventListener } from '@vueuse/core'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
-import {
-  discountPercentOf,
-  maxDiscountOf,
-  MOSAIC_POOL_SIZE,
-  mosaicSequence,
-  mosaicTitle,
-  pickMosaic,
-  seasonOf,
-} from '@/utils/discountMosaic'
+import { afterDeal, discountPercentOf, maxDiscountOf, mosaicTitle } from '@/utils/discountMosaic'
 import { formatPrice, formatTenge } from '@/utils/formatPrice'
 
 /**
@@ -20,8 +11,10 @@ import { formatPrice, formatTenge } from '@/utils/formatPrice'
  * «Прототип для покупателей» в claude.ai/design).
  *
  * Красная карточка с лентой в две строки: крупная плитка 2×2 и мелкие по
- * две в колонку. Какие товары и в каком порядке — `utils/discountMosaic.ts`,
- * там же правило выбора крупных плиток.
+ * две в колонку. Первой стоит крупная «Товар дня» (`DealTile`), за ней — самые
+ * глубокие скидки. Какие товары и в каком порядке — `utils/discountMosaic.ts`,
+ * там же правило выбора крупных плиток. Запрос — `useHomeDiscounts`: страница
+ * должна знать, есть ли скидки, раньше блока.
  *
  * Отличия от макета, все в сторону боевого магазина:
  * - «мобильный/десктоп» — медиазапросом на 640px, а не замером ширины в JS:
@@ -34,90 +27,11 @@ import { formatPrice, formatTenge } from '@/utils/formatPrice'
  * - сезон в заголовке считается по дате (в макете «Осенние» навсегда).
  */
 
-/** Только то, что рисует плитка: payload главной пишется в кеш ISR. */
-interface MosaicTileData {
-  slug: string
-  name: string
-  price: number
-  final_price: number | null
-  discount_percentage: number
-  bonus_points_award: number
-  image_url: string | null
-  big: boolean
-}
+const props = defineProps<{ mosaic: HomeDiscounts }>()
 
-interface MosaicData {
-  season: MosaicSeason
-  tiles: MosaicTileData[]
-}
-
-const supabase = useSupabaseClient<Database>()
 const { getVariantUrl } = useSupabaseStorage()
 
-/*
- * На сервере и без `lazy` — по той же причине, что у «Популярных брендов» и
- * «Товара дня»: с `lazy` разметка уехала бы пустой, а payload досериализовался
- * бы уже с данными (расхождение гидратации). Сезон считается здесь же и едет
- * в payload: страница живёт в кеше, и дата браузера на стыке сезонов дала бы
- * другой заголовок, чем в разметке.
- */
-const { data: mosaic } = await useAsyncData<MosaicData | null>(
-  'home-discount-mosaic',
-  async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select('id, slug, name, price, final_price, discount_percentage, bonus_points_award, brand_id, product_images(image_url, display_order)')
-      .eq('is_active', true)
-      .gt('stock_quantity', 0)
-      .gt('discount_percentage', 0)
-      // Порядок обязан быть полным: при равных значениях без `id` база вправе
-      // отдать строки в любом порядке, HTML менялся бы от пересборки к
-      // пересборке, и каждая такая пересборка — платная запись ISR.
-      .order('discount_percentage', { ascending: false })
-      .order('price', { ascending: false })
-      .order('id', { ascending: true })
-      .order('display_order', { referencedTable: 'product_images', ascending: true })
-      .order('image_url', { referencedTable: 'product_images', ascending: true })
-      .limit(1, { referencedTable: 'product_images' })
-      .limit(MOSAIC_POOL_SIZE)
-
-    if (error) {
-      console.error('❌ Не удалось загрузить скидки для главной:', error)
-      return null
-    }
-
-    const pool: MosaicProduct[] = (data ?? []).map(row => ({
-      id: row.id,
-      slug: row.slug,
-      name: row.name,
-      price: Number(row.price),
-      final_price: row.final_price == null ? null : Number(row.final_price),
-      discount_percentage: Number(row.discount_percentage),
-      bonus_points_award: row.bonus_points_award ?? 0,
-      brand_id: row.brand_id,
-      image_url: row.product_images?.[0]?.image_url ?? null,
-    }))
-
-    const { big, small } = pickMosaic(pool)
-    const tiles = mosaicSequence(big, small).map(t => ({
-      slug: t.slug,
-      name: t.name,
-      price: t.price,
-      final_price: t.final_price,
-      discount_percentage: t.discount_percentage,
-      bonus_points_award: t.bonus_points_award,
-      image_url: t.image_url,
-      big: t.big,
-    }))
-
-    return tiles.length ? { season: seasonOf(new Date()), tiles } : null
-  },
-  { default: () => null },
-)
-
-const title = computed(() =>
-  mosaic.value ? mosaicTitle(mosaic.value.season, maxDiscountOf(mosaic.value.tiles)) : '',
-)
+const title = computed(() => mosaicTitle(props.mosaic.season, maxDiscountOf(props.mosaic.tiles)))
 
 /*
  * Кадр мелкой плитки — 108px (на телефоне 80): даже при DPR 3 это 324
@@ -147,7 +61,7 @@ function imageOf(path: string | null, big: boolean) {
 }
 
 const tiles = computed(() =>
-  (mosaic.value?.tiles ?? []).map((t) => {
+  afterDeal(props.mosaic.tiles).map((t) => {
     const finalPrice = t.final_price ?? t.price
     const percent = discountPercentOf(t)
     return {
@@ -318,7 +232,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="mosaic && tiles.length" ref="sectionRef" class="dm-wrap" aria-labelledby="dm-title">
+  <section ref="sectionRef" class="dm-wrap" aria-labelledby="dm-title">
     <div class="dm-card">
       <span class="dm-glyph dm-glyph--a" aria-hidden="true">%</span>
       <span class="dm-glyph dm-glyph--b" aria-hidden="true">%</span>
@@ -343,6 +257,7 @@ onBeforeUnmount(() => {
           @scroll.passive="syncEdges"
           @mousedown="onRailDown"
         >
+          <HomeDealTile class="dm-deal" />
           <NuxtLink
             v-for="(tile, i) in tiles"
             :key="tile.slug"
@@ -423,8 +338,9 @@ onBeforeUnmount(() => {
    `w < 640`): карточка во всю ширину экрана, без скруглений. */
 
 @layer components {
+  /* На телефоне карточка во всю ширину экрана */
   .dm-wrap {
-    padding-block: 16px;
+    margin-inline: calc(-1 * var(--page-gutter));
   }
 
   .dm-card {
@@ -577,14 +493,11 @@ onBeforeUnmount(() => {
     text-decoration: none;
     scroll-snap-align: start;
     box-shadow: 0 1px 2px rgb(120 0 10 / 0.16);
-    transition:
-      transform 0.15s ease,
-      box-shadow 0.15s ease;
+    transition: transform 0.12s ease;
     -webkit-user-drag: none;
   }
-  .dm-tile:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 14px 26px rgb(120 0 10 / 0.3);
+  .dm-tile:active {
+    transform: scale(0.98);
   }
   .dm-tile:focus-visible {
     outline: 2px solid #fff;
@@ -594,6 +507,12 @@ onBeforeUnmount(() => {
     grid-row: span 2;
     grid-column: span 2;
     border-radius: 16px;
+  }
+
+  .dm-deal {
+    grid-row: span 2;
+    grid-column: span 2;
+    box-shadow: 0 1px 2px rgb(120 0 10 / 0.16);
   }
 
   .dm-media {
@@ -772,10 +691,7 @@ onBeforeUnmount(() => {
 
   @media (min-width: 640px) {
     .dm-wrap {
-      width: 100%;
-      max-width: 96rem; /* max-w-screen-2xl — общая ширина сайта */
-      margin-inline: auto;
-      padding-inline: var(--page-gutter);
+      margin-inline: 0;
     }
 
     .dm-card {

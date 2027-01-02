@@ -110,6 +110,25 @@ export function mosaicSequence(big: readonly MosaicProduct[], small: readonly Mo
   return out
 }
 
+/**
+ * Порядок после «Товара дня». Он сам крупный и стоит первым, и ещё одна крупная
+ * вплотную закрыла бы на телефоне весь экран: каждая встаёт после своих мелких.
+ */
+export function afterDeal<T extends { big: boolean }>(tiles: readonly T[]): T[] {
+  const out: T[] = []
+  let big: T | null = null
+  for (const tile of tiles) {
+    if (!tile.big) {
+      out.push(tile)
+      continue
+    }
+    if (big)
+      out.push(big)
+    big = tile
+  }
+  return big ? [...out, big] : out
+}
+
 /** Процент на плашке — как у карточки товара: округлённое поле из базы. */
 export function discountPercentOf(p: Pick<MosaicProduct, 'discount_percentage'>): number {
   return Math.round(Number(p.discount_percentage) || 0)

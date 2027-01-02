@@ -14,8 +14,8 @@ const { getVariantUrlWide } = useSupabaseStorage()
 
 const PLACES: { id: HomeBannerPlace, title: string, where: string }[] = [
   { id: 'homepage_hero', title: 'Большой слайдер', where: 'Самый верх главной. Следом идут картинки из раздела «Слайды»' },
-  { id: 'homepage_sections', title: 'Разделы', where: 'Под товарами «Подобрали для вас»' },
-  { id: 'homepage_brands', title: 'Бренды', where: 'Под логотипами брендов' },
+  { id: 'homepage_sections', title: 'Разделы', where: 'Листаются в «Популярных категориях»' },
+  { id: 'homepage_brands', title: 'Бренды', where: 'Листаются в «Популярных брендах»' },
 ]
 
 const places = computed(() => PLACES.map(place => ({

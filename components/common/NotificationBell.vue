@@ -49,10 +49,11 @@ function formatDate(dateStr: string) {
 <template>
   <div>
     <!-- Мобильная версия -->
-    <NuxtLink to="/notifications" class="lg:hidden block">
-      <div class="relative p-1 hover:opacity-70 transition-opacity active:scale-95">
+    <NuxtLink to="/notifications" class="lg:hidden block" aria-label="Уведомления">
+      <!-- Значок не качается: на главной движутся только баннеры и часы товара дня -->
+      <div class="relative grid size-11 place-items-center hover:opacity-70 transition-[opacity,scale] active:scale-95">
         <CommonIconWithSkeleton
-          name="line-md:bell-twotone-loop"
+          name="lucide:bell"
           class="size-6 text-primary"
         />
 
@@ -64,7 +65,7 @@ function formatDate(dateStr: string) {
           >
             <div
               v-if="store.unreadCount > 0"
-              class="absolute -top-1 -right-1 bg-gradient-to-r from-red-500 to-pink-500 text-white text-[11px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 border-2 border-white dark:border-gray-900 shadow-lg"
+              class="absolute top-0.5 right-0.5 bg-gradient-to-r from-red-500 to-pink-500 text-white text-[12px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 border-2 border-white dark:border-gray-900 shadow-lg"
             >
               {{ store.unreadCount > 9 ? '9+' : store.unreadCount }}
             </div>

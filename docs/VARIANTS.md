@@ -331,8 +331,6 @@ const carouselClass = carouselContainerVariants({ contained: 'desktop' })
 ## 📚 Связанные файлы
 
 - `lib/variants.ts` - Определение вариантов
-- `components/global/ProductCarousel.vue` - Пример карусели
-- `components/home/ProductsCarousel.vue` - Пример home-секции
 - `pages/index.vue` - Использование на главной
 
 ---

@@ -5,16 +5,16 @@ import type {
 } from '@/types'
 import { useQuery } from '@tanstack/vue-query'
 import { useHomeBanners } from '@/composables/home/useHomeBanners'
+import { useHomeDiscounts } from '@/composables/home/useHomeDiscounts'
 import { homeReserveInlineScript, useHomeReserve } from '@/composables/home/useHomeReserve'
 import { useSlides } from '@/composables/slides/useSlides'
-import { GIFT_LINKS } from '@/constants/giftLinks'
 import {
   HOME_CHIPS_CATEGORY_LIMIT,
   HOME_STATIC_CHIPS,
 } from '@/constants/homePlaceholders'
-import { SHOP, SHOP_ADDRESS_PUBLIC, SHOP_ALTERNATE_NAMES, SHOP_EXTRA_PHONE } from '@/constants/shop'
-import { homeShell } from '@/lib/shell'
-import { carouselContainerVariants, sectionSpacingVariants } from '@/lib/variants'
+import { SHOP, SHOP_ADDRESS_PUBLIC, SHOP_ALTERNATE_NAMES } from '@/constants/shop'
+import { homeShell, setShellOverride } from '@/lib/shell'
+import { carouselContainerVariants } from '@/lib/variants'
 import { useAuthStore } from '@/stores/auth'
 import { usePersonalizationStore } from '@/stores/core/personalizationStore'
 import { useProfileStore } from '@/stores/core/profileStore'
@@ -23,10 +23,7 @@ import { useProductsStore } from '@/stores/publicStore/productsStore'
 import { useRecommendationsStore } from '@/stores/publicStore/recommendationsStore'
 
 import { useWishlistStore } from '@/stores/publicStore/wishlistStore'
-import { composeHomeMeta, DELIVERY_TERMS } from '@/utils/seoDescription'
-
-// Ленивая загрузка некритичных блоков
-const LazyProductsCarousel = defineAsyncComponent(() => import('@/components/home/ProductsCarousel.vue'))
+import { composeHomeMeta } from '@/utils/seoDescription'
 
 const authStore = useAuthStore()
 const profileStore = useProfileStore()
@@ -35,7 +32,7 @@ const personalizationStore = usePersonalizationStore()
 const productsStore = useProductsStore()
 const wishlistStore = useWishlistStore()
 const categoriesStore = useCategoriesStore()
-const { slides, isLoading: isLoadingSlides, error: slidesError, suspense: slidesSuspense } = useSlides()
+const { slides, isLoading: isLoadingSlides, suspense: slidesSuspense } = useSlides()
 
 const { isLoggedIn, user } = storeToRefs(authStore)
 const { isAdmin } = storeToRefs(profileStore)
@@ -150,24 +147,16 @@ const showRecommendationsSkeleton = computed(
 )
 
 /*
- * Лента для гостя — НОВИНКИ, и берётся она на сервере.
- *
- * Было: fallback ленты показывал популярные товары тем же самым запросом
- * (categorySlug 'all', sortBy 'popularity'), что и «Хиты продаж» ниже по
- * странице. Хиты — первые 8 той же выдачи, то есть строгое подмножество
- * ленты. Проверено на uhti.kz 24 августа: 8 совпадений из 8. Гость
- * пролистывал десять игрушек в ленте и ниже видел восемь тех же самых.
- *
- * Теперь секции разведены по смыслу: вверху «что нового», ниже «что берут».
- * Побочно это и разблокировало SSR ленты: дублировать в разметке 70 КБ
- * почти одинаковых карточек смысла не было.
+ * Новинки — вторая вкладка ряда «Хиты продаж», берутся на сервере: ссылки на
+ * них должны быть в разметке сразу, а не после нажатия.
  */
 const GUEST_FEED_SIZE = 10
 
-// Запрос баннеров уходит вместе с лентой, а не после неё: ждать его — ниже
+// Баннеры и скидки уходят вместе с лентой, а не после неё: ждать их — ниже
 const bannersRequest = useHomeBanners()
+const discountsRequest = useHomeDiscounts()
 
-const { data: guestFeedProducts } = await useAsyncData(
+const { data: guestFeedProducts, refresh: refreshGuestFeed } = await useAsyncData(
   'home-guest-feed',
   async () => {
     const { products } = await productsStore.fetchProducts(
@@ -181,198 +170,97 @@ const { data: guestFeedProducts } = await useAsyncData(
 )
 
 const { data: banners } = await bannersRequest
+const { data: discounts } = await discountsRequest
 
 /*
- * Персональные рекомендации подменяют серверную ленту только ПОСЛЕ
- * монтирования.
- *
- * Без этого флага клиент на гидрации мог бы нарисовать не то, что уехало с
- * сервера: ответ рекомендаций иногда успевает попасть в дегидрированный
- * payload TanStack Query до его сериализации — та же гонка, что описана выше
- * про слайды.
+ * Кто вошёл, известно только браузеру: страница лежит в кеше одна на всех. До
+ * монтирования клиент обязан рисовать то же, что уехало с сервера, — гостя.
  */
 const hasMounted = ref(false)
 onMounted(() => {
   hasMounted.value = true
+  // Сервер новинок не отдал — добираем здесь, как и хиты (HomeHitsAndNew)
+  if (!guestFeedProducts.value.length)
+    void refreshGuestFeed()
 })
+const isBuyer = computed(() => hasMounted.value && isLoggedIn.value)
 
-const reserve = useHomeReserve()
-
-const isLoadingMainBlock = computed(() => showRecommendationsSkeleton.value)
-
-// Скелетон главной ленты держится, пока карусель не смонтируется по-настоящему.
-// Сами карусели ленивые: между снятием скелетона и появлением их разметки
-// проходит время загрузки чанка, и раньше в этот зазор блок схлопывался.
-const isMainCarouselMounted = ref(false)
-function onMainCarouselMounted() {
-  isMainCarouselMounted.value = true
-}
-
-const showWishlistCarousel = computed(
-  () => isLoggedIn.value && wishlistProducts.value.length > 0,
+/**
+ * Верхнего слайдера может не быть вовсе. Тогда страница начинается с белого
+ * листа, а прозрачная шапка с белыми буквами стала бы на нём невидимой.
+ */
+const hasHero = computed(() =>
+  banners.value.homepage_hero.length > 0 || isLoadingSlides.value || !!slides.value?.length,
 )
+setShellOverride(() => hasHero.value ? null : { header: 'default' })
 
 /*
- * Резерв места под «Ваше избранное».
- *
- * Секция целиком клиентская и приезжает поздно: на стенде (390px, Slow 4G,
- * CPU ×4) она вставлялась на 11095 мс и уводила «Подобрали для вас» с y=839 на
- * 1357, а «Популярные категории» — с 1337 на 1855; страница росла с 7392 до
- * 7910px. В CLS этого не видно вовсе — вставка происходит ниже экрана, а сдвиги
- * за пределами вьюпорта в метрику не попадают. Видно только глазами при скролле,
- * ровно как и описал владелец.
- *
- * Резерв ставится по прошлому визиту, а пока данные едут, место занимает
- * ProductCarouselSectionSkeleton — он специально подогнан под готовую секцию по
- * отступам и геометрии ленты.
+ * Резерв места под то, что приезжает после гидрации: полоску заказа, «Подобрали
+ * для вас» и «Ваше избранное». Ставится по прошлому визиту инлайн-скриптом в
+ * <head>, см. useHomeReserve. Пока данные едут, место держат заготовки.
  */
+const reserve = useHomeReserve()
+const pickedEl = ref<HTMLElement | null>(null)
 const wishlistEl = ref<HTMLElement | null>(null)
 const hasWishlistHint = ref(false)
-
-/** Заглушка держит зарезервированное место, пока избранное едет. */
-const showWishlistSkeleton = computed(
-  () => hasWishlistHint.value && !showWishlistCarousel.value,
-)
 
 onMounted(() => {
   hasWishlistHint.value = reserve.has('wishlist')
 })
 
-/*
- * Высота снимается наблюдателем, а не разово на nextTick: карусель ленивая, и в
- * момент, когда showWishlistCarousel становится true, её чанк ещё грузится —
- * offsetHeight равен нулю, и подсказка молча не записывалась (поймано замером).
- * Наблюдатель висит на внутренней обёртке, а не на слоте: у слота есть
- * min-height, и измерять его значило бы каждый раз переписывать подсказку самой
- * же подсказкой.
- */
-let wishlistSizeObserver: ResizeObserver | null = null
-
-watch(showWishlistCarousel, (visible) => {
-  wishlistSizeObserver?.disconnect()
-  wishlistSizeObserver = null
-
-  if (!visible || !wishlistEl.value)
-    return
-
-  wishlistSizeObserver = new ResizeObserver(() => {
-    const px = wishlistEl.value?.offsetHeight ?? 0
-    if (px > 0) {
-      reserve.save('wishlist', px)
-      hasWishlistHint.value = true
-    }
-  })
-  wishlistSizeObserver.observe(wishlistEl.value)
-})
-
-onBeforeUnmount(() => wishlistSizeObserver?.disconnect())
-
-// Избранное опустело — резерв надо снять, иначе на главной останется пустая
-// полоса, и не только в этот визит, но и в следующие. Момент ловится по приходу
-// данных, а не по showWishlistCarousel: тот и так всё время false, watch по нему
-// в этом случае не сработает ни разу.
-watch(mainPersonalData, (data) => {
-  if (!data || data.wishlist.length > 0)
-    return
-  reserve.drop('wishlist')
-  hasWishlistHint.value = false
-})
-
-const showRecommendedCarousel = computed(
-  () => hasMounted.value && recommendedProducts.value.length > 0,
+const showWishlist = computed(
+  () => isBuyer.value && (wishlistProducts.value.length > 0 || (hasWishlistHint.value && showRecommendationsSkeleton.value)),
+)
+/** Подбирать не из чего — вместо ряда остаётся вопрос о возрасте. */
+const showPicked = computed(
+  () => isBuyer.value && (recommendedProducts.value.length > 0 || showRecommendationsSkeleton.value),
 )
 
 /*
- * Резерв места под баннер лояльности.
- *
- * Баннер показывается всем — и гостю, и залогиненному, — поэтому снимать этот
- * резерв не нужно никогда: случая «секции не оказалось» тут просто нет. Но
- * высота зависит и от ширины экрана, и от состояния входа, так что её
- * приходится мерить, а не зашивать.
+ * Высота снимается наблюдателем, а не разово: в момент, когда ряд показали, его
+ * картинки и карточки ещё встают на место.
  */
-const loyaltyEl = ref<HTMLElement | null>(null)
-let loyaltySizeObserver: ResizeObserver | null = null
+function rememberHeight(part: 'picked' | 'wishlist', el: Ref<HTMLElement | null>, isShown: () => boolean) {
+  let observer: ResizeObserver | null = null
+  watch(isShown, (shown) => {
+    observer?.disconnect()
+    observer = null
+    if (!shown || !el.value)
+      return
+    observer = new ResizeObserver(() => reserve.save(part, el.value?.offsetHeight ?? 0))
+    observer.observe(el.value)
+  }, { flush: 'post' })
+  onBeforeUnmount(() => observer?.disconnect())
+}
+rememberHeight('picked', pickedEl, () => showPicked.value)
+rememberHeight('wishlist', wishlistEl, () => showWishlist.value && wishlistProducts.value.length > 0)
 
-onMounted(() => {
-  if (!loyaltyEl.value)
-    return
-  loyaltySizeObserver = new ResizeObserver(() => {
-    const px = loyaltyEl.value?.offsetHeight ?? 0
-    if (px > 0)
-      reserve.save('loyalty', px)
-  })
-  loyaltySizeObserver.observe(loyaltyEl.value)
+// Ряда в этот визит не оказалось — резерв снять, иначе останется пустая полоса
+watch(mainPersonalData, (data) => {
+  if (data && !data.wishlist.length) {
+    reserve.drop('wishlist')
+    hasWishlistHint.value = false
+  }
+  if (data && !data.recommended.length)
+    reserve.drop('picked')
 })
 
-onBeforeUnmount(() => loyaltySizeObserver?.disconnect())
-
 /*
- * Уборка резерва места под персональные секции.
- *
- * Подсказки о высоте ставит инлайн-скрипт в <head> (см. useHead ниже), а снимают
- * их обычно те, кто их и записал: HomeActiveOrderStatus — когда активного заказа
- * не нашлось, страница — когда избранное оказалось пустым. Но у гостя и у админа
- * персональных секций нет вовсе (у первого нет isLoggedIn, у второго на месте
- * карточки заказа плашка админки), и снять подсказки там некому. Без этой уборки
- * после логаута на главной остались бы две пустые полосы.
+ * У гостя персональных рядов нет, у админа нет полоски заказа. Без уборки после
+ * выхода на главной остались бы пустые полосы.
  */
 watch([isLoggedIn, isAdmin], ([loggedIn, admin]) => {
-  // Только на клиенте: на сервере ни localStorage, ни document нет, а с
-  // immediate этот обработчик отрабатывает уже в setup.
-  if (import.meta.server || (loggedIn && !admin))
+  // Только на клиенте: с immediate обработчик отрабатывает уже в setup.
+  if (import.meta.server)
     return
-  reserve.dropPersonal()
-  hasWishlistHint.value = false
+  if (!loggedIn) {
+    reserve.dropPersonal()
+    hasWishlistHint.value = false
+  }
+  else if (admin) {
+    reserve.drop('order')
+  }
 }, { immediate: true })
-
-/*
- * Персональная лента подменяет серверную только пока пользователь до неё не
- * долистал.
- *
- * Обе секции называются «Подобрали для вас» и стоят на одном месте: у гостя там
- * новинки из SSR, у залогиненного — рекомендации, которые приезжают отдельным
- * запросом уже после гидрации. На медленной связи это секунды, и подмена
- * заставала владельца прямо на этой секции: десять карточек менялись разом под
- * рукой. Высоту секция при этом не меняет, то есть в CLS это не видно вовсе —
- * только глазами.
- *
- * Решение — не трогать ровно то, на что человек смотрит прямо сейчас: подмена
- * запрещается, только если он уже листал страницу И лента в этот момент на
- * экране. Пока он не тронул страницу (обычный случай: рекомендации приезжают
- * раньше первого скролла) или лента ещё ниже экрана / уже выше него — меняем
- * как раньше. Правило намеренно узкое: рекомендации это деньги, и отменять их
- * показ шире, чем нужно, нельзя.
- */
-const feedSectionRef = ref<HTMLElement | null>(null)
-const isFeedSwapAllowed = ref(true)
-
-watch(showRecommendedCarousel, (canSwap) => {
-  if (!canSwap || !feedSectionRef.value)
-    return
-
-  // flush 'sync': решение принимается по разметке ДО подмены, то есть по
-  // положению серверной ленты, которую человек и видит.
-  const { top, bottom } = feedSectionRef.value.getBoundingClientRect()
-  const onScreen = bottom > 0 && top < window.innerHeight
-  isFeedSwapAllowed.value = window.scrollY === 0 || !onScreen
-}, { flush: 'sync' })
-
-const showRecommendedFeed = computed(
-  () => showRecommendedCarousel.value && isFeedSwapAllowed.value,
-)
-
-/** Серверная лента новинок. Уступает место персональным рекомендациям. */
-const showGuestFeedCarousel = computed(
-  () => !showRecommendedFeed.value && guestFeedProducts.value.length > 0,
-)
-
-/** Есть ли вообще что показывать в главной ленте. */
-const hasMainCarousel = computed(
-  () =>
-    showWishlistCarousel.value
-    || showRecommendedFeed.value
-    || showGuestFeedCarousel.value,
-)
 
 // --- Быстрые чипы: статические ссылки + корневые категории из menuTree ---
 const chipItems = computed(() => {
@@ -390,71 +278,11 @@ const chipItems = computed(() => {
   ]
 })
 
-/*
- * --- Progressive Loading ---
- *
- * Убран целиком.
- *
- * Было два флага-таймера. `shouldRenderSecondaryBlocks` (по
- * requestIdleCallback) ушёл вместе с переездом «Популярных категорий» и
- * «Популярных брендов» в SSR. Теперь уходит и `shouldRenderLowerBlocks` —
- * `setTimeout(…, 1000)`, за которым стояли «Акции и бонусы» и главная лента.
- *
- * Это был таймер, а не состояние загрузки, и держал он не только отрисовку:
- * DealOfTheDayCard, PromoBenefitTiles и LoyaltyBanner грузят данные из
- * onMounted, то есть их запросы не могли уйти раньше, чем через секунду после
- * гидрации. Замер прода 24 августа (390px, CPU ×4, Slow 4G): вторая волна
- * запросов уходила на 5618–5768 мс, ровно на секунду позже первой.
- *
- * Высоту ленты по-прежнему держит скелетон ниже — он снимается по факту
- * монтирования карусели, а не по таймеру.
- */
-
-/**
- * Скелетон главной ленты. Снимается ровно в двух случаях:
- *  • карусель смонтировалась — место занято настоящей разметкой;
- *  • данные догрузились и показывать нечего — тогда блока и не должно быть.
- * Во всех остальных состояниях он держит высоту, чтобы не двигать соседей.
- *
- * Третьим условием тут был `!shouldRenderLowerBlocks` — «первую секунду
- * показывать скелетон всегда». Флаг убран, а с ним и это условие: оно ничего
- * не добавляло к двум случаям выше, только удлиняло путь до контента.
- */
-const showMainCarouselSkeleton = computed(
-  () =>
-    !showGuestFeedCarousel.value
-    && !isMainCarouselMounted.value
-    && (isLoadingMainBlock.value || hasMainCarousel.value),
-)
-
-// --- «Перейти к покупкам» → скролл к ленте товаров ---
-const shopSectionRef = ref<HTMLElement | null>(null)
-function scrollToShop() {
-  const el = shopSectionRef.value
-  if (!el)
-    return
-  const top = el.getBoundingClientRect().top + window.scrollY - 80
-  window.scrollTo({ top, behavior: 'smooth' })
-}
-
 // ==========================================================================
 // SEO — сохранено без изменений при редизайне
 // ==========================================================================
 const siteUrl = 'https://uhti.kz'
 const siteName = 'Ухтышка'
-/** Основной номер для ссылки `tel:` — в SHOP.phone он с дефисами, для разметки. */
-const SHOP_TEL = `tel:${SHOP.phone.replace(/-/g, '')}`
-
-/** Разделы в тексте главной — ссылками, см. шаблон. */
-const HOME_TEXT_LINKS = [
-  { name: 'Конструкторы LEGO', to: '/brand/lego' },
-  { name: 'Радиоуправляемые машинки', to: '/catalog/boys/mashinki/radioupravlyaemye-mashinki' },
-  { name: 'Конструкторы для детей', to: '/catalog/constructors-root' },
-  { name: 'Развивающие игрушки', to: '/catalog/kiddy/razvivayushchie-igrushki' },
-  { name: 'Куклы', to: '/catalog/girls/kukly' },
-  { name: 'Настольные игры', to: '/catalog/games/nastolnye-igry' },
-  ...GIFT_LINKS.map(gift => ({ name: gift.name, to: gift.path })),
-]
 /*
  * В заголовке НАМЕРЕННО оба написания названия.
  *
@@ -684,449 +512,179 @@ useIndexableRobotsRule({ index: true, follow: true })
       </p>
     </div>
 
-    <!-- ============ HERO (full-bleed) ============ -->
-    <HomeHero
-      :posters="banners.homepage_hero"
-      :slides="slides || []"
-      :is-loading="isLoadingSlides"
-      :error="slidesError"
-    />
+    <HomeHero :posters="banners.homepage_hero" :slides="slides" :is-loading="isLoadingSlides" />
 
-    <!-- Мобильная распорка под фиксированным героем -->
-    <div class="home-hero-spacer" />
+    <!-- Слайдов нет, а шапка до гидрации прозрачная: полоса под ней — того же
+         цвета и высоты, что станет сама шапка -->
+    <div v-if="!hasHero && !hasMounted" class="home-bar" aria-hidden="true" />
 
-    <!-- ============ БЕЛЫЙ ЛИСТ КОНТЕНТА ============ -->
-    <div class="home-content">
-      <!-- Десктопная «таблетка» перехода к покупкам -->
-      <div class="hidden lg:block home-shop-tab-wrap">
-        <button type="button" class="home-shop-tab" @click="scrollToShop">
-          Перейти к покупкам
-          <Icon name="lucide:chevron-down" class="size-4" />
-        </button>
-      </div>
-
-      <!-- Мобильная липкая строка поиска -->
+    <!-- Белый лист: снизу наезжает на слайд -->
+    <div class="home-content" :class="{ 'home-content--flat': !hasHero }">
       <div class="lg:hidden">
         <HomeStickySearchRow />
       </div>
 
-      <!-- Статус активного заказа.
-           active-order-slot держит высоту прошлой карточки (переменную ставит
-           инлайн-скрипт в useHead выше), чтобы блок не вырастал из нуля после
-           гидрации. -->
-      <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'xs' })]">
-        <div class="active-order-slot">
-          <ClientOnly>
-            <div v-if="isLoggedIn">
-              <div
-                v-if="isAdmin"
-                class="p-4 bg-blue-50 border border-blue-200 rounded-md"
-              >
-                <NuxtLink
-                  to="/admin"
-                  class="font-semibold text-primary hover:underline"
-                >
+      <div class="home-stack" :class="alwaysContainedClass">
+        <div class="home-top">
+          <!-- Полоска активного заказа. Слот держит её прошлую высоту, чтобы
+               страница не прыгала после гидрации. -->
+          <div class="active-order-slot">
+            <ClientOnly>
+              <template v-if="isLoggedIn">
+                <NuxtLink v-if="isAdmin" to="/admin" class="home-admin">
                   Перейти в панель администратора
                 </NuxtLink>
-              </div>
-              <HomeActiveOrderStatus v-else />
-            </div>
-            <template #fallback>
-              <div class="h-0" />
-            </template>
-          </ClientOnly>
-        </div>
-      </div>
-
-      <!-- Быстрые чипы -->
-      <section ref="shopSectionRef" :class="alwaysContainedClass" class="pt-2 pb-1 scroll-mt-20">
-        <div class="rail-bleed">
-          <HomeCategoryChips :items="chipItems" />
-        </div>
-      </section>
-
-      <!-- Подобрали для вас.
-           Карусели сами задают себе ширину (заголовок — контейнер 'always',
-           лента — контейнер 'desktop' + отступ внутри ленты), поэтому внешнего
-           контейнера здесь быть НЕ должно: он давал двойной padding.
-           ProductCarouselSectionSkeleton повторяет их отступы 1-в-1. -->
-      <!-- Серверная лента новинок. Вне ClientOnly: она есть в разметке сразу,
-           без ожидания гидрации и запроса. Уступает место персональным
-           рекомендациям, когда те приезжают (только после монтирования). -->
-      <div ref="feedSectionRef">
-        <HomeProductsCarousel
-          v-if="showGuestFeedCarousel"
-          :products="guestFeedProducts"
-          :is-loading="false"
-          title="Подобрали для вас"
-          see-all-link="/catalog/all?sort_by=newest"
-        />
-
-        <ClientOnly>
-          <!-- Скелетон снимается не по таймеру, а по факту монтирования карусели.
-             Когда-то его убирал флаг `shouldRenderLowerBlocks` (уже удалён)
-             — а это был setTimeout на 1000 мс, не состояние загрузки. Компоненты ниже ленивые, и в момент
-             снятия скелетона их чанк ещё грузился: блок схлопывался и через
-             ~800 мс разворачивался обратно. Замер на превью (390px, Slow 4G,
-             CPU ×4) показывал ровно это: заголовок «Популярные категории»
-             уезжал с y=1213 на 707 и возвращался на 1225. Два сдвига по ~0.12
-             и составляли почти весь CLS главной — 0.244 при пороге 0.1. -->
-          <ProductCarouselSectionSkeleton v-if="showMainCarouselSkeleton" />
-
-          <template v-if="!isLoadingMainBlock">
-            <LazyProductsCarousel
-              v-if="showRecommendedFeed"
-              :is-loading="isFetchingRecommendations"
-              :products="recommendedProducts"
-              title="Подобрали для вас"
-              see-all-link="/podbor"
-              @vue:mounted="onMainCarouselMounted"
-            />
-          </template>
-          <template #fallback>
-            <!-- Скелетон нужен только если серверной ленты нет: иначе он встанет
-                 прямо под ней вторым блоком. -->
-            <ProductCarouselSectionSkeleton v-if="!showGuestFeedCarousel" />
-          </template>
-        </ClientOnly>
-      </div>
-
-      <!-- Баннеры разделов: включаются в админке, «Баннеры». Нет ни одного — нет
-           и отступа. -->
-      <div v-if="banners.homepage_sections.length" :class="alwaysContainedClass">
-        <HomePromoRow :cards="banners.homepage_sections" label="Разделы магазина" />
-      </div>
-
-      <!-- Популярные категории.
-           Без гейта: данные (menuTree) уже приезжают в SSR-payload, а выбор
-           раскладки переехал с useIsMobile на медиазапрос — рисовать можно
-           прямо на сервере. LQIP-подложки плиток по-прежнему догружаются
-           на клиенте, они необязательные. -->
-      <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'xs' })]">
-        <HomePopularCategories />
-      </div>
-
-      <!-- Скидки — мозаика (DiscountMosaic.dc.html; место — как в Homepage.dc.html,
-           между категориями и брендами). Обёртку и отступы задаёт сама секция:
-           на телефоне карточка во всю ширину экрана, без контейнера. Данные
-           берутся на сервере. -->
-      <HomeDiscountMosaic />
-
-      <!-- Популярные бренды: данные берутся на сервере, гейт не нужен -->
-      <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'xs' })]">
-        <HomeBrandsRail />
-      </div>
-
-      <!-- Баннеры брендов -->
-      <div v-if="banners.homepage_brands.length" :class="alwaysContainedClass">
-        <HomePromoRow :cards="banners.homepage_brands" label="Бренды" />
-      </div>
-
-      <!-- Акции и бонусы -->
-      <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'md' })]">
-        <div class="flex items-baseline justify-between gap-3 mb-5">
-          <h2 class="m-0 font-bold tracking-tight text-[clamp(22px,3vw,32px)]">
-            Акции и бонусы
-          </h2>
-          <span class="hidden sm:inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-            <Icon name="lucide:sparkles" class="size-4 text-[color:var(--color-orange-600)]" />
-            Выгода каждый день
-          </span>
-        </div>
-        <!-- Баннер лояльности — единственное персональное в блоке (кнопка входа и
-             число бонусов), поэтому он остаётся клиентским. Слот держит его высоту
-             по подсказке прошлого визита: у гостя баннер 644px, у залогиненного 586
-             (на 390px кнопки у гостя переносятся на вторую строку), так что одной
-             цифрой это не зашить — только замером.
-
-             Раньше здесь на весь блок стоял `Skeleton h-64`, то есть 256px там, где
-             содержимое занимает 922. Блок рос с 373 до 1039, а затем до 1285px и
-             двигал вниз всё, что ниже, — включая «Ваше избранное» и «Хиты продаж».
-             Замер на стенде 390px / Slow 4G / CPU ×4. -->
-        <div class="loyalty-slot mb-4">
-          <div ref="loyaltyEl">
-            <ClientOnly>
-              <HomeLoyaltyBanner />
+                <HomeActiveOrderStatus v-else />
+              </template>
             </ClientOnly>
           </div>
+          <HomeCategoryChips :items="chipItems" />
         </div>
 
-        <!-- Карточка дня и плитки: данные публичные, персонального в них нет —
-             рисуются на сервере и в разметке есть сразу. -->
-        <div class="home-promo-grid">
-          <HomeDealOfTheDayCard />
-          <HomePromoBenefitTiles />
-        </div>
-      </div>
-
-      <!-- Ваше избранное.
-           Место выбрано владельцем: секция стоит перед «Хитами продаж». Заодно
-           это лучшее место и по механике — секция целиком клиентская и приезжает
-           поздно (на стенде около 9-й секунды), а её точка вставки лежит глубоко
-           за первым экраном. Пока подсказки о высоте нет (самый первый визит),
-           сдвиг происходит там, где его никто не видит. Когда секция стояла над
-           лентой, он приходился ровно на нижнюю кромку экрана и стоил 0.041 CLS.
-
-           Слот свой: он есть в SSR-разметке всегда и держит высоту по подсказке
-           прошлого визита (переменную ставит инлайн-скрипт в useHead), иначе при
-           скролле секция выталкивала бы вниз всё, что под ней, на 518px. -->
-      <div class="wishlist-slot">
-        <div ref="wishlistEl">
-          <ClientOnly>
-            <LazyProductsCarousel
-              v-if="showWishlistCarousel"
-              :is-loading="isFetchingRecommendations"
-              :products="wishlistProducts"
-              title="Ваше избранное"
-              see-all-link="/profile/wishlist"
-              @vue:mounted="onMainCarouselMounted"
-            />
-            <ProductCarouselSectionSkeleton
-              v-else-if="showWishlistSkeleton"
-              title="Ваше избранное"
-            />
-          </ClientOnly>
-        </div>
-      </div>
-
-      <!-- Хиты продаж.
-           Ни ClientOnly, ни таймера: первая страница товаров приезжает из SSR
-           (почему — в комментарии внутри BestsellersGrid.vue). Прятать нечего,
-           а скелетон здесь только удлинял путь до контента. -->
-      <div :class="[alwaysContainedClass, sectionSpacingVariants({ size: 'xs' })]">
-        <HomeBestsellersGrid />
-      </div>
-
-      <!-- SEO-блок (сохранён).
-           Нижнего отступа здесь быть НЕ должно: блок последний в `.home-content`,
-           и его padding-bottom давал белую полосу между листом и футером.
-           Поэтому вместо sectionSpacingVariants({ size: 'lg' }) — только верхний
-           отступ, теми же значениями (py-12 md:py-16 → pt-12 md:pt-16). -->
-      <div :class="alwaysContainedClass" class="border-t pt-12 md:pt-16">
-        <div class="prose prose-lg max-w-none">
-          <h2 class="text-2xl md:text-3xl font-bold mb-6">
-            Интернет-магазин детских игрушек {{ siteName }} в Алматы
-          </h2>
-          <div class="grid md:grid-cols-2 gap-8 text-muted-foreground">
-            <div>
-              <h3 class="text-xl font-semibold text-foreground mb-3">
-                Игрушки для детей всех возрастов
-              </h3>
-              <p class="mb-4">
-                В нашем интернет-магазине в Алматы — игрушки для детей с шести
-                месяцев: от развивающих игрушек для малышей до конструкторов и
-                настольных игр для школьников.
-              </p>
-              <!--
-                Пункты — ссылками (23 сентября 2026). Список был простым
-                текстом, и с главной на радиоуправляемые машинки не вело ни
-                одной ссылки, на LEGO — одна. «Огромный выбор» убран: в
-                магазине 178 товаров, и обещание не про него.
-              -->
-              <ul class="space-y-2 list-disc list-inside">
-                <li v-for="link in HOME_TEXT_LINKS" :key="link.to">
-                  <NuxtLink :to="link.to" class="text-primary underline-offset-2 hover:underline">
-                    {{ link.name }}
-                  </NuxtLink>
-                </li>
-              </ul>
-            </div>
-            <div>
-              <h3 class="text-xl font-semibold text-foreground mb-3">
-                Официальные бренды
-              </h3>
-              <p class="mb-4">
-                Мы работаем с ведущими производителями детских игрушек. В нашем
-                каталоге представлены только оригинальные товары от проверенных
-                брендов с гарантией качества.
-              </p>
-            </div>
+        <!-- Гость — вопрос о возрасте, он приходит с сервера. Вошедший — его
+             подборка; если он уже заходил, вопрос не мелькает: класс home-buyer
+             ставит скрипт в <head>, стили ниже. -->
+        <div class="picked-slot">
+          <div v-if="showPicked" ref="pickedEl" class="picked-slot__own">
+            <HomeSection title="Подобрали для вас" to="/podbor" link="Смотреть все">
+              <HomeProductRow :products="recommendedProducts" :placeholders="6" />
+            </HomeSection>
           </div>
-          <div class="mt-8 pt-8 border-t">
-            <h3 class="text-xl font-semibold text-foreground mb-3">
-              Преимущества покупки в {{ siteName }}
-            </h3>
-            <ul class="grid md:grid-cols-2 gap-3">
-              <li class="flex items-start gap-2">
-                <Icon
-                  name="lucide:map-pin"
-                  class="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5"
-                />
-                <!-- Было «Доставка по Алматы — быстрая и удобная»: про другие
-                     города ни слова, а больше половины визитов из ChatGPT —
-                     не из Алматы (19 октября 2026). Сроки — те же, что в
-                     описании и превью ссылок. -->
-                <span><strong>Доставка</strong> {{ DELIVERY_TERMS }}</span>
-              </li>
-              <li class="flex items-start gap-2">
-                <Icon
-                  name="lucide:gift"
-                  class="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5"
-                />
-                <span><strong>Бонусная программа</strong> - накапливайте баллы за покупки</span>
-              </li>
-              <li class="flex items-start gap-2">
-                <Icon
-                  name="lucide:shield-check"
-                  class="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5"
-                />
-                <span><strong>Гарантия качества</strong> - только сертифицированные товары</span>
-              </li>
-              <li class="flex items-start gap-2">
-                <Icon
-                  name="lucide:headphones"
-                  class="w-5 h-5 text-purple-600 flex-shrink-0 mt-0.5"
-                />
-                <!-- Было «Поддержка 24/7» при часах 9:00–22:00 в подвале той же
-                     страницы — нашёл аудит 24 сентября 2026. -->
-                <span><strong>Отвечаем {{ SHOP.openingHoursHuman }}</strong> — по телефону и в WhatsApp</span>
-              </li>
-            </ul>
-            <div class="mt-6 pt-6 border-t">
-              <div class="flex items-center gap-3">
-                <Icon
-                  name="lucide:phone"
-                  class="w-6 h-6 text-primary flex-shrink-0"
-                />
-                <div>
-                  <p class="text-sm text-muted-foreground">
-                    Свяжитесь с нами:
-                  </p>
-                  <!-- Основной — как в подвале и разметке; второй — подписан
-                       дополнительным (см. SHOP_EXTRA_PHONE). -->
-                  <a
-                    :href="SHOP_TEL"
-                    class="text-lg font-semibold text-foreground hover:text-primary transition-colors"
-                  >
-                    {{ SHOP.phoneHuman }}
-                  </a>
-                  <p class="text-sm text-muted-foreground">
-                    Дополнительный:
-                    <a :href="SHOP_EXTRA_PHONE.href" class="hover:text-primary transition-colors">{{ SHOP_EXTRA_PHONE.human }}</a>
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          <HomeAgeQuestion v-else class="picked-slot__guest" />
         </div>
+
+        <HomePopularCategories :banners="banners.homepage_sections" />
+
+        <HomeDiscountMosaic v-if="discounts" :mosaic="discounts" />
+
+        <HomeHitsAndNew :newest="guestFeedProducts" :with-deal="!discounts" />
+
+        <HomeBrandsRail :banners="banners.homepage_brands" />
+
+        <HomeBonusStrip />
+
+        <div v-if="showWishlist" ref="wishlistEl">
+          <HomeSection title="Ваше избранное" to="/profile/wishlist" link="Смотреть все">
+            <HomeProductRow :products="wishlistProducts" :placeholders="6" />
+          </HomeSection>
+        </div>
+        <div v-else class="wishlist-slot" aria-hidden="true" />
+
+        <HomeAboutShop />
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* Стили лежат в @layer components — почему, см. docs/SCOPED_STYLES_TAILWIND_LAYERS.md */
 @layer components {
-  /* Резерв места под карточку активного заказа. Значение ставит инлайн-скрипт
-     из useHead по подсказке прошлого визита; по умолчанию 0 — у гостя и у того,
-     у кого активного заказа нет, никакой полосы не появляется. */
-  .active-order-slot {
-    min-height: var(--active-order-reserve, 0px);
-  }
-
-  /* То же самое для секции «Ваше избранное». */
-  .wishlist-slot {
-    min-height: var(--wishlist-reserve, 0px);
-  }
-
-  /* И для баннера лояльности внутри «Акций и бонусов». */
-  .loyalty-slot {
-    min-height: var(--loyalty-reserve, 0px);
-  }
-}
-
-/* Стили ниже намеренно лежат в @layer components.
-
-   Scoped-стиль в SFC по умолчанию компилируется ВНЕ слоёв, а утилиты
-   Tailwind живут в @layer utilities. Беслойное правило бьёт слой независимо
-   от специфичности, поэтому свой класс молча отменял бы утилиту на том же
-   элементе (так на проекте умирали `hidden`, `lg:flex` и `gap-[...]`).
-
-   Внутри слоя порядок нормальный: components объявлен раньше utilities, и
-   утилита всегда перебивает класс. Значит раскладку можно править классом
-   в разметке, не трогая этот блок.
-
-   Подробности и порядок слоёв: docs/SCOPED_STYLES_TAILWIND_LAYERS.md */
-
-@layer components {
-  /* Мобильная распорка = высота фиксированного героя; на десктопе героя нет
-     поверх, лист наезжает отрицательным margin'ом (см. .home-content). */
-  .home-hero-spacer {
-    height: min(62vh, 540px);
-    background: #dfe7ee;
-  }
-
   .home-content {
     position: relative;
     z-index: 6;
     margin-top: -18px;
     background: #fff;
     border-radius: 22px 22px 0 0;
-    box-shadow: 0 -12px 28px rgb(15 23 42 / 0.18);
-    min-height: 70vh;
+    /* Тень только сверху: снизу у листа её видеть не должно, там подвал */
+    box-shadow: 0 -28px 28px -16px rgb(15 23 42 / 0.18);
   }
 
-  .home-shop-tab-wrap {
-    position: relative;
-    height: 0;
+  /* Слайдера нет — и листу не на что наезжать */
+  .home-content--flat {
+    margin-top: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 
-  .home-shop-tab {
-    position: absolute;
-    top: -19px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 7;
-    height: 38px;
-    padding: 0 22px;
-    border-radius: 999px;
-    background: #fff;
+  /* Отступы между блоками — только здесь: у самих блоков внешних отступов нет */
+  .home-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+
+  .home-top {
+    padding-top: 8px;
+  }
+
+  /* Место под то, что приезжает после гидрации. Переменные ставит скрипт из
+     useHead по прошлому визиту; у гостя их нет — нет и пустых полос. */
+  .active-order-slot {
+    min-height: var(--active-order-reserve, 0px);
+  }
+
+  .picked-slot {
+    min-height: var(--picked-reserve, 0px);
+  }
+
+  /* Поля ряда товаров не должны вылезать наружу: иначе высота, которую мы
+     запоминаем, на 8px больше настоящей */
+  .picked-slot__own {
+    display: flow-root;
+  }
+
+  /* Заходил вошедшим: до его подборки на месте вопроса — серая заготовка той же
+     высоты. Без :global(…): компилятор оставил бы от правила один .home-buyer,
+     то есть спрятал бы страницу целиком. */
+  .home-buyer .picked-slot__guest {
+    height: var(--picked-reserve);
+    background: var(--muted);
+  }
+
+  .home-buyer .picked-slot__guest :deep(*) {
+    visibility: hidden;
+  }
+
+  /* Без резерва слот убирает за собой и промежуток, с резервом — оставляет */
+  .wishlist-slot {
+    height: var(--wishlist-reserve, 0px);
+    margin-top: min(0px, calc(var(--wishlist-reserve, 0px) - 32px));
+  }
+
+  .home-bar {
+    display: none;
+  }
+
+  .home-admin {
+    display: block;
+    margin-bottom: 12px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--brand-surface);
     color: var(--primary);
     font-weight: 700;
-    font-size: 14px;
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-md);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .home-promo-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-
-  /* Edge-bleed рельсов на мобильном (как .rail-bleed в прототипе).
-     Отступ обязан браться из --page-gutter — иначе рельс вылезает за контейнер
-     и даёт горизонтальный скролл всей страницы. */
-  .rail-bleed {
-    margin-inline: 0;
-  }
-
-  @media (max-width: 767px) {
-    .rail-bleed {
-      margin-inline: calc(-1 * var(--page-gutter));
-      padding-inline: var(--page-gutter);
-    }
+    text-decoration: none;
   }
 
   @media (min-width: 1024px) {
-    .home-hero-spacer {
-      display: none;
-    }
-
     .home-content {
       margin-top: clamp(-60px, -4vw, -36px);
       border-radius: 28px 28px 0 0;
-      box-shadow: 0 -10px 30px rgb(0 0 0 / 0.07);
-      min-height: 0;
+      box-shadow: 0 -30px 30px -20px rgb(0 0 0 / 0.07);
     }
 
-    .home-promo-grid {
-      grid-template-columns: 1.5fr 1fr;
-      gap: 20px;
-      align-items: stretch;
+    .home-content--flat {
+      margin-top: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    .home-bar {
+      display: block;
+      height: 74px;
+      background: var(--header-bg);
+    }
+
+    .home-stack {
+      gap: 56px;
+    }
+
+    .home-top {
+      padding-top: 28px;
+    }
+
+    .wishlist-slot {
+      margin-top: min(0px, calc(var(--wishlist-reserve, 0px) - 56px));
     }
   }
 }
