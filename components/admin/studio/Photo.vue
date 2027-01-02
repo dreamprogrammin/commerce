@@ -6,12 +6,12 @@ import { BUCKET_NAME_PRODUCT } from '@/constants'
 import { trimCanvas } from '@/utils/studio/hero'
 
 /** Настройки «Игрушка»: какая, с какого фото и как вырезана. */
-const { subject, toy, photo, cuts, kind, even, hero, cutting, step, loaded, composed, pickToy, pickPhoto, cut, chooseCut, setHero } = useStudio()
+const { subject, toy, photo, cuts, kind, even, hero, cutting, step, loaded, composed, pickToy, pickPhoto, cut, chooseCut, setOwn } = useStudio()
 const { getVariantUrl } = useSupabaseStorage()
 
 const thumb = (path: string) => path.startsWith('blob:') ? path : getVariantUrl(BUCKET_NAME_PRODUCT, path, 'sm') ?? undefined
 
-const CUT_NAMES: Record<CutKind, string> = { plain: 'Быстрая', bold: 'С тенью', smart: 'Умная', both: 'Обе вместе' }
+const CUT_NAMES: Record<CutKind, string> = { plain: 'Быстрая', bold: 'С тенью', smart: 'Умная', both: 'Обе вместе', solo: 'Без лишнего' }
 const isSmart = computed(() => cuts.value.some(c => c.kind === 'smart'))
 const status = computed(() => step.value === 'model'
   ? `Качаем нейросеть: ${Math.round(loaded.value * 100)}%. Это один раз, дальше она лежит в браузере`
@@ -36,7 +36,7 @@ function onErased(canvas: HTMLCanvasElement) {
   erasing.value = false
   const clean = trimCanvas(canvas)
   if (clean)
-    void setHero(clean)
+    void setOwn(clean)
 }
 </script>
 

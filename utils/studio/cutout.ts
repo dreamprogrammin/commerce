@@ -27,6 +27,11 @@ export interface SmartCut extends Cut { seen: Float32Array }
 
 const px = (data: Uint8ClampedArray, i: number) => data[i]!
 
+/** На столько ровный фон отличается сам от себя. */
+const EVEN = 12
+/** На такой доле игрушки тень тает у обрезанных краёв. */
+const MELT = 0.08
+
 /** Соседи точки: слева, справа, сверху, снизу. −1 — соседа нет. */
 function around(i: number, w: number, n: number): [number, number, number, number] {
   const x = i % w
@@ -81,7 +86,7 @@ export function cutByGround(src: Pixels, { shadows = true } = {}): Cut {
   const mark = new Uint8Array(n)
   const stack = new Int32Array(n * 2)
   let top = 0
-  const isGround = (i: number) => far[i]! <= 12 || px(d, i * 4 + 3) < 200
+  const isGround = (i: number) => far[i]! <= EVEN || px(d, i * 4 + 3) < 200
   const seed = (i: number) => {
     if (!mark[i] && isGround(i)) {
       mark[i] = 1
@@ -167,7 +172,8 @@ export function cutByGround(src: Pixels, { shadows = true } = {}): Cut {
     }
     if (mark[i] === 2) {
       out[o] = out[o + 1] = out[o + 2] = 0
-      out[o + 3] = Math.round(255 * (1 - lum[i]! / light))
+      // Самая бледная тень уже сочтена фоном: остальную начинаем с нуля, иначе у неё виден край
+      out[o + 3] = Math.max(0, Math.round(255 * (1 - lum[i]! / light)) - EVEN)
       removed++
       continue
     }
@@ -422,37 +428,143 @@ function isRubbish({ size, x, y, far, light, seen, edge, near }: Piece): boolean
   return y > 0.6 && size < 0.25 && (seen < 0.03 || (light > 215 && seen < 0.13))
 }
 
-/** Крошки вокруг игрушки: остаются куски не мельче `part` самого большого. */
-export function dropCrumbs({ data: d, width, height }: Pixels, part = 0.004): Pixels {
-  const n = width * height
+/** Отдельный кусок вырезки: номер, сколько в нём точек, середина и рамка. */
+interface Bit { no: number, size: number, x: number, y: number, x0: number, y0: number, x1: number, y1: number }
+
+/** Разобрать вырезку на куски. `id` — номер куска у каждой точки, ноль — пусто. */
+function bitsOf({ data, width: w, height: h }: Pixels, solid: (o: number) => boolean): { id: Int32Array, bits: Bit[] } {
+  const n = w * h
   const id = new Int32Array(n)
-  const size = [0]
+  const bits: Bit[] = []
   const queue = new Int32Array(n)
+  const free = (i: number) => !id[i] && px(data, i * 4 + 3) >= 24 && solid(i * 4)
   for (let s = 0; s < n; s++) {
-    if (id[s] || px(d, s * 4 + 3) < 24)
+    if (!free(s))
       continue
-    const k = size.length
-    let head = 0
+    const bit: Bit = { no: bits.length + 1, size: 0, x: 0, y: 0, x0: w, y0: h, x1: 0, y1: 0 }
     let tail = 0
     queue[tail++] = s
-    id[s] = k
-    while (head < tail) {
-      for (const j of around(queue[head++]!, width, n)) {
-        if (j >= 0 && !id[j] && px(d, j * 4 + 3) >= 24) {
-          id[j] = k
+    id[s] = bit.no
+    while (bit.size < tail) {
+      const i = queue[bit.size++]!
+      const x = i % w
+      const y = (i - x) / w
+      bit.x += x
+      bit.y += y
+      bit.x0 = Math.min(bit.x0, x)
+      bit.x1 = Math.max(bit.x1, x)
+      bit.y0 = Math.min(bit.y0, y)
+      bit.y1 = Math.max(bit.y1, y)
+      for (const j of around(i, w, n)) {
+        if (j >= 0 && free(j)) {
+          id[j] = bit.no
           queue[tail++] = j
         }
       }
     }
-    size.push(tail)
+    bit.x = Math.round(bit.x / tail)
+    bit.y = Math.round(bit.y / tail)
+    bits.push(bit)
   }
-  const least = size.reduce((a, b) => Math.max(a, b), 0) * part
-  const data = new Uint8ClampedArray(d)
-  for (let i = 0; i < n; i++) {
-    if (size[id[i]!]! < least)
+  return { id, bits }
+}
+
+/** Крошки вокруг игрушки: остаются куски не мельче `part` самого большого. */
+export function dropCrumbs(pixels: Pixels, part = 0.004): Pixels {
+  const { id, bits } = bitsOf(pixels, () => true)
+  const least = bits.reduce((a, b) => Math.max(a, b.size), 0) * part
+  const data = new Uint8ClampedArray(pixels.data)
+  for (let i = 0; i < id.length; i++) {
+    if (!id[i] || bits[id[i]! - 1]!.size < least)
       data[i * 4 + 3] = 0
   }
-  return { data, width, height }
+  return { ...pixels, data }
+}
+
+/** Ближе этой доли игрушки кусок — её часть: тонкая балка пропала, и хвост вертолёта остался сам по себе. */
+const CLOSE = 0.015
+/** Столько точек вокруг игрушки — её мягкая кромка. */
+const SOFT = 3
+
+/**
+ * Самый крупный кусок. Но коробка — не игрушка: стоит рядом с ней что-то хотя бы
+ * вполовину её и не такое ровное, главное — оно.
+ */
+function mainOf(bits: readonly Bit[]): Bit {
+  const [most, ...rest] = [...bits].sort((a, b) => b.size - a.size)
+  const full = ({ size, x0, y0, x1, y1 }: Bit) => size / ((x1 - x0 + 1) * (y1 - y0 + 1))
+  return (full(most!) > 0.8 && rest.find(b => b.size > most!.size * 0.5 && full(b) < 0.72)) || most!
+}
+
+/**
+ * Одна игрушка — для сцены. Рядом с ней часто сняты пульт, шнур и коробка (у 77
+ * главных фото из 188, 2.01.2027), а на торте или в небе это мусор. Её части —
+ * всё вплотную к ней и то, что она обступила с трёх сторон: кнопка, машинка в
+ * петле трека. Тень со снимка тоже уходит: на сцене тени свои.
+ * `null` — лишнего и не было.
+ */
+export function onlyToy(pixels: Pixels): Pixels | null {
+  const { data: d, width: w, height: h } = pixels
+  const n = w * h
+  const { id, bits } = bitsOf(pixels, o => !isShade(d, o))
+  if (!bits.length)
+    return null
+  const main = mainOf(bits)
+
+  // Где игрушка начинается и кончается в каждом ряду и столбце
+  const [left, right] = [new Int32Array(h).fill(w), new Int32Array(h).fill(-1)]
+  const [top, bottom] = [new Int32Array(w).fill(h), new Int32Array(w).fill(-1)]
+  const stay = new Uint8Array(n)
+  let ring: number[] = []
+  const grow = (met: (i: number) => void) => {
+    const next: number[] = []
+    for (const i of ring) {
+      for (const j of around(i, w, n)) {
+        if (j >= 0 && !stay[j]) {
+          stay[j] = 1
+          met(j)
+          next.push(j)
+        }
+      }
+    }
+    ring = next
+  }
+  const start = (own: ReadonlySet<number>) => {
+    ring = []
+    for (let i = 0; i < n; i++) {
+      stay[i] = own.has(id[i]!) ? 1 : 0
+      if (stay[i])
+        ring.push(i)
+    }
+  }
+
+  start(new Set([main.no]))
+  for (const i of ring) {
+    const x = i % w
+    const y = (i - x) / w
+    left[y] = Math.min(left[y]!, x)
+    right[y] = Math.max(right[y]!, x)
+    top[x] = Math.min(top[x]!, y)
+    bottom[x] = Math.max(bottom[x]!, y)
+  }
+  const sides = ({ x, y }: Bit) => [left[y]! < x, right[y]! > x, top[x]! < y, bottom[x]! > y].filter(Boolean).length
+  const own = new Set(bits.filter(bit => bit === main || sides(bit) > 2).map(bit => bit.no))
+  const reach = Math.max(main.x1 - main.x0, main.y1 - main.y0) * CLOSE
+  for (let step = 0; step < reach; step++)
+    grow(i => id[i] && own.add(id[i]!))
+
+  start(own)
+  for (let step = 0; step < SOFT; step++)
+    grow(() => {})
+  const data = new Uint8ClampedArray(d)
+  let gone = 0
+  for (let i = 0; i < n; i++) {
+    if (!stay[i] && px(d, i * 4 + 3)) {
+      data[i * 4 + 3] = 0
+      gone++
+    }
+  }
+  return gone > main.size * 0.004 ? { ...pixels, data } : null
 }
 
 /** Рамка самой игрушки: x, y, ширина, высота. `null` — на холсте пусто. */
@@ -472,6 +584,29 @@ export function solidBox({ data, width: w, height: h }: Pixels, least = 40): [nu
     }
   }
   return x1 < 0 ? null : [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
+}
+
+/** Без пустых полей. Тень со снимка у новых краёв тает, иначе она лежит на баннере прямоугольником. `null` — на холсте пусто. */
+export function trim(pixels: Pixels): Pixels | null {
+  const box = solidBox(pixels)
+  if (!box)
+    return null
+  const [x0, y0, width, height] = box
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let row = 0; row < height; row++) {
+    const from = ((y0 + row) * pixels.width + x0) * 4
+    data.set(pixels.data.subarray(from, from + width * 4), row * width * 4)
+  }
+  const melt = Math.max(width, height) * MELT
+  for (let i = 0; i < width * height; i++) {
+    const a = px(data, i * 4 + 3)
+    // Темнее тень не бывает: остальное чёрное и прозрачное — кромка чёрной игрушки
+    if (!a || a > 100 || !isShade(data, i * 4))
+      continue
+    const x = i % width
+    data[i * 4 + 3] = a * Math.min(1, x / melt, (width - 1 - x) / melt, (height - 1 - (i - x) / width) / melt)
+  }
+  return { data, width, height }
 }
 
 /** Доля, на которую две вырезки расходятся: 0 — одинаковые, 1 — ничего общего. */

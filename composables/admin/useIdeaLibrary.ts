@@ -28,7 +28,7 @@ const ENOUGH = 3
 const rest = () => new Promise<void>(done => 'requestIdleCallback' in window ? requestIdleCallback(() => done(), { timeout: 700 }) : setTimeout(done, 80))
 
 export function useIdeaLibrary(studio: BannerStudio, room: StudioRoom) {
-  const { subject, toy, photo, hero, crew, look, shelf } = studio
+  const { subject, toy, photo, crew, look, shelf } = studio
 
   // ---------- кто на картинках ----------
 
@@ -66,15 +66,19 @@ export function useIdeaLibrary(studio: BannerStudio, room: StudioRoom) {
   const own = computed(() => isSample(look.phrase) ? '' : look.phrase.trim())
   const calm = refDebounced(computed(() => ({ phrase: own.value, label: look.label, sticker: look.sticker, stickerText: look.stickerText, faces: look.twist.faces })), 400)
 
+  /** Главная игрушка: на сцене — одна, на ровном цвете — как снята. */
+  const alone = computed(() => studio.toyFor(true))
+  const asShot = computed(() => studio.toyFor(false))
+
   /** Баннер на каждую идею; `null` — игрушек не хватает, вместо него образец. */
   const banners = computed(() => {
-    const main = hero.value
     const walls: string[] = []
     return new Map(IDEAS.map((idea): [IdeaId, StudioVariant | null] => {
       const mates = others.value.slice(0, Math.min(idea.toys[1], Math.max(idea.toys[0], ENOUGH)) - 1)
+      const set = idea.id === PLAIN ? null : idea.id
+      const main = set ? alone.value : asShot.value
       if (!main || mates.length + 1 < idea.toys[0])
         return [idea.id, null]
-      const set = idea.id === PLAIN ? null : idea.id
       const all = [main, ...mates.map(c => c.facts)]
       const taken = walls.slice(-APART)
       // Цвет такой, чтобы годился и на слайд: взяли идею — баннер того же цвета
@@ -84,7 +88,7 @@ export function useIdeaLibrary(studio: BannerStudio, room: StudioRoom) {
       return [idea.id, {
         toy: toy.value,
         photo: photo.value!,
-        cuts: [{ kind: 'plain', canvas: main.canvas, thumb: '' }],
+        cuts: [{ kind: 'plain', canvas: main.canvas, thumb: '', best: true }],
         kind: 'plain',
         facts: main,
         crew: mates,

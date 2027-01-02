@@ -2,7 +2,7 @@ import type { InjectionKey } from 'vue'
 import type { Database, Json } from '@/types'
 import type { Composed, Nudges, StageMoves, StudioLook, ToyFacts } from '@/utils/studio/compose'
 import type { CutKind } from '@/utils/studio/cut.worker'
-import type { Hero } from '@/utils/studio/hero'
+import type { CutToy, Hero } from '@/utils/studio/hero'
 import type { SceneArt } from '@/utils/studio/paint'
 import type { PhraseShelf, ShelfMove } from '@/utils/studio/phrases'
 import type { StudioPlace } from '@/utils/studio/places'
@@ -40,8 +40,11 @@ import { noTwist } from '@/utils/studio/tricks/kit'
  * сайт подставляет сам.
  */
 
-/** Одна вырезка на выбор. */
-export interface CutChoice { kind: CutKind, canvas: HTMLCanvasElement, thumb: string }
+/** Одна вырезка на выбор. `best` — та, что вышла чище всех. */
+export interface CutChoice { kind: CutKind, canvas: HTMLCanvasElement, thumb: string, best: boolean }
+
+/** Какую взять: `alone` — игрушка одна, без пульта и коробки, что сняты рядом; иначе всё, как на фото. */
+export const cutFor = (list: readonly CutChoice[], alone: boolean) => (alone && list.find(c => c.kind === 'solo')) || list.find(c => c.best)
 
 /** Игрушка сцены рядом с главной. */
 export interface CrewToy {
@@ -145,9 +148,9 @@ export function useBannerStudio() {
     const cuts = pieces.map(({ kind, pixels }): CutChoice => {
       const canvas = toCanvas(pixels)
       const { width, height } = canvas
-      return { kind, canvas, thumb: copyCanvas(canvas, [0, 0, width, height], 200 / Math.max(width, height)).toDataURL() }
+      return { kind, canvas, thumb: copyCanvas(canvas, [0, 0, width, height], 200 / Math.max(width, height)).toDataURL(), best: kind === best }
     })
-    return { cuts, best, even }
+    return { cuts, even }
   }
 
   // Одно фото просят и страница, и несколько вариантов робота, а вырезать его — десять секунд
@@ -173,7 +176,7 @@ export function useBannerStudio() {
         return false
       cuts.value = result.cuts
       even.value = result.even
-      await chooseCut(result.best)
+      await chooseCut(cutFor(result.cuts, !!look.set)!.kind)
     }
     catch (error) {
       if (mine === cutTurn)
@@ -192,6 +195,24 @@ export function useBannerStudio() {
       return
     kind.value = next
     await setHero(found.canvas)
+  }
+
+  /** Подчищено руками: ни одна из вырезок уже не такая. */
+  async function setOwn(canvas: HTMLCanvasElement) {
+    kind.value = null
+    await setHero(canvas)
+  }
+
+  /** Вырезка для сцены (`alone`) или для ровного цвета. Выбрал владелец свою — её и держим. */
+  function pieceFor(alone: boolean): CutChoice | undefined {
+    const auto = cutFor(cuts.value, !!look.set)
+    return auto?.kind === kind.value ? cutFor(cuts.value, alone) : cuts.value.find(c => c.kind === kind.value)
+  }
+
+  /** Главная игрушка, какой она встанет на сцену (`alone`) или на ровный цвет. */
+  function toyFor(alone: boolean): CutToy | null {
+    const piece = pieceFor(alone)
+    return piece ? readToy(piece.canvas) : hero.value
   }
 
   async function pickPhoto(path: string | null) {
@@ -233,10 +254,10 @@ export function useBannerStudio() {
 
   // ---------- сцена ----------
 
-  /** Вырезать игрушку для сцены: лучшее, что вышло. */
+  /** Вырезать игрушку для сцены: лучшее, что вышло, и без лишнего рядом. */
   async function cutCrew(next: StudioToy | null, path: string, smart = smartWorks.value): Promise<CrewToy> {
-    const { cuts, best } = await cutPhoto(path, smart).catch(() => cutPhoto(path, false))
-    const { canvas } = cuts.find(c => c.kind === best)!
+    const { cuts } = await cutPhoto(path, smart).catch(() => cutPhoto(path, false))
+    const { canvas } = cutFor(cuts, true)!
     return { toy: next, photo: path, canvas, facts: readToy(canvas) }
   }
 
@@ -279,9 +300,13 @@ export function useBannerStudio() {
     const { says } = ideaOf(id)!
     if (!look.phrase.trim() || (isSample(look.phrase) && !says.includes(look.phrase.trim())))
       look.phrase = says[0]
+    const piece = pieceFor(!!id)
     Object.assign(look, { set: id, accent: null, tilt: 0, twist: { ...noTwist(), faces: look.twist.faces } })
     nudges.value = {}
     moves.value = {}
+    // Пульт и коробка рядом с игрушкой хороши на ровном цвете, а на торте — мусор
+    if (piece && piece.kind !== kind.value)
+      void chooseCut(piece.kind)
     const set = id && setOf(id)
     if (!set)
       return
@@ -655,6 +680,8 @@ export function useBannerStudio() {
     cutPhoto,
     cut,
     chooseCut,
+    setOwn,
+    toyFor,
     take,
     cutCrew,
     addToy,
@@ -665,7 +692,6 @@ export function useBannerStudio() {
     artOf,
     sketch,
     paintCard,
-    setHero,
     nudge,
     download,
     toSite,

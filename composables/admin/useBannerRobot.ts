@@ -5,6 +5,7 @@ import type { Scene } from '@/utils/studio/scene'
 import type { SetId } from '@/utils/studio/sets'
 import type { StudioToy } from '@/utils/studio/subject'
 import { FetchError } from 'ofetch'
+import { cutFor } from '@/composables/admin/useBannerStudio'
 import { adminFetch } from '@/utils/adminFetch'
 import { losesToy, pickColor, rankTogether } from '@/utils/studio/colors'
 import { emptyLook, stageColors } from '@/utils/studio/compose'
@@ -97,8 +98,10 @@ export function useBannerRobot(studio: BannerStudio) {
   async function build(idea: BannerIdea, cast: Role[], others: readonly RobotVariant[]): Promise<RobotVariant> {
     const [main, ...rest] = cast
     // Нейросеть не скачалась — баннер с быстрой вырезкой лучше, чем никакого
-    const { cuts, best } = await studio.cutPhoto(main!.photo, true).catch(() => studio.cutPhoto(main!.photo, false))
-    const facts = readToy(cuts.find(c => c.kind === best)!.canvas)
+    const { cuts } = await studio.cutPhoto(main!.photo, true).catch(() => studio.cutPhoto(main!.photo, false))
+    // Пульт и коробка рядом нужны, только когда показываем набор целиком
+    const { kind, canvas } = cutFor(cuts, !!idea.set || idea.show !== 'whole')!
+    const facts = readToy(canvas)
     const crew: CrewToy[] = []
     const roles = [main!]
     for (const role of idea.set ? rest : []) {
@@ -124,7 +127,7 @@ export function useBannerRobot(studio: BannerStudio) {
       toy: main!.toy,
       photo: main!.photo,
       cuts,
-      kind: best,
+      kind,
       facts,
       crew,
       why: idea.why,

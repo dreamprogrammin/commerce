@@ -1,5 +1,5 @@
 import type { Pixels } from './cutout'
-import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onWhite, solidBox } from './cutout'
+import { cutByGround, cutByMask, cutsDiffer, dropCrumbs, joinCuts, onlyToy, onWhite, trim } from './cutout'
 
 /**
  * Отдельный поток для вырезки: на фото уходит до десяти секунд работы
@@ -19,8 +19,11 @@ const MODEL = {
 }
 const SHELF = 'uhti-studio-model'
 
-/** plain — по фону, bold — по фону и без поиска тени, smart — сетью, both — вместе. */
-export type CutKind = 'plain' | 'bold' | 'smart' | 'both'
+/**
+ * plain — по фону, bold — по фону и без поиска тени, smart — сетью, both — вместе;
+ * solo — лучшая из них, но игрушка одна: без пульта и коробки рядом, без тени со снимка.
+ */
+export type CutKind = 'plain' | 'bold' | 'smart' | 'both' | 'solo'
 export interface CutPiece { kind: CutKind, pixels: Pixels }
 
 export interface CutOrder { id: number, bitmap: ImageBitmap, smart: boolean }
@@ -111,17 +114,8 @@ function read(bitmap: ImageBitmap, width: number, height: number): Pixels {
 
 /** Без крошек и пустых полей. `null` — вырезалось всё. */
 function finish(kind: CutKind, pixels: Pixels): CutPiece | null {
-  const clean = dropCrumbs(pixels)
-  const box = solidBox(clean)
-  if (!box)
-    return null
-  const [x, y, width, height] = box
-  const data = new Uint8ClampedArray(width * height * 4)
-  for (let row = 0; row < height; row++) {
-    const from = ((y + row) * clean.width + x) * 4
-    data.set(clean.data.subarray(from, from + width * 4), row * width * 4)
-  }
-  return { kind, pixels: { data, width, height } }
+  const clean = trim(dropCrumbs(pixels))
+  return clean && { kind, pixels: clean }
 }
 
 async function work({ id, bitmap, smart }: CutOrder) {
@@ -148,6 +142,10 @@ async function work({ id, bitmap, smart }: CutOrder) {
       throw new Error('на фото не нашлось игрушки')
     if (!whole.some(p => p.kind === best))
       best = whole[0]!.kind
+    const one = onlyToy(whole.find(p => p.kind === best)!.pixels)
+    const solo = one && finish('solo', one)
+    if (solo)
+      whole.push(solo)
     tell({ id, step: 'done', pieces: whole, best, even }, whole.map(p => p.pixels.data.buffer))
   }
   catch (error) {
