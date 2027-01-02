@@ -51,7 +51,7 @@ const HAT = 'M-34 6 L2 -78 L34 4 Q0 20 -34 6 M-22 -22 Q0 -14 20 -24 M-12 -46 Q2 
 const UMBRELLA = 'M-100 0 C-96 -62 -46 -92 0 -92 C46 -92 96 -62 100 0 C86 -18 66 -18 52 0 C38 -18 16 -18 0 0 C-16 -18 -38 -18 -52 0 C-66 -18 -86 -18 -100 0 M0 -92 L0 -106 M-52 0 C-46 -44 -24 -74 0 -92 M52 0 C46 -44 24 -74 0 -92'
 
 /** Что нарисовать вокруг игрушки. Место — в точках листа, `s` — его единица. */
-function scene({ at, toys, maps, cue }: Tools, name: Sketch): { back: Stroke[], front: Stroke[] } {
+function scene({ at, toys, maps, cue }: Pick<Tools, 'at' | 'toys' | 'maps' | 'cue'>, name: Sketch): { back: Stroke[], front: Stroke[] } {
   const toy = mainOf(toys)
   const { s, x: ax, y: ay, w: aw, h: ah } = at
   const [left, right, top, bottom] = [toy.x - toy.w / 2, toy.x + toy.w / 2, toy.y - toy.up - toy.h, toy.y - toy.up]
@@ -240,6 +240,9 @@ function draw({ pen, scale, accent, wall }: Tools, strokes: readonly Stroke[]) {
 /** Не сказали, что рисовать, — корона: она к лицу всем. */
 export const sketchOf = ({ sketch }: Pick<Cue, 'sketch'>): Sketch => isSketch(sketch) ? sketch : 'корона'
 
+/** Надето на голову. */
+const ON_HEAD: readonly Sketch[] = ['корона', 'крылья', 'зонт', 'праздник']
+
 /** Сколько места рисунку: корона и зонт — сверху, огонь — сзади, волнам нужен низ. `top` — занято над игрушкой. */
 const LEAVE: Record<Sketch, { high: number, wide: number, side?: number, up?: number, top?: number }> = {
   корона: { high: 0.67, wide: 0.74, top: 0.3 },
@@ -283,6 +286,13 @@ export const chalk: Trick = {
   front: tools => draw(tools, scene(tools, sketchOf(tools.cue)).front),
   // Белым по белому не прочесть: рисунок — по всему месту
   solid: ({ x, y, w, h }) => [{ x, y, w, h }],
+  joke: (at, toys, cue, maps) => {
+    const name = sketchOf(cue)
+    if (!ON_HEAD.includes(name))
+      return null
+    const { x, y, k = 1 } = scene({ at, toys, maps, cue }, name).front[0]!
+    return [x, y - 30 * k, 56 * k]
+  },
   marks: ({ x, y, w, h }, _, { sketch, faces }) => {
     // Сзади пламя и полосы скорости: там наклейка закрыла бы саму шутку
     const front = faces === 'left' ? 0.06 : 0.93

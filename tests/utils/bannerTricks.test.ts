@@ -1,8 +1,9 @@
 import type { SetId, StageSet } from '@/utils/studio/sets'
 import { describe, expect, it } from 'vitest'
 import { ideaOf } from '@/utils/studio/library'
-import { STAGE_SETS } from '@/utils/studio/sets'
+import { SHOTS, STAGE_SETS } from '@/utils/studio/sets'
 import { trickOf, TRICKS } from '@/utils/studio/tricks'
+import { noTwist } from '@/utils/studio/tricks/kit'
 import { bannerOf, casesOf, CAST, expectPlaced } from '../mocks/stageCast'
 
 /** Приёмы библиотеки идей: расстановка на всех местах. Отдельно от сцен — чтобы проверялись разом, а не по очереди. */
@@ -25,6 +26,18 @@ describe('приёмы', () => {
         for (const [id, { tight }] of Object.entries(scenes))
           expect(tight, `${place}/${id}`).toBe(false)
       }
+    }
+  })
+
+  it.each(['корона', 'праздник'])('«Мелом», %s: наклейка не закрывает то, что на голове', (sketch) => {
+    for (const toy of [...CAST.машины, ...CAST.куклы]) {
+      const { scenes, stage } = bannerOf('chalk', 'slide', [toy], 'Я тут главная', { label: 'Радиоуправляемые машинки', twist: { ...noTwist(), sketch } })
+      const { toy: sheet, spot, sticker } = scenes['hero-m']!
+      const k = sheet.w / SHOTS.l.w
+      const [x, y, r] = stage!.sheets.l!.joke!
+      const [jx, jy] = [sheet.x + (x - SHOTS.l.x - SHOTS.l.w / 2) * k, sheet.y + (y - SHOTS.l.y - SHOTS.l.h / 2) * k]
+      // Задеть сияние можно, саму корону — нет
+      expect((sticker!.d / 2 + r * k - Math.hypot(spot.x - jx, spot.y - jy)) / r / k).toBeLessThan(0.3)
     }
   })
 })

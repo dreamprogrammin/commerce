@@ -34,7 +34,7 @@ export const CAST = {
 
 /** Ширина строки, как у Onest 800: в среднем 0,61 размера букв на знак. */
 const measure: Measure = text => text.length * 0.61
-const subject = { about: 'category', id: 'c', name: 'Машинки', href: '/catalog/x', logo: null, count: 8, minPrice: 1190, maxPrice: 9900, minDiscount: 0, maxDiscount: 25, toys: [] } as const
+const subject = { about: 'category', id: 'c', name: 'Машинки', href: '/catalog/x', logo: null, count: 20, minPrice: 1190, maxPrice: 9900, minDiscount: 0, maxDiscount: 25, toys: [] } as const
 
 export function bannerOf(set: SetId, place: typeof STUDIO_PLACES[number]['id'], toys: ReturnType<typeof toyOf>[], phrase = 'Кто первый к бабушке?', more: Partial<StudioLook> = {}) {
   const [toy, ...crew] = toys

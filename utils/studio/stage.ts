@@ -46,6 +46,8 @@ export interface Staged {
   cue: Cue
   /** Куда наклейку зовёт приём. */
   marks: readonly (readonly [x: number, y: number])[]
+  /** Рисунок, который наклейка закрыть не должна. */
+  joke: readonly [x: number, y: number, r: number] | null
   glass: Glass | null
   maps: readonly ToyMap[]
 }
@@ -250,7 +252,7 @@ export function stageToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], { 
     const { dx, dy, zoom } = moves[toy.n] ?? noNudge()
     Object.assign(toy, { x: toy.x + dx, y: toy.y + dy, w: toy.w * zoom, h: toy.h * zoom })
   }
-  return { shot, toys, map: mapStage(set, shot, toys, maps, room, cue), room, cue, marks: trick?.marks?.(at, toys, cue) ?? [], glass: trick?.glass?.(at, toys, cue) ?? null, maps }
+  return { shot, toys, map: mapStage(set, shot, toys, maps, room, cue), room, cue, marks: trick?.marks?.(at, toys, cue) ?? [], joke: trick?.joke?.(at, toys, cue, maps) ?? null, glass: trick?.glass?.(at, toys, cue) ?? null, maps }
 }
 
 function mapStage(set: StageSet, shot: Shot, toys: readonly StagedToy[], maps: readonly ToyMap[], room: Room, cue: Cue): StageMap {
@@ -451,14 +453,14 @@ function stickAt(id: SceneId, staged: Staged, lay: Lay, rects: readonly Rect[], 
   const spec = SPECS[id]
   const R = spec.mark / 2
   const [x0, y0, x1, y1] = spec.keep
-  const [fx, fy, fr] = faceOf(staged.toys.find(t => t.n === 0 && !t.ghost)!, face)
+  const dear = [faceOf(staged.toys.find(t => t.n === 0 && !t.ghost)!, face), ...(staged.joke ? [staged.joke] : [])]
   let best: { x: number, y: number, score: number } | null = null
   staged.marks.forEach(([sx, sy], i) => {
     const x = Math.min(x1 - R, Math.max(x0 + R, sx * lay.k + lay.x))
     const y = Math.min(y1 - R, Math.max(y0 + R, sy * lay.k + lay.y))
     if (rects.some(r => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.h)) < R + spec.gap * 0.5))
       return
-    const near = Math.max(0, R + fr * lay.k - Math.hypot(x - fx * lay.k - lay.x, y - fy * lay.k - lay.y)) / R
+    const near = dear.reduce((sum, [fx, fy, fr]) => sum + Math.max(0, R + fr * lay.k - Math.hypot(x - fx * lay.k - lay.x, y - fy * lay.k - lay.y)) / R, 0)
     const score = -onToys(staged, lay, x, y, R) * 2.2 - near * 1.4 - i * 0.07
     if (!best || score > best.score)
       best = { x, y, score }
@@ -476,6 +478,10 @@ function stick(id: SceneId, staged: Staged, lay: Lay, rects: readonly Rect[], fa
     const [x, y, r] = faceOf(t, t.n === 0 ? face : null)
     return { x: x * lay.k + lay.x, y: y * lay.k + lay.y, r: r * lay.k, main: t.n === 0 }
   })
+  if (staged.joke) {
+    const [x, y, r] = staged.joke
+    faces.push({ x: x * lay.k + lay.x, y: y * lay.k + lay.y, r: r * lay.k, main: true })
+  }
   const hero = faces.find(f => f.main)!
   const tall = Math.max(1, ...shown.map(t => t.h)) * lay.k
   const step = Math.max(3, R / 7)
