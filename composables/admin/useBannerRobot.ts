@@ -11,6 +11,7 @@ import { losesToy, pickColor, rankTogether } from '@/utils/studio/colors'
 import { emptyLook, stageColors } from '@/utils/studio/compose'
 import { contactSheet, readToy, toJpeg } from '@/utils/studio/hero'
 import { DUOS, fitsSet, PLAIN, setOf } from '@/utils/studio/sets'
+import { pointOn } from '@/utils/studio/stage'
 import { trickOf } from '@/utils/studio/tricks'
 import { focusOf } from '@/utils/studio/tricks/kit'
 
@@ -169,13 +170,7 @@ export function useBannerRobot(studio: BannerStudio) {
 
   /** Робот сказал, что наклейка закрыла главное или лупа мимо лица. `null` — вид прежний. */
   function refocus({ look }: RobotVariant, scene: Scene, { hides, face }: BannerLook, k: number): RobotVariant['look'] | null {
-    /** Точка места → где это на главной игрушке; её бывает несколько, берём ближнюю. */
-    const onToy = (x: number, y: number) => {
-      const copies = scene.toys?.filter(t => t.n === 0) ?? [scene.toy]
-      const at = copies.reduce((a, b) => Math.hypot(x - b.x, y - b.y) < Math.hypot(x - a.x, y - a.y) ? b : a)
-      const share = (d: number, side: number) => Math.min(0.95, Math.max(0.05, d / side + 0.5))
-      return { at, x: share(x - at.x, at.w), y: share(y - at.y, at.h) }
-    }
+    const onToy = (x: number, y: number) => pointOn(scene, { ...look.twist, face: look.face }, x, y)
     const focus = !!look.set && !!setOf(look.set)!.focus
     let next = look
     if (focus && face) {

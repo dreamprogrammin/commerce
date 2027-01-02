@@ -1,10 +1,10 @@
-import type { Measure, Nudge, Scene, SceneId, SceneWords, ToyMap, ToyPose } from './scene'
+import type { Glass, Measure, Nudge, Scene, SceneId, SceneWords, ToyMap, ToyPose } from './scene'
 import type { Shot, StageSet } from './sets'
 import type { Cue, Twist } from './tricks/kit'
 import { noNudge, placeWords, SPECS, spread, wordsIn } from './scene'
 import { ROOM, ROWS, SHOTS } from './sets'
 import { trickOf } from './tricks'
-import { areaOf, noTwist } from './tricks/kit'
+import { areaOf, focusOf, noTwist } from './tricks/kit'
 
 /**
  * Постановка: где на сцене стоят игрушки и как лист со сценой ложится на каждое
@@ -46,6 +46,7 @@ export interface Staged {
   cue: Cue
   /** Куда наклейку зовёт приём. */
   marks: readonly (readonly [x: number, y: number])[]
+  glass: Glass | null
   maps: readonly ToyMap[]
 }
 
@@ -249,7 +250,7 @@ export function stageToys(set: StageSet, shot: Shot, maps: readonly ToyMap[], { 
     const { dx, dy, zoom } = moves[toy.n] ?? noNudge()
     Object.assign(toy, { x: toy.x + dx, y: toy.y + dy, w: toy.w * zoom, h: toy.h * zoom })
   }
-  return { shot, toys, map: mapStage(set, shot, toys, maps, room, cue), room, cue, marks: trick?.marks?.(at, toys, cue) ?? [], maps }
+  return { shot, toys, map: mapStage(set, shot, toys, maps, room, cue), room, cue, marks: trick?.marks?.(at, toys, cue) ?? [], glass: trick?.glass?.(at, toys, cue) ?? null, maps }
 }
 
 function mapStage(set: StageSet, shot: Shot, toys: readonly StagedToy[], maps: readonly ToyMap[], room: Room, cue: Cue): StageMap {
@@ -517,6 +518,7 @@ export function arrangeStage(id: SceneId, words: SceneWords, staged: Staged, fac
     }
   }
   const { size, put, lay, clear } = best!
+  const { glass } = staged
   const spot = nudge?.mark ?? stickAt(id, staged, lay, put.rects, face) ?? stick(id, staged, lay, put.rects, face)
   const sheet = SHOTS[shot]
   return {
@@ -530,8 +532,25 @@ export function arrangeStage(id: SceneId, words: SceneWords, staged: Staged, fac
     toy: { x: lay.x + (sheet.x + sheet.w / 2) * lay.k, y: lay.y + (sheet.y + sheet.h / 2) * lay.k, w: sheet.w * lay.k, h: sheet.h * lay.k, tilt: 0 },
     // Ближняя — первой: за неё и возьмутся мышью
     toys: staged.toys.filter(t => !t.ghost).sort((a, b) => b.near - a.near).map(t => ({ n: t.n, x: lay.x + t.x * lay.k, y: lay.y + (t.y - t.up - t.h / 2) * lay.k, w: t.w * lay.k, h: t.h * lay.k })),
+    ...(glass ? { glass: { ...glass, x: lay.x + glass.x * lay.k, y: lay.y + glass.y * lay.k, r: glass.r * lay.k } } : {}),
     sticker: words.sticker && spot ? { d: spec.mark, ...words.sticker } : null,
     spot: spot ?? { x: spec.w - spec.mark * 0.6, y: spec.mark * 0.6 },
     tight: !clear,
   }
+}
+
+/**
+ * Какое место главной игрушки видно в точке баннера — в долях игрушки. В стекле
+ * лупы всё крупнее: на самой игрушке это место ближе к тому, что в его середине.
+ * Если игрушка стоит несколько раз, берём ближнюю.
+ */
+export function pointOn({ toy, toys, glass }: Scene, cue: Cue, x: number, y: number): { at: { w: number, h: number }, x: number, y: number } {
+  const copies = toys?.filter(t => t.n === 0) ?? [toy]
+  const at = copies.reduce((a, b) => Math.hypot(x - b.x, y - b.y) < Math.hypot(x - a.x, y - a.y) ? b : a)
+  const [fx, fy] = focusOf(at, cue)
+  const [u, v] = glass && Math.hypot(x - glass.x, y - glass.y) < glass.r
+    ? [fx + (x - glass.x) / glass.zoom / at.w, fy + (y - glass.y) / glass.zoom / at.h]
+    : [(x - at.x) / at.w + 0.5, (y - at.y) / at.h + 0.5]
+  const inside = (share: number) => Math.min(0.95, Math.max(0.05, share))
+  return { at, x: inside(u), y: inside(v) }
 }

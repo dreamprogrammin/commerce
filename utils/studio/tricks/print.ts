@@ -1,3 +1,4 @@
+import type { Glass } from '../scene'
 import type { StagedToy } from '../stage'
 import type { Area, Cue, Trick } from './kit'
 import { SHOTS } from '../sets'
@@ -189,10 +190,8 @@ export const lens: Trick = {
     const { pen, at, toys, images, accent, scale, cue } = tools
     const { s } = at
     const toy = mainOf(toys)
-    const { x, y, r } = glassOf(at, toy, cue)
-    const [fx, fy, fr] = focusOf(toy, cue)
-    // Лицо занимает в стекле две трети
-    const zoom = Math.min(3.2, Math.max(1.7, r * 0.66 / (fr * Math.min(toy.w, toy.h))))
+    const { x, y, r, zoom } = glassOf(at, toy, cue)
+    const [fx, fy] = focusOf(toy, cue)
     // Ручка — вниз и от лица
     pen.save()
     pen.translate(x, y)
@@ -230,16 +229,23 @@ export const lens: Trick = {
     const { x, y, r } = glassOf(at, mainOf(toys), cue)
     return [{ x: x - r - 16 * at.s, y: y - r - 16 * at.s, w: r * 2 + 32 * at.s, h: r * 2 + 32 * at.s }]
   },
+  glass: (at, toys, cue) => glassOf(at, mainOf(toys), cue),
   marks: ({ x, y, w, h }, toys, cue) => focusOf(mainOf(toys), cue)[0] < 0.5
     ? [[x + w * 0.94, y + h * 0.16], [x + w * 0.05, y + h * 0.88], [x + w * 0.94, y + h * 0.86]]
     : [[x + w * 0.08, y + h * 0.16], [x + w * 0.94, y + h * 0.88], [x + w * 0.05, y + h * 0.86]],
 }
 
-function glassOf({ x, y, w, h, s }: Area, toy: StagedToy, cue: Cue) {
+function glassOf({ x, y, w, h, s }: Area, toy: StagedToy, cue: Cue): Glass {
   const r = Math.min(h * 0.33, w * 0.3)
-  const [fx, fy] = focusOf(toy, cue)
+  const [fx, fy, fr] = focusOf(toy, cue)
   const [px, py] = [toy.x + (fx - 0.5) * toy.w, toy.y - toy.h + fy * toy.h]
-  return { r, x: Math.min(x + w - r - 16 * s, Math.max(x + r + 14 * s, px)), y: Math.max(y + r + 14 * s, py) }
+  return {
+    r,
+    x: Math.min(x + w - r - 16 * s, Math.max(x + r + 14 * s, px)),
+    y: Math.max(y + r + 14 * s, py),
+    // Лицо занимает в стекле две трети
+    zoom: Math.min(3.2, Math.max(1.7, r * 0.66 / (fr * Math.min(toy.w, toy.h)))),
+  }
 }
 
 // ---------- чертёж ----------

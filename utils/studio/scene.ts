@@ -162,6 +162,9 @@ export interface Nudge { dx: number, dy: number, zoom: number, mark: { x: number
 
 export const noNudge = (): Nudge => ({ dx: 0, dy: 0, zoom: 1, mark: null })
 
+/** Стекло лупы: в нём игрушка крупнее в `zoom` раз. */
+export interface Glass { x: number, y: number, r: number, zoom: number }
+
 export interface SceneLine { text: string, x: number, y: number, size: number, track: number }
 export interface Scene {
   id: SceneId
@@ -175,6 +178,7 @@ export interface Scene {
   toy: { x: number, y: number, w: number, h: number, tilt: number }
   /** Баннер со сценой: `toy` — весь лист, а игрушки на нём — здесь, см. `stage.ts`. */
   toys?: { n: number, x: number, y: number, w: number, h: number }[]
+  glass?: Glass
   /** Место наклейки: считаем и когда клеить нечего — скидка может появиться завтра. */
   spot: { x: number, y: number }
   sticker: { d: number, top: string, big: string } | null

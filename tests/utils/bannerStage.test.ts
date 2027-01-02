@@ -8,8 +8,10 @@ import { stageColors } from '@/utils/studio/compose'
 import { FIRST_LESSONS } from '@/utils/studio/lessons'
 import { ideaOf, IDEAS } from '@/utils/studio/library'
 import { DUOS, setFiles, setOf, SHOTS, STAGE_SETS } from '@/utils/studio/sets'
+import { pointOn } from '@/utils/studio/stage'
 import { clayRamp, parseHex, recolorWall, shadeHex } from '@/utils/studio/tint'
 import { trickOf } from '@/utils/studio/tricks'
+import { focusOf, noTwist } from '@/utils/studio/tricks/kit'
 import { bannerOf, casesOf, CAST, expectPlaced, toyOf } from '../mocks/stageCast'
 
 /** Баннеры со сценой: расстановка игрушек, цвета, файлы и задания роботу. */
@@ -215,4 +217,19 @@ describe('чему научен робот', () => {
     for (const text of [WRITER, EDITOR, CHECKER, TEACHER])
       expect(text).not.toMatch(/https?:|\.(?:kz|ru|com)\b/i)
   })
+})
+
+it('лицо, которое робот увидел в стекле лупы, находим на самой игрушке', () => {
+  const scene = bannerOf('lens', 'slide', [toyOf(240, 200, [214, 40, 34])]).scenes['hero-l']!
+  const [glass, main, cue] = [scene.glass!, scene.toys![0]!, { ...noTwist(), face: null }]
+  // Лупа встала наугад, а лицо чуть выше и левее: в стекле оно видно, но крупнее и у края
+  const [fx, fy] = focusOf(main, cue)
+  const face = [fx - 0.07, fy - 0.12] as const
+  const seen = [glass.x + (face[0] - fx) * main.w * glass.zoom, glass.y + (face[1] - fy) * main.h * glass.zoom] as const
+  expect(Math.hypot(seen[0] - glass.x, seen[1] - glass.y)).toBeLessThan(glass.r)
+  const found = pointOn(scene, cue, ...seen)
+  expect(found.x).toBeCloseTo(face[0], 3)
+  expect(found.y).toBeCloseTo(face[1], 3)
+  // Мимо стекла игрушка такая, как есть
+  expect(pointOn(scene, cue, main.x + main.w * 0.4, main.y).x).toBeCloseTo(0.9, 3)
 })

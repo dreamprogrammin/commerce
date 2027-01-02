@@ -1,4 +1,4 @@
-import type { ToyMap, ToyPose } from '../scene'
+import type { Glass, ToyMap, ToyPose } from '../scene'
 import type { Shot } from '../sets'
 import type { Room, StagedToy } from '../stage'
 import type { Rgb } from '../tint'
@@ -69,6 +69,8 @@ export interface Trick {
   solid?: (at: Area, toys: readonly StagedToy[], cue: Cue) => Rect[]
   /** Где наклейке лучше: середины кружка, лучшие — первыми. Сама она садится на самое смешное. */
   marks?: (at: Area, toys: readonly StagedToy[], cue: Cue) => (readonly [x: number, y: number])[]
+  /** Лупа: по ней робот понимает, где на самой игрушке то, что он видит в стекле. */
+  glass?: (at: Area, toys: readonly StagedToy[], cue: Cue) => Glass
 }
 
 // ---------- расставить ----------
