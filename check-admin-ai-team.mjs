@@ -538,7 +538,7 @@ async function main() {
     const known = Number(psql(`SELECT phrases FROM public.ai_knowledge_refreshes ORDER BY id DESC LIMIT 1;`))
     const goods = mcInstalled ? Number(psql(`SELECT products FROM public.ai_merchant_refreshes ORDER BY id DESC LIMIT 1;`)) : 0
     const plates = await page.locator('[data-testid=library-plate]').evaluateAll(els => els.map(e => `${e.dataset.shelf}:${e.querySelector('b')?.textContent.replace(/\s+/g, ' ') ?? 0}`).join(' '))
-    const want = { phrases: known, shopping: goods, demand: volume[0], words: 0, rules: 0, stops: 2, gold: 0, examples: 1, approved: 1 }
+    const want = { phrases: known, shopping: goods, demand: volume[0], words: 0, rules: 0, stops: 2, gold: 0, examples: 1, approved: 1, banners: 0 }
     check(plates === Object.entries(want).map(([k, v]) => `${k}:${v ? ru(v) : 0}`).join(' '), `числа на табличках — из базы: ${plates}`)
     check(await textOf(page.locator('[data-testid=library-tray] b')) === '3' && await attr('[data-testid=library-tray]', 'href') === '/admin/ai-drafts', 'в лотке — 3 черновика, ведёт в «На одобрение»')
     check(await textOf(page.locator('[data-testid=library-main]')) === 'Открыть «На одобрение»' && await attr('[data-testid=library-main]', 'href') === '/admin/ai-drafts', 'главная кнопка — «Открыть «На одобрение»»')

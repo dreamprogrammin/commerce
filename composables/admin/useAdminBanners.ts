@@ -3,7 +3,7 @@ import type { BannerCardRow, HomeBannerPlace, PosterDesign } from '@/utils/banne
 import { toast } from 'vue-sonner'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_BANNERS, BUCKET_NAME_BRANDS } from '@/constants'
-import { HOME_BANNER_PLACES, parsePosterDesign, posterSteps } from '@/utils/bannerPoster'
+import { HOME_BANNER_PLACES, parsePosterDesign, posterSteps, stageFiles } from '@/utils/bannerPoster'
 import { getVariantPathsWide } from '@/utils/storageVariants'
 
 /** Строка прежнего вида: готовая картинка, которую сайт давно не показывает. */
@@ -105,9 +105,11 @@ export function useAdminBanners() {
     if (!removed || !path || path.startsWith('/') || path.startsWith('http'))
       return
     const design = parsePosterDesign(banner.design)
-    await removeFile(BUCKET_NAME_BANNERS, design
-      ? posterSteps(design.size).map(step => `${path}-${step}.webp`)
-      : getVariantPathsWide(path))
+    await removeFile(BUCKET_NAME_BANNERS, design?.stage
+      ? stageFiles(path, design.stage)
+      : design
+        ? posterSteps(design.size).map(step => `${path}-${step}.webp`)
+        : getVariantPathsWide(path))
     // Знак бренда, который студия положила для этого баннера
     if (design?.logo?.startsWith('banners/'))
       await removeFile(BUCKET_NAME_BRANDS, `${design.logo}_sm.webp`)

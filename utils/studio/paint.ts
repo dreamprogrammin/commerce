@@ -14,6 +14,7 @@ const INK = '#17181c'
 
 export interface SceneArt {
   bg: string
+  /** Игрушка, а у баннера со сценой — готовый лист. */
   toy: CanvasImageSource
   /** Знак бренда. */
   logo?: CanvasImageSource | null
@@ -73,7 +74,11 @@ export function paintScene(canvas: HTMLCanvasElement, scene: Scene, art: SceneAr
   pen.scale(scale, scale)
   pen.translate(left, top)
 
-  paintToy(pen, scene, art.toy, scale, light)
+  // Лист со сценой уже с тенями
+  if (scene.toys)
+    pen.drawImage(art.toy, scene.toy.x - scene.toy.w / 2, scene.toy.y - scene.toy.h / 2, scene.toy.w, scene.toy.h)
+  else
+    paintToy(pen, scene, art.toy, scale, light)
 
   if (scene.plate) {
     const { x, y, w, h, name } = scene.plate

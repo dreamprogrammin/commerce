@@ -1,10 +1,12 @@
 import type { StudioPlace } from './places'
 import type { ToyShow } from './scene'
+import type { SetId } from './sets'
 import type { StudioAbout } from './subject'
 import type { PosterSticker } from '~/utils/bannerPoster'
 import { POSTER_COLORS, POSTER_STICKERS } from '~/utils/bannerPoster'
 import { phraseProblem, provenBy } from './phrases'
 import { STUDIO_PLACES } from './places'
+import { DUOS, fitsSet, setOf } from './sets'
 import { shortName, STUDIO_ABOUT } from './subject'
 
 /**
@@ -32,14 +34,20 @@ export interface IdeaRequest {
   shown: string[]
 }
 
+/** Одна игрушка баннера: номер фото на листе, с нуля; запасное — если первое не вырежется чисто. */
+export interface ToyPick { photo: number, spare: number | null }
+
 /** Как робот предлагает собрать баннер. */
-export interface BannerIdea {
+export interface BannerIdea extends ToyPick {
   phrase: string
   /** Владельцу: почему это сработает. */
   why: string
-  /** Номер фото на листе, с нуля; запасное — если первое не вырежется чисто. */
-  photo: number
-  spare: number | null
+  /** Сцена; `null` — ровный цвет и одна игрушка. */
+  set: SetId | null
+  /** Остальные игрушки сцены: `photo` выше — главная. */
+  crew: ToyPick[]
+  /** Второй цвет сцены; `null` — подберёт студия. */
+  accent: string | null
   show: ToyShow
   tilt: number
   /** `null` — цвет подберёт студия. */
@@ -51,19 +59,28 @@ export interface BannerIdea {
 /** `tenge` — сколько стоил этот раз; `null` — цены модели не знаем. */
 export interface IdeaReply { ideas: BannerIdea[], tenge: number | null }
 
+/** Что не так с самой постановкой: игрушка слилась с фоном, висит в воздухе, теснота. */
+export const STAGE_FAULTS = ['lost', 'air', 'crowd'] as const
+export type StageFault = typeof STAGE_FAULTS[number]
+
 /** Что робот видит, посмотрев на готовый баннер. */
 export interface BannerLook {
   /** Номер картинки, с нуля. */
   n: number
-  /** Вырезано грязно: дыры, обрезано, осталась тень или кусок фона. */
-  dirty: boolean
+  /** Какие игрушки вырезаны грязно — дыры, обрезано, остались тень или кусок фона: номера слева направо, с нуля. */
+  dirty: number[]
   /** Наклейка закрыла лицо или главное. */
   hides: boolean
+  /** `null` — сцена удалась. */
+  fault: StageFault | null
 }
 export interface LookReply { looks: BannerLook[], tenge: number | null }
 
 /** Цвета для робота — словами, как их назвал бы человек. */
 export const IDEA_COLORS = ['auto', ...POSTER_COLORS.map(c => c.name.toLowerCase())]
+
+/** Второй цвет сцены — словами; какой это цвет, решает пара к стене (`DUOS`). */
+export const IDEA_ACCENTS = ['auto', 'жёлтый', 'светлый', 'контрастный'] as const
 
 /** Черновик фразы: на чём она держится, проверяет программа. */
 export interface PhraseDraft { phrase: string, voice: string, proof: string }
@@ -120,24 +137,49 @@ function whole(v: unknown, least: number, most: number): number | null {
 /** Подпись — до двадцати знаков, как в поле студии. */
 const shortLabel = (label: string) => label.length > 20 ? shortName(label) : label
 
-/** Три баннера из ответа редактора. Номера фраз и фото в ответе — с единицы, как на листе. */
-export function readPicks(raw: unknown, drafts: readonly PhraseDraft[], cells: number): BannerIdea[] {
+/** Игрушки баннера по порядку: без чужих номеров и без одной игрушки дважды. */
+function readToys(raw: unknown, cells: readonly string[]): ToyPick[] {
+  const toys: ToyPick[] = []
+  for (const row of rows({ toys: raw }, 'toys')) {
+    const photo = whole(row.photo, 1, cells.length)
+    if (!photo || toys.some(t => t.photo === photo - 1 || (cells[t.photo] && cells[t.photo] === cells[photo - 1])))
+      continue
+    const spare = whole(row.spare, 1, cells.length)
+    toys.push({ photo: photo - 1, spare: spare && spare !== photo ? spare - 1 : null })
+  }
+  return toys
+}
+
+/** Сцена, на которую столько игрушек встанет: назвал не ту — берём «Дугу», она держит любую компанию. */
+function stageFor(raw: unknown, count: number): SetId | null {
+  const set = typeof raw === 'string' ? setOf(raw) : null
+  return set ? (fitsSet(set, count) ? set.id as SetId : 'arc') : null
+}
+
+/** Три баннера из ответа редактора. `cells` — чьи фото на листе; номера в ответе — с единицы, как на нём. */
+export function readPicks(raw: unknown, drafts: readonly PhraseDraft[], cells: readonly string[]): BannerIdea[] {
   const ideas: BannerIdea[] = []
   for (const row of rows(raw, 'picks')) {
     const draft = drafts[(whole(row.n, 1, drafts.length) ?? 0) - 1]
-    const photo = whole(row.photo, 1, cells)
-    if (!draft || !photo || ideas.length === 3 || ideas.some(i => i.phrase === draft.phrase))
+    const listed = readToys(row.toys, cells)
+    if (!draft || !listed.length || ideas.length === 3 || ideas.some(i => i.phrase === draft.phrase))
       continue
-    const spare = whole(row.spare, 1, cells)
-    const color = POSTER_COLORS.find(c => c.name.toLowerCase() === row.color)
+    // Лишние игрушки сцене не нужны: места ровно столько, сколько в каталоге
+    const most = (typeof row.set === 'string' && setOf(row.set)?.toys[1]) || 1
+    const [hero, ...crew] = listed.slice(0, most)
+    const set = stageFor(row.set, crew.length + 1)
+    const wall = POSTER_COLORS.find(c => c.name.toLowerCase() === row.color)?.hex ?? null
+    const duo = IDEA_ACCENTS.indexOf(row.accent as typeof IDEA_ACCENTS[number])
     ideas.push({
       phrase: draft.phrase,
       why: text(row.why, 200),
-      photo: photo - 1,
-      spare: spare && spare !== photo ? spare - 1 : null,
+      ...hero!,
+      set,
+      crew,
       show: row.show === 'whole' || row.show === 'close' ? row.show : 'auto',
       tilt: whole(row.tilt, -15, 15) ?? 0,
-      bg: color?.hex ?? null,
+      bg: wall,
+      accent: set && wall && duo > 0 ? DUOS[wall]?.[duo - 1] ?? null : null,
       sticker: POSTER_STICKERS.find(s => s === row.sticker && s !== 'text') ?? 'none',
       label: shortLabel(text(row.label, 80)),
     })
@@ -152,6 +194,9 @@ export function plainIdeas(drafts: readonly PhraseDraft[], hasDiscount: boolean)
     why: '',
     photo: 0,
     spare: null,
+    set: null,
+    crew: [],
+    accent: null,
     show: 'auto',
     tilt: 0,
     bg: null,
@@ -164,8 +209,10 @@ export function readLooks(raw: unknown, count: number): BannerLook[] {
   const looks: BannerLook[] = []
   for (const row of rows(raw, 'banners')) {
     const n = whole(row.n, 1, count)
-    if (n && !looks.some(l => l.n === n - 1))
-      looks.push({ n: n - 1, dirty: row.cut === 'dirty', hides: row.sticker === 'hides' })
+    if (n && !looks.some(l => l.n === n - 1)) {
+      const dirty = (Array.isArray(row.dirty) ? row.dirty : []).flatMap(d => whole(d, 1, 4) ?? []).map(d => d - 1)
+      looks.push({ n: n - 1, dirty: [...new Set(dirty)], hides: row.sticker === 'hides', fault: STAGE_FAULTS.find(f => f === row.stage) ?? null })
+    }
   }
   return looks
 }

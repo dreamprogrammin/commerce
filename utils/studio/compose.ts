@@ -1,12 +1,17 @@
 import type { ColorFit } from './colors'
 import type { StudioPlace } from './places'
 import type { Measure, Nudge, Scene, SceneId, ToyMap, ToyPose } from './scene'
+import type { SetId, Shot } from './sets'
+import type { Moves, Staged } from './stage'
 import type { StudioSubject } from './subject'
 import type { PosterCard, PosterDesign, PosterPlace, PosterSticker } from '@/utils/bannerPoster'
 import { drawPosterCard, posterInk } from '@/utils/bannerPoster'
-import { pickColor } from './colors'
+import { edgeColor } from './backdrop'
+import { losesToy, pickColor, rankTogether } from './colors'
 import { homePlace, placeOf } from './places'
 import { arrange, breakPhrase, toPlace, wordsOf } from './scene'
+import { DUOS, fitsSet, setOf, SHOTS } from './sets'
+import { arrangeStage, breakForStage, roomFor, shotOf, stageToys } from './stage'
 import { toBannerRow } from './subject'
 
 /** Что на баннере написано и как он выглядит. Одно на все места. */
@@ -16,16 +21,29 @@ export interface StudioLook extends ToyPose {
   label: string
   /** `null` — цвет подбирается под игрушку. */
   bg: string | null
+  /** Сцена; `null` — ровный цвет и одна игрушка. */
+  set: SetId | null
+  /** Второй цвет сцены; `null` — подбирается к первому. */
+  accent: string | null
   sticker: PosterSticker
   stickerText: string
 }
 
-export const emptyLook = (): StudioLook => ({ phrase: '', label: '', bg: null, sticker: 'discount', stickerText: '', show: 'auto', tilt: 0, face: null })
+export const emptyLook = (): StudioLook => ({ phrase: '', label: '', bg: null, set: null, accent: null, sticker: 'discount', stickerText: '', show: 'auto', tilt: 0, face: null })
 
 /** Вырезанная игрушка: размер, карта и подходящие цвета. */
-export interface ToyFacts { size: [number, number], map: ToyMap, rank: ColorFit[] }
+export interface ToyFacts {
+  size: [number, number]
+  map: ToyMap
+  rank: ColorFit[]
+  /** То же для вторых цветов сцен, `ACCENTS`. */
+  duo: ColorFit[]
+}
 
 export type Nudges = Partial<Record<SceneId, Nudge>>
+
+/** Что владелец подвинул на листе: по кадру и по игрушке. */
+export type StageMoves = Partial<Record<Shot, Moves>>
 
 export interface Composed {
   place: StudioPlace
@@ -33,7 +51,12 @@ export interface Composed {
   /** Баннер для сайта и предпросмотра. */
   card: PosterCard
   scenes: Partial<Record<SceneId, Scene>>
+  /** Баннер со сценой: что и какими цветами рисовать на листах. */
+  stage?: { set: SetId, wall: string, accent: string, sheets: Partial<Record<Shot, Staged>> }
 }
+
+/** Лист сцены на сайте, в точках: у телефонного верх обрезан — он нужен только Stories. */
+export const SITE_SHEET: Record<Shot, [w: number, h: number]> = { l: [SHOTS.l.w, SHOTS.l.h], s: [SHOTS.s.w, 640] }
 
 const NOWHERE: PosterPlace = { fs: 1, w: 1, x: 0, b: 0, r: 0, mx: 0, my: 0 }
 
@@ -46,20 +69,29 @@ function tabletNudge(nudge: Nudge | undefined): Nudge | undefined {
 const fitsPlace = (hex: string, place: StudioPlace) => place !== 'slide' || posterInk(hex) === 'light'
 
 /** Разложить баннер для одного места. `image` — путь игрушки без размера или `blob:`. */
-export function compose(place: StudioPlace, { subject, toyId, image, toy, look, nudges = {}, logo = null, taken = [], measure }: {
+export function compose(place: StudioPlace, options: {
   subject: StudioSubject
   toyId: string | null
   image: string
   toy: ToyFacts
+  /** Остальные игрушки сцены, крупная — первой. */
+  crew?: readonly ToyFacts[]
+  /** Их товары: кончится любая — баннер спрячется. */
+  crewIds?: readonly string[]
   look: StudioLook
   nudges?: Nudges
+  moves?: StageMoves
   /** Знак бренда: картинка и её ширина к высоте. */
   logo?: { url: string, ratio: number } | null
   /** Цвета баннеров, которые уже стоят рядом. */
   taken?: readonly string[]
   measure: Measure
 }): Composed | null {
+  const { subject, toyId, image, toy, crew = [], look, nudges = {}, logo = null, taken = [], measure } = options
   const spot = placeOf(place)
+  const set = look.set && setOf(look.set)
+  if (set && fitsSet(set, crew.length + 1))
+    return composeStage(place, options)
   const bg = look.bg && fitsPlace(look.bg, place) ? look.bg : pickColor(toy.rank, { dark: place === 'slide', taken })
   const lines = breakPhrase(look.phrase, spot.scenes, spot.look === 'picture' ? 3 : 2, toy.map, look.show, measure)
   const design: PosterDesign = {
@@ -93,4 +125,76 @@ export function compose(place: StudioPlace, { subject, toyId, image, toy, look, 
   else if (cs && cm)
     design.places = { s: toPlace(cs), m: toPlace(cm) }
   return { place, bg, card: { ...card, design }, scenes }
+}
+
+/** Цвета сцены: стена — чтобы не терялись игрушки, второй цвет — в пару к ней. */
+export function stageColors(set: SetId, place: StudioPlace, toys: readonly ToyFacts[], look: Pick<StudioLook, 'bg' | 'accent'>, taken: readonly string[]): { wall: string, accent: string } {
+  const { walls, duos } = setOf(set)!
+  const rank = rankTogether(toys.map(t => t.rank))
+  const fits = (hex: string) => fitsPlace(hex, place) && (walls?.includes(hex) ?? true)
+  const wall = look.bg && fits(look.bg) ? look.bg : pickColor(walls ? rank.filter(c => walls.includes(c.hex)) : rank, { dark: place === 'slide', taken })
+  if (look.accent)
+    return { wall, accent: look.accent }
+  // Первая пара — лучшая на вид; уступает, только если игрушка на ней пропадёт
+  const pairs = duos ?? DUOS[wall]!
+  const duo = rankTogether(toys.map(t => t.duo))
+  return { wall, accent: pairs.find(hex => !losesToy(duo, hex)) ?? pairs[0]! }
+}
+
+/** Баннер со сценой: игрушки расставлены на листе, лист — на месте баннера. */
+function composeStage(place: StudioPlace, { subject, toyId, image, toy, crew = [], crewIds = [], look, nudges = {}, moves = {}, logo = null, taken = [], measure }: Parameters<typeof compose>[1]): Composed | null {
+  const spot = placeOf(place)
+  const set = setOf(look.set!)!
+  const toys = [toy, ...crew]
+  const { wall, accent } = stageColors(look.set!, place, toys, look, taken)
+  const lines = breakForStage(look.phrase, spot.scenes, measure, !!logo && spot.look !== 'card')
+  const design: PosterDesign = {
+    bg: edgeColor(set, wall),
+    size: SITE_SHEET[spot.look === 'picture' ? 's' : 'l'],
+    sticker: look.sticker,
+    ...(look.sticker === 'text' ? { stickerText: look.stickerText.trim() } : {}),
+    ...(logo ? { logo: logo.url } : {}),
+    places: { s: NOWHERE, m: NOWHERE, l: NOWHERE },
+    stage: { set: set.id, wall, toys: [...crewIds], l: SITE_SHEET.l, ...(place === 'slide' ? { s: SITE_SHEET.s } : {}) },
+  }
+  const card = drawPosterCard(toBannerRow({ ...subject, logo: null }, {
+    place: homePlace(place, subject.about) ?? 'homepage_hero',
+    phrase: lines.join('\n'),
+    label: look.label,
+    toyId,
+    image,
+    design,
+  }))
+  if (!card)
+    return null
+
+  const words = wordsOf(card, spot.look, card.logo && logo ? logo.ratio : null)
+  const maps = toys.map(t => t.map)
+  const sheets: Partial<Record<Shot, Staged>> = {}
+  const scenes: Composed['scenes'] = {}
+  for (const id of spot.scenes) {
+    const shot = shotOf(id)
+    // Первый вид каждого листа — главный: по нему делим место между словами и игрушками
+    if (!sheets[shot]) {
+      let best = -Infinity
+      for (const cap of [1, 0.88, 0.76]) {
+        const staged = stageToys(set, shot, maps, { room: roomFor(shot, id, words, measure, cap), tilt: look.tilt, moves: moves[shot] })
+        const scene = arrangeStage(id, words, staged, look.face, measure, nudges[id], cap)
+        const area = staged.toys.reduce((sum, t) => sum + t.w * t.h, 0)
+        const score = Math.log(scene.size) + 0.42 * Math.log(area) - (scene.tight ? 3 : 0)
+        if (score > best) {
+          best = score
+          sheets[shot] = staged
+        }
+      }
+    }
+    scenes[id] = arrangeStage(id, words, sheets[shot]!, look.face, measure, nudges[id])
+  }
+
+  const { 'hero-s': hs, 'hero-m': hm, 'hero-l': hl, 'card-s': cs, 'card-m': cm } = scenes
+  if (hs && hm && hl)
+    design.places = { s: toPlace(hs), m: toPlace(hm), l: toPlace(hl) }
+  else if (cs && cm)
+    design.places = { s: toPlace(cs), m: toPlace(cm) }
+  return { place, bg: design.bg, card: { ...card, design }, scenes, stage: { set: look.set!, wall, accent, sheets } }
 }

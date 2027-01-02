@@ -4,6 +4,7 @@ import { rankColors } from './colors'
 import { solidBox } from './cutout'
 import { fromCanvas, toBlob } from './paint'
 import { mapToy } from './scene'
+import { ACCENTS } from './sets'
 
 /** Картинки студии в браузере: загрузить фото, приготовить вырезанную игрушку, сохранить файлы. */
 
@@ -37,7 +38,7 @@ export interface Hero extends ToyFacts {
 /** Что раскладке надо знать об игрушке. */
 export function readToy(canvas: HTMLCanvasElement): ToyFacts {
   const pixels = fromCanvas(canvas)
-  return { size: [canvas.width, canvas.height], map: mapToy(pixels), rank: rankColors(pixels) }
+  return { size: [canvas.width, canvas.height], map: mapToy(pixels), rank: rankColors(pixels), duo: rankColors(pixels, ACCENTS) }
 }
 
 export async function makeHero(canvas: HTMLCanvasElement): Promise<Hero> {
@@ -113,9 +114,9 @@ export function toJpeg(canvas: HTMLCanvasElement): string {
 }
 
 /** Файл для хранилища: WebP нужной длинной стороны, без цветового профиля. */
-export async function toFile(canvas: HTMLCanvasElement, side: number): Promise<Blob> {
+export async function toFile(canvas: HTMLCanvasElement, side: number, quality = 0.75): Promise<Blob> {
   const { width, height } = canvas
-  const blob = await toBlob(copyCanvas(canvas, [0, 0, width, height], side / Math.max(width, height)), 'image/webp', 0.75)
+  const blob = await toBlob(copyCanvas(canvas, [0, 0, width, height], side / Math.max(width, height)), 'image/webp', quality)
   if (blob.type !== 'image/webp')
     throw new Error('этот браузер не сохраняет WebP — откройте студию в Chrome')
   const bytes = new Uint8Array(await blob.arrayBuffer())

@@ -97,6 +97,8 @@ const INK = '#1C2740'
 const BRASS = '#F0B73A'
 const BRASS_DARK = '#D0902A'
 const PAPER = '#FFFDF6'
+/** Холсты в мастерской: восемь цветов баннеров, чуть мягче */
+const CANVAS = ['#F2765C', '#EE6FA0', '#8C78F2', '#5E8EF2', '#4FB0C9', '#4DB5A3', '#FFD84A', '#F7A9CC']
 const SHADE = '#8A5A22'
 
 // ---------- контуры ----------
@@ -530,6 +532,33 @@ const SHELF = {
       datedBook(p, 8.4 + (i % per) * bw, i < per ? up : low, i, bw, lite ? null : dates[i] ?? null, big)
     cornice(p, w)
   },
+
+  /** 10. Фразы для баннеров — листки на прищепках и ящик с холстами */
+  banners(p, { w = 390, h = 98, n = 7 }) {
+    const rope = (x: number) => 11 + 9 * (4 * x * (w - x)) / (w * w)
+    p.f(oval(w / 2, h - 1, w / 2 - 4, 3), SHADE, 0.14)
+    p.f(box(0, 3, 7, h - 4, 3) + box(w - 7, 3, 7, h - 4, 3), W.side).f(box(5, 6, 2, h - 9, 1) + box(w - 2, 6, 2, h - 9, 1), W.edge).f(oval(3.5, 3.5, 5) + oval(w - 3.5, 3.5, 5), BRASS)
+    p.s(`M6 11Q${w / 2} 29 ${w - 6} 11`, W.deep, 1.8)
+    // Холсты стоят в ящике: чем больше фраз, тем их больше
+    const [l, r, top] = [w * 0.13, w * 0.87, h - 34]
+    const most = Math.floor((r - l - 16) / 30)
+    const step = (r - l - 16) / most
+    for (let i = 0; i < Math.min(n, most); i++) {
+      const x = l + 8 + i * step
+      const up = [23, 15, 27, 19, 24, 14, 21, 17, 25][i % 9]!
+      const lean = [-3, 2, 0, 3, -2, 1, -1, 2, 0][i % 9]!
+      p.inside(`rotate(${lean} ${r2(x + 14)} ${h})`, () => p.f(box(x - 1.4, top - up - 1.4, 30.8, up + 30, 2), W.edge).f(box(x, top - up, 28, up + 28, 1.4), CANVAS[i % CANVAS.length]!).f(box(x + 4, top - up + 5, 13, 2.6, 1.3) + box(x + 4, top - up + 9.6, 9, 2.6, 1.3), '#fff', 0.92))
+    }
+    p.f(box(l, top, r - l, 33, 3), W.mid).f(box(l, top + 10, r - l, 1.6) + box(l, top + 21, r - l, 1.6), W.edge, 0.8).f(box(l, top, r - l, 2, 1), W.hi).f(box(l, h - 4, r - l, 3, 1.5), W.edge)
+    p.f(box(l - 3, top - 3, 8, 37, 2.4) + box(r - 5, top - 3, 8, 37, 2.4), W.side).f(box(l + 3.4, top - 2, 1.6, 35, 0.8) + box(r + 1.4, top - 2, 1.6, 35, 0.8), W.edge)
+    // Листки: по одному на фразу, пока есть место на верёвке
+    const per = Math.floor((w - 36) / 38)
+    for (let i = 0; i < Math.min(n, per); i++) {
+      const x = 20 + i * (w - 36) / per
+      const y = rope(x + 13)
+      p.inside(`rotate(${[-3, 2, -1, 3, -2][i % 5]} ${r2(x + 13)} ${r2(y)})`, () => p.f(box(x + 0.8, y + 2.4, 26, 29, 2), SHADE, 0.16).s(box(x, y + 1, 26, 29, 2), '#D9E1ED', 0.9, 1, '#fff').f(box(x + 4, y + 11, 17, 2.6, 1.3) + box(x + 4, y + 16, 12, 2.6, 1.3) + box(x + 4, y + 21, 15, 2.6, 1.3), '#9FB0CB').f(box(x + 10, y - 5, 6, 13, 2), W.top).s(box(x + 10, y - 5, 6, 13, 2), W.edge, 0.9))
+    }
+  },
 } satisfies Record<string, Draw>
 
 // ---------- вещи ----------
@@ -661,11 +690,31 @@ const THING = {
     p.f(`M0 ${h}V14Q0 0 14 0H${w - 14}Q${w} 0 ${w} 14V${h}z`, W.side)
     p.f(`M6.5 ${h}V16Q6.5 6.5 16 6.5H${w - 16}Q${w - 6.5} 6.5 ${w - 6.5} 16V${h}z`, W.deep, 0.8).f(`M8 ${h}V16.5Q8 8 16.5 8H${w - 16.5}Q${w - 8} 8 ${w - 8} 16.5V${h}z`, '#FFEFC8').f(`M8 ${h}V${h - 22}H${w - 8}V${h}z`, '#F1D6A4')
   },
-  doorLeaf(p, { w = 72, h = 116 }) {
-    p.f(`M8 ${h}V16.5Q8 8 16.5 8H${w - 16.5}Q${w - 8} 8 ${w - 8} 16.5V${h}z`, '#A6DDC0').f(`M${w - 14} 8.4Q${w - 8} 9.6 ${w - 8} 16.5V${h}h-6z`, '#84C6A3', 0.7)
-    p.f(oval(w / 2, 37, 16.4), '#7CC09B').f(oval(w / 2, 36.4, 15), '#F4FBF7').f(oval(w / 2, 36.4, 12.4), '#DDF0FA').f(`M${w / 2 - 9} 42L${w / 2 + 1} 25h5L${w / 2 - 5} 45z`, '#fff', 0.85).f(box(w / 2 - 1, 24, 2, 25, 1) + box(w / 2 - 12.4, 35.4, 24.8, 2, 1), '#F4FBF7')
-    p.f(box(16, 64, w - 32, h - 76, 6), '#8ED0AC').f(box(16, 64, w - 32, 3, 1.5), '#6FB891', 0.8).f(box(18.6, 67.4, w - 37.2, h - 82.6, 4.6), '#B4E4CB')
+  doorLeaf(p, { w = 72, h = 116, tone }) {
+    // Дверь «Студия баннеров» — такая же, но голубая
+    const [face, side, ring, panel, edge, light] = tone ? [tone[0], tone[1], tone[1], tone[1], tone[1], tone[2]] : ['#A6DDC0', '#84C6A3', '#7CC09B', '#8ED0AC', '#6FB891', '#B4E4CB']
+    p.f(`M8 ${h}V16.5Q8 8 16.5 8H${w - 16.5}Q${w - 8} 8 ${w - 8} 16.5V${h}z`, face).f(`M${w - 14} 8.4Q${w - 8} 9.6 ${w - 8} 16.5V${h}h-6z`, side, 0.7)
+    p.f(oval(w / 2, 37, 16.4), ring).f(oval(w / 2, 36.4, 15), '#F4FBF7').f(oval(w / 2, 36.4, 12.4), '#DDF0FA').f(`M${w / 2 - 9} 42L${w / 2 + 1} 25h5L${w / 2 - 5} 45z`, '#fff', 0.85).f(box(w / 2 - 1, 24, 2, 25, 1) + box(w / 2 - 12.4, 35.4, 24.8, 2, 1), '#F4FBF7')
+    p.f(box(16, 64, w - 32, h - 76, 6), panel).f(box(16, 64, w - 32, 3, 1.5), edge, 0.8).f(box(18.6, 67.4, w - 37.2, h - 82.6, 4.6), light)
     p.f(oval(w - 15.6, 62, 4), BRASS_DARK).f(oval(w - 16.2, 61.2, 3), BRASS).f(oval(w - 17, 60.4, 1.1), '#FFF6D2')
+  },
+  /** Мастерская под домом: почти белая стена, светлый пол */
+  cellar(p, { w = 1042, h = 143, id = 'cellar' }) {
+    const b = h - 17
+    const [x0, x1] = [w > 500 ? 8 : 5, w - (w > 500 ? 8 : 5)]
+    p.fade(`${id}-top`, [[0, SHADE, 0.15], [1, SHADE, 0]])
+    p.f(oval(w / 2, h - 6, w / 2 + 3, 4.6), SHADE, 0.15).f(box(0, 0, w, h - 6, 5), W.side).f(box(1.6, 6, 2, h - 20, 1), W.hi, 0.8).f(box(w - 3.6, 6, 2, h - 20, 1), W.deep, 0.3)
+    p.f(box(x0, 3, x1 - x0, b - 3, 2), '#FFFEFB').f(box(x0, b - 26, x1 - x0, 26), '#F8F1E5').f(box(x0, b - 27.5, x1 - x0, 1.6), '#EADFCB')
+    p.f(box(x0, 3, x1 - x0, 13), `url(#${id}-top)`)
+    p.f(box(0, b, w, h - 6 - b), W.mid).f(box(0, b, w, 1.8), W.hi).f(box(0, h - 8.6, w, 2.6, 1.3), W.edge)
+  },
+  /** Мольберт из мастерской: с баннером или с чистым холстом, 84 × 99 */
+  studioEasel(p, { fill = 1 }) {
+    p.f(oval(42, 97.4, 34, 2.8), SHADE, 0.12).s('M42 6V92', W.in, 3.6).s('M41 5L14 97M43 5L70 97', W.edge, 5.4).s('M41 5L14 97M43 5L70 97', W.top, 3.8).f(box(36, 1, 12, 6, 2.4), W.edge).f(box(37, 1.8, 10, 3.4, 1.7), W.top)
+    p.f(box(3.4, 12.6, 78, 36, 1.6), W.edge, 0.7).s(box(2, 11, 78, 36, 1.6), W.edge, fill ? 0 : 0.9, 1, fill ? CANVAS[0]! : '#fff')
+    if (fill)
+      p.f(box(8, 20, 24, 5, 2) + box(8, 28, 17, 5, 2), '#fff').f(oval(56, 30, 9, 11), '#FFF0E8').f(oval(56, 23, 6.6), '#FFE3D6').f(oval(68, 21, 6.4), '#FFD300')
+    p.f(box(-1, 46, 86, 5, 2.2), W.edge).f(box(0, 46.6, 84, 3, 1.5), W.top)
   },
   /** Стойка Главного */
   counter(p, { w = 122, h = 42 }) {

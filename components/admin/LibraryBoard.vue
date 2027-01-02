@@ -11,8 +11,8 @@ import { libraryGlue, libraryOf, libraryView } from '@/utils/libraryView'
 /*
  * Карточка «Библиотеки Ухтышки» — макет LibraryBoard.dc.html (Claude Design, 23.12.2026).
  *
- * Дом рисуется в условных пикселях и увеличивается целиком: компьютер 1062 × 620,
- * телефон 358 × 672. Каждая вещь — свой элемент со своим местом (libraryView);
+ * Дом рисуется в условных пикселях и увеличивается целиком: компьютер 1062 × 755,
+ * телефон 358 × 796. Каждая вещь — свой элемент со своим местом (libraryView);
  * едут transform и opacity. Какой сейчас кадр — решает useLibraryStage.
  */
 const props = defineProps<{
@@ -94,7 +94,7 @@ const card = computed(() => {
     job: LIBRARY_ROBOTS[o.id].job,
     deeds,
     what: deeds.length ? null : props.page.mode === 'first' ? 'Дел ещё не было: сначала нужна почта из Google.' : null,
-    style: b.floor === 1 ? put(b.x - 146 / k, b.y - 98, true) : put(b.x + 38, L.value.floor[b.floor]!.top + 40),
+    style: b.floor <= 1 ? put(b.x - 146 / k, b.y - 98, true) : put(b.x + 38, L.value.floor[b.floor]!.top + 40),
   }
 })
 const busy = computed(() => props.pour.gsc || props.pour.merchant)

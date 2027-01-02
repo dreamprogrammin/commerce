@@ -32,23 +32,19 @@ function pick(toy: StudioToy) {
 </script>
 
 <template>
-  <div>
-    <div class="relative">
-      <Icon name="lucide:search" class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input v-model="query" type="search" placeholder="Название или артикул" aria-label="Найти игрушку" class="pl-9" />
+  <div class="sb-search">
+    <span class="sb-glyph"><Icon name="lucide:search" class="size-5" /></span>
+    <input v-model="query" type="search" class="sb-field" placeholder="Название или артикул" aria-label="Найти игрушку" autocomplete="off">
+    <div v-if="found && !found.length" class="sb-found">
+      <p>Не нашлось. В студии видны только игрушки в наличии и с фото.</p>
     </div>
-    <p v-if="found && !found.length" class="mt-3 text-sm text-muted-foreground">
-      Не нашлось. В студии видны только игрушки в наличии и с фото.
-    </p>
-    <ul v-else-if="found" class="mt-2 max-h-72 divide-y overflow-y-auto rounded-lg border">
+    <ul v-else-if="found" class="sb-found">
       <li v-for="item in found" :key="item.id">
-        <button type="button" class="flex w-full items-center gap-3 p-2 text-left hover:bg-muted" data-testid="studio-toy" @click="pick(item)">
-          <img :src="getVariantUrl(BUCKET_NAME_PRODUCT, item.photos[0]!, 'sm') ?? undefined" alt="" loading="lazy" class="size-11 shrink-0 rounded-md bg-white object-contain">
-          <span class="min-w-0 flex-1">
-            <span class="line-clamp-2 text-sm leading-snug">{{ item.name }}</span>
-            <span class="text-xs text-muted-foreground">
-              {{ formatTenge(item.price) }}<template v-if="item.discount">, скидка {{ Math.round(item.discount) }}%</template>
-            </span>
+        <button type="button" data-testid="studio-toy" @click="pick(item)">
+          <img :src="getVariantUrl(BUCKET_NAME_PRODUCT, item.photos[0]!, 'sm') ?? undefined" alt="" loading="lazy">
+          <span>
+            <b>{{ item.name }}</b>
+            <small>{{ formatTenge(item.price) }}<template v-if="item.discount">, скидка&nbsp;{{ Math.round(item.discount) }}%</template></small>
           </span>
         </button>
       </li>

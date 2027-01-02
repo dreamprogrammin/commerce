@@ -1,92 +1,78 @@
 <script setup lang="ts">
-import type { RobotVariant } from '@/composables/admin/useBannerRobot'
-import { ROBOT_STEPS, useBannerRobot } from '@/composables/admin/useBannerRobot'
+import { ROBOT_STEPS } from '@/composables/admin/useBannerRobot'
 import { useStudio } from '@/composables/admin/useBannerStudio'
+import { useRoom } from '@/composables/admin/useStudioRoom'
+import { ROBOT_MARKS } from '@/utils/studio/room'
 
-/** Робот «Дизайнер»: три готовых баннера одним нажатием и правки словами. */
+/** Просьба роботу «Дизайнер» — листок на столе; пока он работает, на том же месте — чем он занят. */
 const studio = useStudio()
-const { step, problem, variants, tenge, canRun, run, reject } = useBannerRobot(studio)
+const { robot, mode, layout, width, calm, made, easels, taken, trouble } = useRoom()
+const { step, tenge, canRun, run } = robot
 
 const wish = ref('')
 const HINTS = ['Веселее', 'Без шуток', 'Короче', 'На казахском']
 
-const status = computed(() => step.value === 'cut' && studio.step.value === 'model'
+/** Нейросеть качается один раз — показываем, сколько осталось. */
+const loading = computed(() => step.value === 'cut' && studio.step.value === 'model')
+const status = computed(() => loading.value
   ? `Качает нейросеть для вырезки: ${Math.round(studio.loaded.value * 100)}%. Это один раз`
   : step.value && ROBOT_STEPS[step.value])
+const marks = computed(() => {
+  const now = ROBOT_MARKS.findIndex(m => m.id === step.value)
+  return ROBOT_MARKS.map((m, i) => ({ ...m, past: i < now, here: i === now, said: i < now ? ' — готово' : i === now ? ' — сейчас' : ' — дальше' }))
+})
 
-const taken = shallowRef<RobotVariant | null>(null)
-async function take(variant: RobotVariant) {
-  taken.value = variant
-  await studio.take(variant)
-  document.querySelector('#banner')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-}
+/** На телефоне просьба — в самом низу: причину отказа там не увидеть, она стоит вверху, у баннера. */
+const above = computed(() => layout.value.phone && (mode.value === 'pick' || mode.value === 'tune'))
+
+/** В доводке листок короче: рядом с ним стоят остальные варианты. */
+const brief = computed(() => mode.value === 'tune')
+const spot = computed(() => {
+  const { phone, sheet } = layout.value
+  if (phone)
+    return undefined
+  if (!brief.value)
+    return { left: `${sheet.x}px`, width: `${sheet.w}px`, bottom: '16px' }
+  const others = easels.value.filter((v, i) => v && i !== taken.value).length
+  const left = others * 154 + (others ? 8 : 0)
+  // Справа — робот
+  return { left: `${20 + left}px`, width: `${width.value - 196 - left}px`, bottom: '14px' }
+})
 </script>
 
 <template>
-  <Card class="py-0">
-    <CardContent class="p-4">
-      <div class="flex items-center gap-3">
-        <span class="size-12 shrink-0"><AdminCouncilRobot role="designer" head :mood="step ? 'think' : 'calm'" /></span>
-        <div class="min-w-0">
-          <h2 class="font-semibold">
-            Робот «Дизайнер»
-          </h2>
-          <p class="text-sm text-muted-foreground">
-            Придумает фразы и соберёт три баннера. Около 25–50 ₸ за раз.
-          </p>
-        </div>
-      </div>
+  <div v-if="step" class="sb-strip">
+    <p role="status">
+      {{ status }}<span v-if="loading" class="sb-load"><i :style="{ transform: `scaleX(${studio.loaded.value})` }" /></span>
+    </p>
+    <ol class="sb-marks">
+      <li v-for="m in marks" :key="m.id" :class="{ 'sb-past': m.past, 'sb-here': m.here }">
+        <span class="sb-dot" aria-hidden="true"><svg viewBox="0 0 20 20">
+          <circle cx="10" cy="10" r="8.5" :fill="m.past ? '#27AE60' : '#fff'" :stroke="m.past ? '#27AE60' : m.here ? '#2F80ED' : '#C6CFDC'" stroke-width="2" />
+          <path v-if="m.past" d="M6 10.3L8.9 13.2L14.2 7.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg><i v-if="m.here" /></span>{{ m.name }}<span class="sb-hide">{{ m.said }}</span>
+      </li>
+    </ol>
+  </div>
 
-      <form class="mt-3 grid gap-2" @submit.prevent="run(wish)">
-        <Label for="studio-wish">{{ variants.length ? 'Что изменить' : 'Пожелание, если есть' }}</Label>
-        <div class="flex flex-wrap gap-2">
-          <Input id="studio-wish" v-model="wish" maxlength="300" placeholder="Например: сделай смешнее, для мальчика 5 лет" class="min-w-56 flex-1" />
-          <Button type="submit" :disabled="!!step || !canRun">
-            <Icon name="lucide:sparkles" class="size-4" />
-            {{ variants.length ? 'Ещё три' : 'Придумать три баннера' }}
-          </Button>
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          <button v-for="hint in HINTS" :key="hint" type="button" class="rounded-full border px-2.5 py-1 text-xs hover:bg-muted" @click="wish = hint">
-            {{ hint }}
-          </button>
-        </div>
-      </form>
-      <p v-if="!canRun" class="mt-2 text-sm text-muted-foreground">
-        {{ studio.subject.value ? 'Сначала выберите игрушку и фото.' : 'Сначала выберите, о чём баннер.' }}
-      </p>
-      <p v-if="status" class="mt-3 text-sm text-muted-foreground" role="status">
-        {{ status }}
-      </p>
-      <p v-if="problem" class="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
-        {{ problem }}
-      </p>
-
-      <ul v-if="variants.length" class="mt-4 grid gap-4 sm:grid-cols-3">
-        <li v-for="variant in variants" :key="variant.look.phrase" class="flex min-w-0 flex-col" data-testid="studio-variant">
-          <AdminStudioSketch :variant="variant" />
-          <p class="mt-1.5 text-sm font-medium">
-            «{{ variant.look.phrase }}»
-          </p>
-          <p v-if="variant.why" class="text-xs text-muted-foreground">
-            {{ variant.why }}
-          </p>
-          <p v-if="variant.dirty" class="text-xs text-amber-700">
-            Вырезано неровно — подчистите или возьмите другое фото.
-          </p>
-          <div class="mt-auto flex gap-2 pt-2">
-            <Button size="sm" :variant="taken === variant ? 'secondary' : 'default'" @click="take(variant)">
-              {{ taken === variant ? 'Взято' : 'Взять' }}
-            </Button>
-            <Button size="sm" variant="ghost" @click="reject(variant)">
-              Не то
-            </Button>
-          </div>
-        </li>
-      </ul>
-      <p v-if="tenge" class="mt-3 text-xs text-muted-foreground">
-        Потрачено на этот баннер: около {{ tenge }} ₸
-      </p>
-    </CardContent>
-  </Card>
+  <form v-else class="sb-sheet" :class="{ 'sb-brief': brief }" :style="spot" @submit.prevent="run(wish)">
+    <p v-if="trouble && !above" class="sb-fail" role="alert">
+      {{ trouble }}
+    </p>
+    <div class="sb-ask">
+      <label for="studio-wish"><span v-if="layout.phone && mode !== 'start'" class="sb-head"><AdminCouncilRobot role="designer" head :mood="trouble ? 'think' : 'calm'" :failed="!!trouble" :blink="!calm" /></span>{{ made ? 'Что изменить' : 'Пожелание, если есть' }}</label>
+      <small>Около 40–80 ₸ за раз</small>
+      <input id="studio-wish" v-model="wish" class="sb-field" maxlength="300" placeholder="Например: сделай смешнее, для мальчика 5 лет">
+      <button type="submit" class="sb-btn" :class="mode === 'toy' ? 'sb-main' : 'sb-quiet'" :disabled="!canRun">
+        <Icon name="lucide:sparkles" class="size-[17px]" />
+        {{ made ? 'Ещё три' : 'Придумать три баннера' }}
+      </button>
+    </div>
+    <div v-if="!brief && !(trouble && made && !layout.phone)" class="sb-hints">
+      <button v-for="hint in HINTS" :key="hint" type="button" class="sb-pick" :aria-pressed="wish === hint" @click="wish = hint">
+        {{ hint }}
+      </button>
+      <span v-if="tenge" class="sb-spent">Потрачено на этот баннер: около {{ tenge }} ₸</span>
+    </div>
+  </form>
 </template>

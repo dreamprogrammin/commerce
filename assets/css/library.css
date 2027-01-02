@@ -1190,6 +1190,23 @@ a.lb-plate:hover {
   height: 42px;
   font-size: 15px;
 }
+/* Полка «Фразы для баннеров»: фраза и под ней приём; внизу — дорога в студию */
+.lb-trick small {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: normal;
+}
+.lb-panel .lb-studio {
+  margin: 0;
+  padding: 12px 20px 16px;
+  border-top: 1px solid #edf0f5;
+}
+.lb-studio .lb-line {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+}
 .lb-pop-card {
   position: absolute;
   z-index: 70;
@@ -1655,7 +1672,7 @@ a.lb-plate:hover {
 }
 
 /* ── на странице сайта ── */
-/* Своё место меряет сама библиотека: до 956 px — здание телефона, шире — дом 1062 × 620 */
+/* Своё место меряет сама библиотека: до 956 px — здание телефона, шире — дом 1062 × 755 */
 /* Свой слой: строка и карточки (z до 70) — над карточками ниже, но под шапкой админки (z-10) */
 .lb-hold {
   position: relative;
@@ -1676,7 +1693,7 @@ a.lb-plate:hover {
 }
 .lb-view {
   position: relative;
-  aspect-ratio: 358 / 672;
+  aspect-ratio: 358 / 796;
   overflow: hidden;
 }
 .lb-under {
@@ -1702,7 +1719,7 @@ a.lb-plate:hover {
     padding: 0;
   }
   .lb-view {
-    aspect-ratio: 1062 / 620;
+    aspect-ratio: 1062 / 755;
   }
 }
 .lb-phone .lb-hold .lb-top .lb-main {

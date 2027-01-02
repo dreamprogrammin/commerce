@@ -13,10 +13,11 @@ const emit = defineEmits<{
 const saved = parsePosterDesign(props.row.design)!
 const look = props.row.placement === 'homepage_hero' ? 'hero' : 'card'
 
-const [first = '', second = ''] = props.row.phrase.split('\n')
+const [first = '', second = '', third = ''] = props.row.phrase.split('\n')
 const form = reactive({
   first,
   second,
+  third,
   label: props.row.label ?? '',
   bg: saved.bg,
   sticker: saved.sticker ?? 'discount',
@@ -35,7 +36,7 @@ const stickers: { id: PosterSticker, name: string }[] = [
 /** У карточки бренда вместо названия стоит логотип — подпись там не видна. */
 const hasLabel = look === 'hero' || !drawPosterCard(props.row)?.logo
 
-const phrase = computed(() => [form.first.trim(), form.second.trim()].filter(Boolean).join('\n'))
+const phrase = computed(() => [form.first.trim(), form.second.trim(), form.third.trim()].filter(Boolean).join('\n'))
 
 // --- размер букв под фразу ---
 const FONT = '800 100px "Onest Poster"'
@@ -96,7 +97,11 @@ function submit() {
           <Label for="banner-second">Вторая строка</Label>
           <Input id="banner-second" v-model="form.second" maxlength="18" class="mt-1.5" />
         </div>
-        <div v-if="hasLabel" class="sm:col-span-2">
+        <div v-if="third">
+          <Label for="banner-third">Третья строка</Label>
+          <Input id="banner-third" v-model="form.third" maxlength="18" class="mt-1.5" />
+        </div>
+        <div v-if="hasLabel" :class="{ 'sm:col-span-2': !third }">
           <Label for="banner-label">{{ row.about === 'product' ? 'Название игрушки' : 'Подпись' }}</Label>
           <Input
             id="banner-label"
@@ -107,7 +112,10 @@ function submit() {
           />
         </div>
 
-        <fieldset class="sm:col-span-2">
+        <p v-if="saved.stage" class="text-sm text-muted-foreground sm:col-span-2">
+          Цвет и сцена — часть картинки: другие соберёт «Студия баннеров».
+        </p>
+        <fieldset v-else class="sm:col-span-2">
           <legend class="mb-2 text-sm font-medium">
             Цвет
           </legend>
