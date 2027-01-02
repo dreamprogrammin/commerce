@@ -182,7 +182,6 @@ function onClick() {
     max-width: none;
     height: auto;
     transform: translateX(-50%) rotate(calc(var(--r) * 1deg));
-    transition: scale 0.35s ease;
     /* Тень двойная, как от лампы: чёткая вплотную и мягкая дальше */
     filter: drop-shadow(
         calc(var(--sh) * var(--u)) calc(var(--sh) * 0.85 * var(--u)) calc(var(--sh) * 0.18 * var(--u)) rgb(0 0 0 / 0.2)
@@ -477,12 +476,6 @@ function onClick() {
   a.bp--hero:focus-visible .bp__stage {
     outline: 3px solid var(--ink);
     outline-offset: 4px;
-  }
-
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    a.bp--card:hover .bp__toy {
-      scale: 1.05;
-    }
   }
 }
 </style>

@@ -18,7 +18,7 @@ defineProps<{ items: ChipItem[] }>()
 </script>
 
 <template>
-  <div class="home-chips hs">
+  <div class="home-chips">
     <NuxtLink
       v-for="chip in items"
       :key="chip.id"
@@ -51,12 +51,17 @@ defineProps<{ items: ChipItem[] }>()
     align-items: center;
     gap: 8px;
     overflow-x: auto;
-    width: 100%;
-    /* Боковые 4px — только запас под тень крайних чипов, поэтому он гасится
-       таким же отрицательным margin: видимый край первого чипа обязан лечь
-       ровно на gutter страницы, как заголовки секций. */
-    margin-inline: -4px;
-    padding: 8px 4px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    /* Лента — от края до края экрана, а первый чип стоит по полю страницы.
+       8px сверху и снизу — запас под тень чипов: лента режет всё, что за её
+       краем, а отступы между блоками задаёт страница. */
+    margin: -8px calc(-1 * var(--page-gutter));
+    padding: 8px var(--page-gutter);
+  }
+
+  .home-chips::-webkit-scrollbar {
+    display: none;
   }
 
   .home-chips__item {
@@ -64,15 +69,15 @@ defineProps<{ items: ChipItem[] }>()
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 38px;
-    padding: 0 16px;
+    height: 44px;
+    padding: 0 17px;
     border-radius: 999px;
     border: 1px solid rgba(227, 234, 245, 0.8);
     background: linear-gradient(165deg, #fff, #f3f7fc);
     box-shadow: 0 2px 8px rgb(15 23 42 / 0.06);
     color: var(--foreground);
     font-weight: 600;
-    font-size: 13.5px;
+    font-size: 14px;
     white-space: nowrap;
     text-decoration: none;
     transition:

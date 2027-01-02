@@ -6,8 +6,12 @@ import {
 
 type ReservePart = keyof typeof HOME_RESERVE_PARTS
 
+/** На <html>: прошлый визит был вошедшим — вопрос о возрасте ему не показываем. */
+const HOME_BUYER_CLASS = 'home-buyer'
+
 interface ReserveHint {
   order?: number
+  picked?: number
   wishlist?: number
   at: number
 }
@@ -15,7 +19,7 @@ interface ReserveHint {
 /**
  * Резерв места под персональные секции главной.
  *
- * Зачем: карточка активного заказа и лента «Ваше избранное» приходят только
+ * Зачем: полоска заказа, «Подобрали для вас» и «Ваше избранное» приходят только
  * после гидрации — в SSR-разметке их быть не может, она общая и лежит в
  * ISR-кеше. Пока их нет, места под них нет тоже, и в момент появления они
  * выталкивают всё, что ниже. Замерено на стенде (390px, Slow 4G, CPU ×4):
@@ -71,20 +75,15 @@ export function useHomeReserve() {
     }
     catch {}
     document.documentElement.style.removeProperty(HOME_RESERVE_PARTS[part])
+    if (part === 'picked')
+      document.documentElement.classList.remove(HOME_BUYER_CLASS)
   }
 
-  /**
-   * Части, которых у гостя (и у админа на главной) не бывает.
-   *
-   * Баннер лояльности сюда НЕ входит: он показывается всем, и стирать его
-   * подсказку у гостя значило бы лишить резерва как раз самую массовую аудиторию.
-   */
-  const PERSONAL_PARTS: ReservePart[] = ['order', 'wishlist']
-
-  /** Снять резерв персональных секций: гость, логаут или админ. */
+  /** Снять резерв целиком: у гостя персональных секций не бывает. */
   function dropPersonal() {
-    for (const part of PERSONAL_PARTS)
+    for (const part of Object.keys(HOME_RESERVE_PARTS) as ReservePart[])
       drop(part)
+    document.documentElement.classList.remove(HOME_BUYER_CLASS)
   }
 
   return { has, save, drop, dropPersonal }
@@ -98,5 +97,6 @@ export function homeReserveInlineScript(): string {
   const parts = JSON.stringify(HOME_RESERVE_PARTS)
   return `try{var h=JSON.parse(localStorage.getItem('${HOME_RESERVE_HINT_KEY}')||'null');`
     + `if(h&&Date.now()-h.at<${HOME_RESERVE_HINT_TTL}){var m=${parts};`
-    + `for(var k in m){if(h[k]>0)document.documentElement.style.setProperty(m[k],h[k]+'px')}}}catch(e){}`
+    + `for(var k in m){if(h[k]>0)document.documentElement.style.setProperty(m[k],h[k]+'px')}`
+    + `if(h.picked>0)document.documentElement.classList.add('${HOME_BUYER_CLASS}')}}catch(e){}`
 }

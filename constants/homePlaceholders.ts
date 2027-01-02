@@ -28,23 +28,6 @@ import { FREE_SHIPPING_THRESHOLD } from './index'
 export const DEAL_COUNTDOWN_MODE = 'end-of-local-day' as const
 
 /**
- * Плитки выгод в блоке «Акции и бонусы».
- *
- * ⚠️ Копия выверена по коду, а не по прототипу:
- *
- * • Порог бесплатной доставки больше не дублируется: константа переехала в
- *   constants/index.ts, и подпись собирается из неё. Раньше здесь лежала
- *   копия числа с пометкой «при вынесении в общий модуль заменить импортом» —
- *   вынесли, заменили.
- *
- * • Срок доставки — в прототипе стоит «1–2 дня», но это ПРОТИВОРЕЧИТ
- *   опубликованной оферте: pages/terms.vue → «По Алматы: 1-3 рабочих дня».
- *   Публикуем цифру из оферты. Не менять без правки terms.vue.
- *
- * • Маршрута /delivery в проекте нет — ведём на раздел доставки в оферте.
- */
-
-/**
  * Порог прописью — единственное место, где число превращается в текст.
  * Собирается из FREE_SHIPPING_THRESHOLD, чтобы подпись не могла разойтись
  * с тем, что реально считает корзина. Через formatPrice, а не
@@ -52,31 +35,6 @@ export const DEAL_COUNTDOWN_MODE = 'end-of-local-day' as const
  * по-разному, и строка разъехалась бы между сервером и клиентом.
  */
 export const FREE_SHIPPING_LABEL = `${formatPrice(FREE_SHIPPING_THRESHOLD)} ₸`
-
-export const HOME_DELIVERY_TILE = {
-  id: 'delivery',
-  title: 'Доставка 1–3 дня',
-  subtitle: `по Алматы, бесплатно от ${FREE_SHIPPING_LABEL}`,
-  icon: 'lucide:truck',
-  href: '/terms',
-  accent: 'blue',
-} as const
-
-/**
- * Плитка скидок. `title` НЕ захардкожен — процент подставляется из
- * promo_campaigns.discount_percentage (таблица публично читаема,
- * см. pages/promo/[slug].vue). Эти значения — фолбэк на случай,
- * когда активных кампаний нет: тогда плитка ведёт в общий раздел акций
- * и не утверждает конкретную цифру.
- */
-export const HOME_DISCOUNT_TILE_FALLBACK = {
-  id: 'discounts',
-  title: 'Акции и распродажа',
-  subtitle: 'на хиты недели',
-  icon: 'lucide:badge-percent',
-  href: '/catalog/all?sort_by=discount',
-  accent: 'orange',
-} as const
 
 /**
  * Быстрые чипы над лентой товаров.
