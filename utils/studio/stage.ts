@@ -371,6 +371,16 @@ export function breakForStage(phrase: string, ids: readonly SceneId[], measure: 
   return best?.lines ?? [phrase]
 }
 
+/** Дальше картинку от слов не отодвинуть: игрушки станут мелкими. */
+const FAR = 680
+
+/** То же место, но картинка дальше от слов: название раздела бывает длиннее самой фразы. */
+export function fartherRooms(shot: Shot, room: Room): Room[] {
+  const steps = [60, 120, 210].map(more => Math.min(FAR, room.x0 + more))
+  // На телефоне картинка под словами, а не сбоку
+  return shot === 's' ? [] : steps.filter((x0, i) => x0 > (steps[i - 1] ?? room.x0)).map(x0 => ({ ...room, x0 }))
+}
+
 /** Сколько места на листе остаётся игрушкам, когда слова уже стоят; `cap` — насколько слова ужаты. */
 export function roomFor(shot: Shot, id: SceneId, words: SceneWords, measure: Measure, cap = 1): Room {
   const room = ROOM[shot]
@@ -379,7 +389,7 @@ export function roomFor(shot: Shot, id: SceneId, words: SceneWords, measure: Mea
     // Место считаем по тому виду, ради которого лист рисуем, и переводим в точки листа
     const lay = layAt(id, LAY[id].k[1])
     const right = SPECS[id].text.x + widest(words.lines, measure) * size + SPECS[id].gap * 1.4
-    return { ...room, x0: Math.min(680, Math.max(470, (right - lay.x) / lay.k)) }
+    return { ...room, x0: Math.min(FAR, Math.max(470, (right - lay.x) / lay.k)) }
   }
   const lay = layAt(id, LAY[id].k[0])
   const { bottom } = placeWords(id, SPECS[id], words, size, measure)

@@ -2,7 +2,7 @@ import type { ColorFit } from './colors'
 import type { StudioPlace } from './places'
 import type { Measure, Nudge, Scene, SceneId, ToyMap, ToyPose } from './scene'
 import type { SetId, Shot } from './sets'
-import type { Moves, Staged } from './stage'
+import type { Moves, Room, Staged } from './stage'
 import type { StudioSubject } from './subject'
 import type { Twist } from './tricks/kit'
 import type { PosterCard, PosterDesign, PosterPlace, PosterSticker } from '@/utils/bannerPoster'
@@ -12,7 +12,7 @@ import { losesToy, pickColor, rankTogether } from './colors'
 import { homePlace, placeOf } from './places'
 import { arrange, breakPhrase, toPlace, wordsOf } from './scene'
 import { DUOS, fitsSet, setOf, SHOTS } from './sets'
-import { arrangeStage, breakForStage, roomFor, shotOf, stageToys } from './stage'
+import { arrangeStage, breakForStage, fartherRooms, roomFor, shotOf, stageToys } from './stage'
 import { toBannerRow } from './subject'
 import { noTwist } from './tricks/kit'
 
@@ -145,6 +145,9 @@ export function stageColors(set: SetId, place: StudioPlace, toys: readonly ToyFa
   return { wall, accent: pairs.find(hex => !losesToy(duo, hex)) ?? pairs[0]! }
 }
 
+/** На скольких видах слова легли на картинку. */
+const crowded = (views: readonly Scene[]) => views.filter(scene => scene.tight).length
+
 /** Баннер со сценой: игрушки расставлены на листе, лист — на месте баннера. */
 function composeStage(place: StudioPlace, { subject, toyId, image, toy, crew = [], crewIds = [], look, nudges = {}, moves = {}, logo = null, taken = [], measure }: Parameters<typeof compose>[1]): Composed | null {
   const spot = placeOf(place)
@@ -176,23 +179,37 @@ function composeStage(place: StudioPlace, { subject, toyId, image, toy, crew = [
   const maps = toys.map(t => t.map)
   const sheets: Partial<Record<Shot, Staged>> = {}
   const scenes: Composed['scenes'] = {}
-  for (const id of spot.scenes) {
-    const shot = shotOf(id)
+  for (const shot of new Set(spot.scenes.map(shotOf))) {
+    const views = spot.scenes.filter(id => shotOf(id) === shot)
+    const own = moves[shot]?.some(Boolean) ? moves[shot] : undefined
+    const stage = (room: Room, moved = own) => stageToys(set, shot, maps, { room, tilt: look.tilt, moves: moved, twist: look.twist, face: look.face })
+    const show = (staged: Staged) => views.map(id => arrangeStage(id, words, staged, look.face, measure, nudges[id]))
     // Первый вид каждого листа — главный: по нему делим место между словами и игрушками
-    if (!sheets[shot]) {
-      let best = -Infinity
-      for (const cap of [1, 0.88, 0.76]) {
-        const staged = stageToys(set, shot, maps, { room: roomFor(shot, id, words, measure, cap), tilt: look.tilt, moves: moves[shot], twist: look.twist, face: look.face })
-        const scene = arrangeStage(id, words, staged, look.face, measure, nudges[id], cap)
-        const area = staged.toys.reduce((sum, t) => sum + t.w * t.h, 0)
-        const score = Math.log(scene.size) + 0.42 * Math.log(area) - (scene.tight ? 3 : 0)
-        if (score > best) {
-          best = score
-          sheets[shot] = staged
-        }
-      }
+    const [main] = views
+    let [sheet, best]: [Staged | null, number] = [null, -Infinity]
+    for (const cap of [1, 0.88, 0.76]) {
+      const staged = stage(roomFor(shot, main!, words, measure, cap))
+      const scene = arrangeStage(main!, words, staged, look.face, measure, nudges[main!], cap)
+      const area = staged.toys.reduce((sum, t) => sum + t.w * t.h, 0)
+      const score = Math.log(scene.size) + 0.42 * Math.log(area) - (scene.tight ? 3 : 0)
+      if (score > best)
+        [sheet, best] = [staged, score]
     }
-    scenes[id] = arrangeStage(id, words, sheets[shot]!, look.face, measure, nudges[id])
+    // Длинное название легло на картинку — отодвинем её. Решаем по нетронутой
+    // расстановке: иначе картинка прыгала бы, пока владелец двигает игрушку
+    let calm = own ? stage(sheet!.room, []) : sheet!
+    let ready = show(calm)
+    for (const room of fartherRooms(shot, calm.room)) {
+      if (!crowded(ready))
+        break
+      const staged = stage(room, [])
+      const next = show(staged)
+      if (crowded(next) < crowded(ready))
+        [calm, ready] = [staged, next]
+    }
+    sheets[shot] = own ? stage(calm.room) : calm
+    for (const scene of own ? show(sheets[shot]!) : ready)
+      scenes[scene.id] = scene
   }
 
   const { 'hero-s': hs, 'hero-m': hm, 'hero-l': hl, 'card-s': cs, 'card-m': cm } = scenes
