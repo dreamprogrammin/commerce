@@ -1,5 +1,5 @@
-import { moveOnShelf, PLAIN, SHELF_MOVES } from '~/utils/studio/phrases'
-import { setOf } from '~/utils/studio/sets'
+import { moveOnShelf, SHELF_MOVES } from '~/utils/studio/phrases'
+import { PLAIN, setOf } from '~/utils/studio/sets'
 
 /** Решение владельца о фразе или приёме: взять, запомнить как образец, больше не предлагать, забыть. */
 export default defineEventHandler(async (event) => {

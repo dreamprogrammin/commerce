@@ -1,6 +1,6 @@
 import type { SceneLesson } from './lessons'
 import { FIRST_LESSONS, toLesson } from './lessons'
-import { setOf } from './sets'
+import { PLAIN, setOf } from './sets'
 
 /**
  * Фразы баннеров: полка робота «Дизайнер» и проверка того, что он придумал.
@@ -30,9 +30,6 @@ export interface PhraseShelf {
   /** Сцены в деле: сколько раз владелец взял такой баннер и сколько раз отказался. */
   sets: Record<string, [taken: number, refused: number]>
 }
-
-/** Как в счёте сцен зовётся баннер без сцены. */
-export const PLAIN = 'plain'
 
 /** Больше не помним: старое уходит, новое — в начале. */
 const SHELF_SIZE = 80

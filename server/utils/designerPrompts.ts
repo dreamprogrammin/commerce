@@ -1,7 +1,6 @@
 import type { SceneLesson } from '~/utils/studio/lessons'
 import type { StageSet } from '~/utils/studio/sets'
-import { PLAIN } from '~/utils/studio/phrases'
-import { STAGE_SETS } from '~/utils/studio/sets'
+import { PLAIN, STAGE_SETS } from '~/utils/studio/sets'
 
 /**
  * Чему научен робот «Дизайнер»: задания, по которым он пишет фразы, ставит

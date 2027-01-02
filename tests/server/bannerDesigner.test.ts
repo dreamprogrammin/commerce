@@ -5,6 +5,7 @@ import { designBanners, learnFromPicture, lookAtBanners } from '@/server/utils/b
 import { CHECKER, EDITOR, TEACHER, WRITER } from '@/server/utils/designerPrompts'
 import { FIRST_LESSONS } from '@/utils/studio/lessons'
 import { emptyShelf } from '@/utils/studio/phrases'
+import { STAGE_SETS } from '@/utils/studio/sets'
 
 /**
  * Разговор робота «Дизайнер» с моделью: что уходит в запросах и что из ответов
@@ -123,7 +124,7 @@ describe('придумать', () => {
     await designBanners(db, null, request)
     const { set, toys } = asked[1]!.output_config.format.schema.properties.picks.items.properties
     expect(set.enum).toContain('plain')
-    expect(set.enum).toHaveLength(14)
+    expect(set.enum).toHaveLength(STAGE_SETS.length + 1)
     expect(toys.items.required).toEqual(['photo', 'spare'])
   })
 })

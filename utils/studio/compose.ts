@@ -4,6 +4,7 @@ import type { Measure, Nudge, Scene, SceneId, ToyMap, ToyPose } from './scene'
 import type { SetId, Shot } from './sets'
 import type { Moves, Staged } from './stage'
 import type { StudioSubject } from './subject'
+import type { Twist } from './tricks/kit'
 import type { PosterCard, PosterDesign, PosterPlace, PosterSticker } from '@/utils/bannerPoster'
 import { drawPosterCard, posterInk } from '@/utils/bannerPoster'
 import { edgeColor } from './backdrop'
@@ -13,6 +14,7 @@ import { arrange, breakPhrase, toPlace, wordsOf } from './scene'
 import { DUOS, fitsSet, setOf, SHOTS } from './sets'
 import { arrangeStage, breakForStage, roomFor, shotOf, stageToys } from './stage'
 import { toBannerRow } from './subject'
+import { noTwist } from './tricks/kit'
 
 /** Что на баннере написано и как он выглядит. Одно на все места. */
 export interface StudioLook extends ToyPose {
@@ -25,11 +27,13 @@ export interface StudioLook extends ToyPose {
   set: SetId | null
   /** Второй цвет сцены; `null` — подбирается к первому. */
   accent: string | null
+  /** Звук, рисунок мелом и куда смотрит игрушка — для приёмов, которым это нужно. */
+  twist: Twist
   sticker: PosterSticker
   stickerText: string
 }
 
-export const emptyLook = (): StudioLook => ({ phrase: '', label: '', bg: null, set: null, accent: null, sticker: 'discount', stickerText: '', show: 'auto', tilt: 0, face: null })
+export const emptyLook = (): StudioLook => ({ phrase: '', label: '', bg: null, set: null, accent: null, twist: noTwist(), sticker: 'discount', stickerText: '', show: 'auto', tilt: 0, face: null })
 
 /** Вырезанная игрушка: размер, карта и подходящие цвета. */
 export interface ToyFacts {
@@ -136,7 +140,7 @@ export function stageColors(set: SetId, place: StudioPlace, toys: readonly ToyFa
   if (look.accent)
     return { wall, accent: look.accent }
   // Первая пара — лучшая на вид; уступает, только если игрушка на ней пропадёт
-  const pairs = duos ?? DUOS[wall]!
+  const pairs = (duos ?? DUOS[wall]!).filter(hex => hex !== wall)
   const duo = rankTogether(toys.map(t => t.duo))
   return { wall, accent: pairs.find(hex => !losesToy(duo, hex)) ?? pairs[0]! }
 }
@@ -178,7 +182,7 @@ function composeStage(place: StudioPlace, { subject, toyId, image, toy, crew = [
     if (!sheets[shot]) {
       let best = -Infinity
       for (const cap of [1, 0.88, 0.76]) {
-        const staged = stageToys(set, shot, maps, { room: roomFor(shot, id, words, measure, cap), tilt: look.tilt, moves: moves[shot] })
+        const staged = stageToys(set, shot, maps, { room: roomFor(shot, id, words, measure, cap), tilt: look.tilt, moves: moves[shot], twist: look.twist, face: look.face })
         const scene = arrangeStage(id, words, staged, look.face, measure, nudges[id], cap)
         const area = staged.toys.reduce((sum, t) => sum + t.w * t.h, 0)
         const score = Math.log(scene.size) + 0.42 * Math.log(area) - (scene.tight ? 3 : 0)
