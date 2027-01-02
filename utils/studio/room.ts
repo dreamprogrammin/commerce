@@ -17,7 +17,7 @@ export type RoomMode = 'start' | 'toy' | 'work' | 'pick' | 'tune'
 export type RobotJob = 'photos' | 'think' | 'cut' | 'look'
 export const ROBOT_MARKS: { id: RobotJob, name: string }[] = [
   { id: 'photos', name: 'Фото' },
-  { id: 'think', name: 'Фразы' },
+  { id: 'think', name: 'Идеи' },
   { id: 'cut', name: 'Баннеры' },
   { id: 'look', name: 'Проверка' },
 ]

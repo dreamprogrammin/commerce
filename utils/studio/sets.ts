@@ -54,6 +54,8 @@ export interface StageSet {
   apart?: boolean
   /** Приём сам показывает лицо игрушки: под лупой, в луче, на настоящей половине. */
   focus?: boolean
+  /** Рисунок зависит от того, куда игрушка смотрит: дым — сзади, дорога — впереди. */
+  turn?: boolean
   /** Светлое и мелкое заходит под слова: на слайде его там приглушаем. */
   busy?: boolean
   /** Стена темнее выбранного цвета: во столько раз. Край баннера — такой же. */
@@ -362,6 +364,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    turn: true,
     mid: NO_MID,
   },
   {
@@ -510,6 +513,7 @@ export const STAGE_SETS = [
     wall: 'flat',
     stand: 'trick',
     duo: true,
+    turn: true,
     apart: true,
     mid: NO_MID,
   },

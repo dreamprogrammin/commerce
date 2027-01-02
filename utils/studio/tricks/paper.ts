@@ -6,23 +6,27 @@ import { blurred, chance, css, disc, fit, flood, glow, INK, mainOf, paper, poly,
 
 // ---------- тень великана ----------
 
+/** Где стена встречается с полом: там стоит великан. */
+const wallEnd = ({ h, floor }: Area) => floor - h * 0.11
+
 /** Маленькая игрушка, а на стене за ней — огромная тень: своя или другой игрушки. */
 export const shadow: Trick = {
-  place: (maps, { x, w, h, floor }) => {
-    const own = fit(maps[0]!, 0, x + w * 0.24, floor - h * 0.01, w * 0.46, h * 0.52, 8)
+  place: (maps, at) => {
+    const { x, y, w, h, floor } = at
+    const own = fit(maps[0]!, 0, 0, floor - h * 0.01, w * 0.44, h * 0.44, 8)
     const n = maps.length > 1 ? 1 : 0
-    const map = maps[n]!
-    const big = fit(map, n, 0, floor - h * 0.17, w * 0.96, h * (map.ratio > 1.15 ? 0.9 : 1.1), 0)
-    return [{ ...big, x: Math.min(x + w * 1.04 - big.w / 2, x + w * 0.64), ghost: true }, { ...own, x: x + Math.max(own.w / 2, w * 0.2) }]
+    // Великан — во всю стену, но с головой: без неё не узнать, чья тень
+    const big = fit(maps[n]!, n, 0, wallEnd(at), w * 0.94, wallEnd(at) - y, 0)
+    return [{ ...big, x: Math.min(x + w - big.w / 2, x + w * 0.64), ghost: true }, { ...own, x: x + Math.max(own.w / 2, w * 0.2) }]
   },
   marks: ({ x, y, w, h, s }) => [[x + w * 0.9, y + h * 0.84], [x + w - 60 * s, y + 70 * s]],
   back: (tools) => {
-    const { pen, at: { x, y, w, h, s, shot, floor }, wall, edge: base, toys, images, scale } = tools
+    const { pen, at: { x, y, w, h, s, shot }, wall, edge: base, toys, images, scale } = tools
     flood(tools, base)
     glow(tools, x + w * 0.52, y + h * 0.4, w * 0.86, tone(wall, 1.5, 0.75), tone(wall, 1.5, 0))
     // Пол светлее стены и без резкой границы
     const sheet = SHOTS[shot]
-    const edge = floor - h * 0.17
+    const edge = wallEnd(tools.at)
     const ground = pen.createLinearGradient(0, edge - 10 * s, 0, edge + 40 * s)
     ground.addColorStop(0, tone(wall, 0.72, 0))
     ground.addColorStop(0.25, tone(wall, 0.72, 0.5))

@@ -52,7 +52,7 @@ const TOYS = 8
 export const serverSays = (error: unknown) => error instanceof FetchError ? error.data?.message ?? 'Нет связи с сервером' : (error as Error).message
 
 export function useBannerRobot(studio: BannerStudio) {
-  const { subject, toy, photo, place, look } = studio
+  const { subject, toy, photo, place, look, crew } = studio
   const step = ref<keyof typeof ROBOT_STEPS | null>(null)
   const problem = ref('')
   const variants = shallowRef<RobotVariant[]>([])
@@ -70,12 +70,12 @@ export function useBannerRobot(studio: BannerStudio) {
     shown = []
   })
 
-  /** Что показать роботу: выбранное — первым. */
+  /** Что показать роботу: выбранное — первым; у одного товара — и те, кого владелец сам поставил рядом. */
   function cells(): Cell[] {
     const own = photo.value?.startsWith('blob:') ? [{ toy: toy.value, photo: photo.value }] : []
-    const toys = subject.value?.about === 'category' || subject.value?.about === 'brand'
-      ? [...(toy.value ? [toy.value] : []), ...subject.value.toys.filter(t => t.id !== toy.value?.id)].slice(0, TOYS)
-      : toy.value ? [toy.value] : []
+    const many = subject.value?.about === 'category' || subject.value?.about === 'brand'
+    const mates = many ? subject.value!.toys.filter(t => t.id !== toy.value?.id) : crew.value.flatMap(c => c.toy ?? [])
+    const toys = [...(toy.value ? [toy.value] : []), ...mates].slice(0, TOYS)
     return [...own, ...toys.flatMap(t => t.photos.slice(0, toys.length > 1 ? 2 : PHOTOS).map(path => ({ toy: t, photo: path })))]
   }
 

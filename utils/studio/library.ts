@@ -37,13 +37,13 @@ interface IdeaNote {
   says: readonly [string, ...string[]]
   /** Владельцу: откуда приём. */
   from: string
-  /** Месяцы, когда идея к месту; нет — круглый год. */
-  months?: readonly number[]
+  /** Когда идея к месту; нет — круглый год. */
+  season?: { name: string, months: readonly number[] }
 }
 
 /** Из баннеров, которые владелец показал роботу 31.12.2026. */
-const SHOWN = 'Один из баннеров, которые вы показали роботу'
-const WINTER = [12, 1, 2]
+const shown = (what: string) => `Из ваших примеров: ${what}`
+const WINTER = { name: 'зимой', months: [12, 1, 2] }
 
 const NOTES: Record<IdeaId, IdeaNote> = {
   shadow: {
@@ -206,93 +206,93 @@ const NOTES: Record<IdeaId, IdeaNote> = {
     group: 'feast',
     joke: 'она сама — подарок и еле держит это в секрете',
     says: ['Я сюрприз. Тсс!'],
-    from: SHOWN,
+    from: shown('гора подарков'),
   },
   globe: {
     group: 'feast',
     joke: 'ей внутри снежно и хорошо, а трясёте шар вы',
     says: ['У нас опять снег', 'Кто опять трясёт?'],
     from: 'Снежный шар с новогодней полки',
-    months: WINTER,
+    season: WINTER,
   },
   snow: {
     group: 'feast',
     joke: 'зима: санки, каникулы, вечер с огоньками',
     says: ['Санки отдыхают'],
-    from: SHOWN,
-    months: WINTER,
+    from: shown('зимний вечер с огнями'),
+    season: WINTER,
   },
   cubes: {
     group: 'place',
     joke: 'компания представляется хором',
     says: ['Мы к вам. Надолго'],
-    from: SHOWN,
+    from: shown('три куба-подставки'),
   },
   arch: {
     group: 'place',
     joke: 'она тут красавица и знает об этом',
     says: ['Мне нечего надеть'],
-    from: SHOWN,
+    from: shown('арка, как на сцене'),
   },
   shelf: {
     group: 'place',
     joke: 'муки выбора: берут долго и всерьёз',
     says: ['Тише, малыш выбирает'],
-    from: SHOWN,
+    from: shown('полка с ячейками'),
   },
   arc: {
     group: 'place',
     joke: 'говорит сама игрушка, крупно, без декораций: фраза должна быть сильной',
     says: ['Полью цветы. И папу'],
-    from: SHOWN,
+    from: shown('большой круг на стене'),
   },
   stand: {
     group: 'place',
     joke: 'одинаковые, но каждый со своим цветом и характером',
     says: ['Заправляемся кашей'],
-    from: SHOWN,
+    from: shown('витрина с кольцом'),
   },
   road: {
     group: 'place',
     joke: 'гонка через всю квартиру',
     says: ['Паркуюсь под диваном'],
-    from: SHOWN,
+    from: shown('гоночная трасса'),
   },
   bricks: {
     group: 'place',
     joke: 'собрал — и тут же в дело',
     says: ['Собрал? Поехали!'],
-    from: SHOWN,
+    from: shown('пол из деталей конструктора'),
   },
   planet: {
     group: 'place',
     joke: 'улетел далеко, а мама всё та же',
     says: ['Мам, я на Марс!'],
-    from: SHOWN,
+    from: shown('планета из деталей'),
   },
   stars: {
     group: 'place',
     joke: 'ночь, тайна, вот-вот что-то случится',
     says: ['Тсс! Мы вылупляемся'],
-    from: SHOWN,
+    from: shown('звёздная ночь'),
   },
   clouds: {
     group: 'place',
     joke: 'срочный вылет по домашним делам',
     says: ['Котлеты горят? Лечу!'],
-    from: SHOWN,
+    from: shown('полёт среди облаков'),
   },
   sand: {
     group: 'place',
     joke: 'настоящая работа, только в песочнице',
     says: ['Куличи? Уже везу'],
-    from: SHOWN,
+    from: shown('песок и куличи'),
   },
   plain: {
     group: 'place',
     joke: 'игрушка смешная сама по себе: ей ничего не нужно, кроме фразы',
     says: ['Без автографов, пожалуйста'],
-    from: SHOWN,
+    from: shown('ровный цвет и одна игрушка'),
   },
 }
 
@@ -317,8 +317,11 @@ export const ideaOf = (id: string | null): Idea | null => IDEAS.find(i => i.id =
 /** Идея сцены: без сцены — ровный цвет. */
 export const ideaName = (set: string | null) => ideaOf(set)?.name ?? 'Ровный цвет'
 
+/** Фраза из библиотеки — образец к идее: сменили идею, сменится и она. */
+export const isSample = (phrase: string) => IDEAS.some(i => i.says.includes(phrase.trim()))
+
 /** К месту ли идея в этом месяце. */
-export const inSeason = ({ months }: Pick<Idea, 'months'>, month: number) => !months || months.includes(month)
+export const inSeason = ({ season }: Pick<Idea, 'season'>, month: number) => !season || season.months.includes(month)
 
 /** Идеи, которые можно предложить: хватает игрушек и не зима посреди июля. */
 export const ideasFor = (toys: number, month: number): Idea[] => IDEAS.filter(i => i.toys[0] <= toys && inSeason(i, month))

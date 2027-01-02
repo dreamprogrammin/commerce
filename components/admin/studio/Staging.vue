@@ -1,19 +1,28 @@
 <script setup lang="ts">
-import type { SetId, StageSet } from '@/utils/studio/sets'
+import type { SetId } from '@/utils/studio/sets'
 import type { StudioToy } from '@/utils/studio/subject'
 import { useStudio } from '@/composables/admin/useBannerStudio'
 import { useSupabaseStorage } from '@/composables/menuItems/useSupabaseStorage'
 import { BUCKET_NAME_PRODUCT } from '@/constants'
-import { DUOS, setOf, STAGE_SETS } from '@/utils/studio/sets'
+import { IDEA_GROUPS, ideaOf, IDEAS } from '@/utils/studio/library'
+import { DUOS, PLAIN, setOf } from '@/utils/studio/sets'
+import { SKETCHES, sketchOf } from '@/utils/studio/tricks/chalk'
 
-/** Настройки «Сцена»: где стоят игрушки, кто рядом с главной и второй цвет. */
+/** Настройки «Идея»: что на картинке, кто рядом с главной, второй цвет и мелочи, которые есть только у этой идеи. */
 const { subject, toy, look, crew, composed, staging, short, addToy, dropToy, setStage } = useStudio()
 const { getVariantUrl } = useSupabaseStorage()
 
 const thumb = (path: string) => path.startsWith('blob:') ? path : getVariantUrl(BUCKET_NAME_PRODUCT, path, 'sm') ?? undefined
 
-const sets = STAGE_SETS as readonly StageSet[]
 const now = computed(() => look.set ? setOf(look.set) : null)
+const group = ref(ideaOf(look.set)!.group)
+// Идею могли взять и внизу, в библиотеке
+watch(() => look.set, id => group.value = ideaOf(id)!.group)
+const ideas = computed(() => IDEAS.filter(idea => idea.group === group.value))
+const pick = (id: SetId | typeof PLAIN) => setStage(id === PLAIN ? null : id)
+
+const sketch = computed({ get: () => sketchOf(look.twist), set: value => look.twist.sketch = value })
+
 /** Место ещё есть. */
 const room = computed(() => !!now.value && crew.value.length + 1 < now.value.toys[1])
 const others = computed(() => (subject.value?.toys ?? []).filter(t => t.id !== toy.value?.id))
@@ -34,19 +43,48 @@ const accents = computed(() => {
 
 <template>
   <div class="sb-group">
-    <h4>Сцена</h4>
-    <div class="sb-sets" role="group" aria-label="Сцена">
-      <button type="button" class="sb-set" :aria-pressed="!look.set" data-testid="studio-set" @click="setStage(null)">
-        <span class="sb-flat" />Ровный цвет
-      </button>
-      <button v-for="set in sets" :key="set.id" type="button" class="sb-set" :aria-pressed="look.set === set.id" data-testid="studio-set" @click="setStage(set.id as SetId)">
-        <img :src="`/studio/sets/${set.id}-mini.webp`" alt="" width="104" height="66" loading="lazy">{{ set.name }}
+    <select v-model="group" class="sb-field" aria-label="Раздел идей" data-testid="studio-idea-group">
+      <option v-for="g in IDEA_GROUPS" :key="g.id" :value="g.id">
+        {{ g.name }}
+      </option>
+    </select>
+    <div class="sb-sets" role="group" aria-label="Идея">
+      <button v-for="idea in ideas" :key="idea.id" type="button" class="sb-set" :aria-pressed="(look.set ?? PLAIN) === idea.id" data-testid="studio-set" @click="pick(idea.id)">
+        <span v-if="idea.id === PLAIN" class="sb-flat" />
+        <img v-else :src="`/studio/sets/${idea.id}-mini.webp`" alt="" width="104" height="66" loading="lazy">{{ idea.name }}
       </button>
     </div>
 
+    <div v-if="look.set === 'sound' || look.set === 'chalk' || now?.turn" class="sb-twist">
+      <label v-if="look.set === 'sound'">
+        <b>Какой звук</b>
+        <input v-model="look.twist.word" class="sb-field" maxlength="15" placeholder="Ух!" data-testid="studio-sound">
+      </label>
+      <label v-if="look.set === 'chalk'">
+        <b>Мелом</b>
+        <select v-model="sketch" class="sb-field" data-testid="studio-sketch">
+          <option v-for="(what, name) in SKETCHES" :key="name" :value="name">
+            {{ name }}
+          </option>
+        </select>
+      </label>
+      <label v-if="now?.turn">
+        <b>Игрушка смотрит</b>
+        <select v-model="look.twist.faces" class="sb-field" data-testid="studio-faces">
+          <option value="left">
+            влево
+          </option>
+          <option value="right">
+            вправо
+          </option>
+        </select>
+      </label>
+    </div>
+    <AdminStudioFace v-if="now?.focus" />
+
     <template v-if="now && now.toys[1] > 1">
       <h4>Кто рядом с главной</h4>
-      <div v-if="others.length" class="sb-tiles" role="group" aria-label="Игрушки сцены">
+      <div v-if="others.length" class="sb-tiles" role="group" aria-label="Игрушки рядом">
         <button v-for="item in others" :key="item.id" type="button" class="sb-tile" :title="item.name" :aria-label="item.name" :aria-pressed="crew.some(c => c.toy?.id === item.id)" :disabled="staging" @click="toggle(item)">
           <img :src="thumb(item.photos[0]!)" alt="" loading="lazy">
         </button>
@@ -60,10 +98,10 @@ const accents = computed(() => {
         <AdminStudioToySearch v-if="room" class="sb-small" @pick="addToy" />
       </template>
       <p v-if="staging" class="sb-tip" role="status">
-        Вырезаем игрушку для сцены…
+        Вырезаем ещё одну игрушку…
       </p>
       <p v-else-if="short > 0" class="sb-warn">
-        Этой сцене нужно ещё игрушек: {{ short }}. Пока стоит ровный цвет.
+        Для этой идеи нужно ещё игрушек: {{ short }}. Пока стоит ровный цвет.
       </p>
     </template>
 

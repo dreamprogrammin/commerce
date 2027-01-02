@@ -20,6 +20,7 @@ import { slugify } from '@/utils/slugify'
 import { paintStage } from '@/utils/studio/backdrop'
 import { compose, emptyLook, SITE_SHEET } from '@/utils/studio/compose'
 import { copyCanvas, loadBitmap, loadLogo, makeHero, readToy, toFile } from '@/utils/studio/hero'
+import { ideaOf, isSample } from '@/utils/studio/library'
 import { measurePhrase, paintScene, posterFonts, toBlob, toCanvas } from '@/utils/studio/paint'
 import { emptyShelf } from '@/utils/studio/phrases'
 import { homePlace, placeOf } from '@/utils/studio/places'
@@ -269,8 +270,15 @@ export function useBannerStudio() {
     moves.value = {}
   }
 
-  /** Выбрать сцену руками. Мало игрушек — добавим соседей из того же раздела или бренда. */
-  async function setStage(id: SetId | null) {
+  /**
+   * Выбрать идею руками. Мало игрушек — добавим соседей из того же раздела или
+   * бренда. `mates` — кто был рядом на карточке из «Библиотеки идей»: этих поставим всех.
+   * Своей фразы ещё нет — покажем образец: шутка складывается из картинки и слов вместе.
+   */
+  async function setStage(id: SetId | null, mates: readonly CrewToy[] = []) {
+    const { says } = ideaOf(id)!
+    if (!look.phrase.trim() || (isSample(look.phrase) && !says.includes(look.phrase.trim())))
+      look.phrase = says[0]
     Object.assign(look, { set: id, accent: null, tilt: 0, twist: { ...noTwist(), faces: look.twist.faces } })
     nudges.value = {}
     moves.value = {}
@@ -278,8 +286,8 @@ export function useBannerStudio() {
     if (!set)
       return
     crew.value = crew.value.slice(0, set.toys[1] - 1)
-    const spare = (subject.value?.toys ?? []).filter(t => t.id !== toy.value?.id && !crew.value.some(c => c.toy?.id === t.id))
-    while (crew.value.length + 1 < set.toys[0] && spare.length && look.set === id)
+    const spare = [...mates.flatMap(c => c.toy ?? []), ...subject.value?.toys ?? []].filter(t => t.id !== toy.value?.id && !crew.value.some(c => c.toy?.id === t.id))
+    while (crew.value.length + 1 < Math.max(set.toys[0], mates.length + 1) && spare.length && look.set === id)
       await addToy(spare.shift()!)
   }
 
@@ -470,6 +478,18 @@ export function useBannerStudio() {
     return now?.scene ?? null
   }
 
+  /** Тот же баннер карточкой, как в «Популярных категориях»: для «Библиотеки идей», `width` — в пикселях. */
+  async function paintCard(variant: StudioVariant, canvas: HTMLCanvasElement, width: number): Promise<void> {
+    const now = sketchOf(variant, 'card')
+    if (!now)
+      return
+    const { done, scene, piece } = now
+    const k = width / scene.w
+    const shot = shotOf(scene.id)
+    const sheet = await drawSheet(done, shot, [piece.canvas, ...variant.crew.map(c => c.canvas)], k * scene.toy.w / SHOTS[shot].w)
+    paintScene(canvas, scene, { bg: done.bg, toy: sheet ?? piece.canvas, logo: logo.value?.canvas, code: null, foot: FLYER_FOOT }, k)
+  }
+
   /** Сдвинуть игрушку или наклейку поверх раскладки. */
   function nudge(id: keyof Nudges, change: Partial<Nudge>) {
     nudges.value[id] = { ...noNudge(), ...nudges.value[id], ...change }
@@ -644,6 +664,7 @@ export function useBannerStudio() {
     prepare,
     artOf,
     sketch,
+    paintCard,
     setHero,
     nudge,
     download,

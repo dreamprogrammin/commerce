@@ -237,7 +237,8 @@ function draw({ pen, scale, accent, wall }: Tools, strokes: readonly Stroke[]) {
   pen.restore()
 }
 
-const sketchOf = ({ sketch }: Cue): Sketch => isSketch(sketch) ? sketch : 'корона'
+/** Не сказали, что рисовать, — корона: она к лицу всем. */
+export const sketchOf = ({ sketch }: Pick<Cue, 'sketch'>): Sketch => isSketch(sketch) ? sketch : 'корона'
 
 /** Сколько места рисунку: корона и зонт — сверху, огонь — сзади, волнам нужен низ. `top` — занято над игрушкой. */
 const LEAVE: Record<Sketch, { high: number, wide: number, side?: number, up?: number, top?: number }> = {
