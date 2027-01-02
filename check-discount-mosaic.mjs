@@ -7,14 +7,17 @@
  *     секции);
  *  2) заголовок «<Сезон> скидки до N%», и N — наибольшая плашка из плиток, а
  *     не цифра из макета;
- *  3) плитки ведут на товары, цена со скидкой ниже старой, мелкие плитки между
+ *  3) первой стоит «Товар дня» (с 2 января 2027), за ним мелкие, а каждая
+ *     крупная — после своих мелких: `afterDeal()` в utils/discountMosaic.ts;
+ *     плитки ведут на товары, цена со скидкой ниже старой, мелкие плитки между
  *     крупными идут парами (иначе дыра в двухстрочной сетке);
  *  4) «Смотреть все» — на `/catalog/promotions`;
  *  5) кадров в разметке нет: без этого на телефоне при медленной сети 12
  *     кадров ленты качались до DOMContentLoaded (замер 23.10.2026, `--perf`).
  * Браузер, 1440 и 390 (нумерация своя):
  *  5) размеры из макета: плитки 132×186 и 272×380 (на телефоне 104×166 и
- *     216×340), радиус карточки 24 (на телефоне 0 и во всю ширину экрана);
+ *     216×340), «Товар дня» — как крупная; радиус карточки 24 (на телефоне 0 и
+ *     во всю ширину экрана);
  *  6) стрелки: на телефоне их нет; на десктопе «назад» скрыта в начале ленты,
  *     «вперёд» листает; кадры есть только у плиток рядом с видимой частью
  *     ленты и добавляются при листании;
@@ -81,6 +84,9 @@ async function serverChecks() {
   check(tiles.every(t => !t.img), 'кадров в серверной разметке нет — вставляются, когда лента подходит к экрану')
   const max = Math.max(...tiles.map(t => t.percent))
   check(tm && Number(tm[2]) === max, `«до ${tm?.[2]}%» = наибольшая плашка (${max}%)`)
+  const iDeal = section.indexOf('class="dt')
+  check(iDeal > 0 && iDeal < section.indexOf('class="dm-tile') && /class="dt__link"/.test(section) && /Товар дня/.test(section), 'первой стоит «Товар дня»')
+  check(!tiles[0]?.big, 'рядом с «Товаром дня» — мелкие, а не вторая крупная')
   const runs = tiles.map(t => (t.big ? '|' : 's')).join('').split('|')
   check(runs.every(r => r.length % 2 === 0), `мелкие между крупными парами (${runs.map(r => r.length).join(', ')})`)
   check(/href="\/catalog\/promotions"[^>]*class="dm-more"|class="dm-more"[^>]*href="\/catalog\/promotions"/.test(section)
@@ -127,6 +133,7 @@ function geometry(page) {
       radius: cs(card).borderTopLeftRadius,
       padding: cs(card).padding,
       title: { size: cs(document.querySelector('.dm-title')).fontSize, weight: cs(document.querySelector('.dm-title')).fontWeight, text: document.querySelector('.dm-title').textContent.trim() },
+      deal: box(document.querySelector('.dt')),
       big: box(big),
       small: box(small),
       gap: cs(rail).columnGap,
@@ -149,6 +156,7 @@ async function desktopChecks(browser) {
   check(g.radius === '24px' && g.padding === '28px 32px 30px', `карточка: радиус ${g.radius}, поля ${g.padding}`)
   check(g.small?.w === 132 && g.small?.h === 186, `мелкая плитка ${g.small?.w}×${g.small?.h} (макет 132×186)`)
   check(!g.big || (g.big.w === 272 && g.big.h === 380), `крупная плитка ${g.big?.w}×${g.big?.h} (макет 272×380)`)
+  check(g.deal?.w === 272 && g.deal?.h === 380, `«Товар дня» ${g.deal?.w}×${g.deal?.h}, как крупная`)
   check(g.gap === '8px', `зазор ленты ${g.gap}`)
   check(g.title.size === '36px' && g.title.weight === '800', `заголовок ${g.title.size}/${g.title.weight} (макет: clamp(26px,2.6vw,36px), 800)`)
   check(g.more === 'Смотреть все', `кнопка «${g.more}»`)
@@ -213,6 +221,7 @@ async function phoneChecks(browser) {
   check(g.padding === '22px 12px 16px', `поля карточки ${g.padding} (макет 22 12 16)`)
   check(g.small?.w === 104 && g.small?.h === 166, `мелкая плитка ${g.small?.w}×${g.small?.h} (макет 104×166)`)
   check(!g.big || (g.big.w === 216 && g.big.h === 340), `крупная плитка ${g.big?.w}×${g.big?.h} (макет 216×340)`)
+  check(g.deal?.w === 216 && g.deal?.h === 340, `«Товар дня» ${g.deal?.w}×${g.deal?.h}, как крупная`)
   check(g.title.size === '26px', `заголовок ${g.title.size}`)
   check(g.more === 'Все', `кнопка «${g.more}»`)
   check(g.prev?.display === 'none' && g.next?.display === 'none', 'стрелок нет')
