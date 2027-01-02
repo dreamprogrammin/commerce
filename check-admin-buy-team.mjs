@@ -471,7 +471,8 @@ async function main() {
     const clouds = sp(await page.locator(TEAM).textContent())
     check(!clouds.includes('Пробный канал'), 'в облаках и плане нет названий каналов — поставщики только числами')
     const money = sp(await page.locator(`${TEAM} [data-testid=ak-team-money]`).textContent())
-    check(/^Бюджет закупа за декабрь: \$0,\d\d из \$10,00$/.test(money), `бюджет закупа на сцене: ${money}`)
+    const month = new Date().toLocaleDateString('ru-RU', { month: 'long', timeZone: 'Asia/Almaty' })
+    check(new RegExp(`^Бюджет закупа за ${month}: \\$0,\\d\\d из \\$10,00$`).test(money), `бюджет закупа на сцене: ${money}`)
     if (SHOTS)
       await page.locator(TEAM).screenshot({ path: `${SHOTS}/buy-team-1366.png` })
 
