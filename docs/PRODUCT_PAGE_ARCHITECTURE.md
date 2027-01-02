@@ -216,7 +216,7 @@ if (!initialProduct && !ssrFetchFailed) {
 - `ProductReviews` — отзывы с рейтингом
 - `ProductQuestions` — FAQ-секция
 - `ProductSEOContentRenderer` — SEO-контент (h2, h3, p, ul с иконками)
-- `ProductCarousel` — похожие товары
+- `ProductCard` — сетка «Похожие товары», до двенадцати
 - `QuantitySelector` — изменение количества в корзине
 - `StockAlertButton` — уведомление о поступлении
 
